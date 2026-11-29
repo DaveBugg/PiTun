@@ -283,6 +283,8 @@ async def delete_conversation(cid: int, session: AsyncSession = Depends(get_sess
     for model in (AssistantMessage, AssistantPlan):
         for row in (await session.exec(select(model).where(model.conversation_id == cid))).all():
             await session.delete(row)
+    # ORM has no relationship metadata here, so flush child deletes explicitly.
+    await session.flush()
     await session.delete(conv)
     await session.commit()
 

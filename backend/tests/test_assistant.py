@@ -85,6 +85,32 @@ def test_turned_off_assistant_refuses_chats(client, admin_user, auth_headers):
     assert client.post("/api/assistant/conversations", headers=auth_headers).status_code == 409
 
 
+def test_delete_conversation_with_children_enforces_foreign_keys(client, admin_user, auth_headers, session, engine):
+    import asyncio
+    from sqlalchemy import event
+    from sqlmodel import select
+    from app.models import AssistantConversation, AssistantMessage, AssistantPlan
+
+    _, async_engine = engine
+
+    @event.listens_for(async_engine.sync_engine, "connect")
+    def _foreign_keys(dbapi_conn, _record):
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+    asyncio.run(async_engine.dispose())
+    _enable(client, auth_headers)
+    cid = client.post("/api/assistant/conversations", headers=auth_headers).json()["id"]
+    session.add(AssistantMessage(conversation_id=cid, role="user", content='{"content": "test"}'))
+    session.add(AssistantPlan(conversation_id=cid, title="test"))
+    session.commit()
+
+    response = client.delete(f"/api/assistant/conversations/{cid}", headers=auth_headers)
+    assert response.status_code == 204, response.text
+    assert session.get(AssistantConversation, cid) is None
+    assert session.exec(select(AssistantMessage).where(AssistantMessage.conversation_id == cid)).first() is None
+    assert session.exec(select(AssistantPlan).where(AssistantPlan.conversation_id == cid)).first() is None
+
+
 def test_requires_auth(client):
     assert client.get("/api/assistant/settings").status_code == 401
 

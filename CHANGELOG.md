@@ -4,6 +4,28 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.0 — 2026-11-29
+
+**AI assistant, independent SOCKS5 endpoints, safer routing and shared-panel chains — with the complete beta hardening batch.**
+
+### Added
+
+- Built-in AI assistant, off by default: OpenRouter, OpenAI, Anthropic and local OpenAI-compatible models; tool-based reads, approval-only change plans, undo, screenshots, memory, quick-action forms, diagnosis, web search, voice input and server access paste. Provider traffic can use the active node or go direct. Optional MCP server with separately issued tokens and panel-approved plans.
+- Dashboard Proxy Endpoints: up to 9 independent SOCKS5 listeners, each with its own xray process and an assigned node or balancer. Global and routing-set modes, automatic port allocation, validation, crash recovery and boot synchronization.
+- Searchable node pickers and hide-unreachable filtering, WireGuard peer egress through an upstream SOCKS5 proxy, and an HTTPS certificate re-issue action.
+
+### Changed
+
+- Invalid routing values are rejected or skipped safely; a config that fails `xray run -test` no longer replaces the working one or takes down the LAN.
+- Chain templates merge with existing panel state and carry per-install ownership marks, so multiple PiTun boxes can share a panel without deleting each other's routes.
+- Balancers using `leastPing` now generate the required xray `observatory` section for both the main flow and extra endpoints.
+
+### Fixed
+
+- Fixed assistant credential/token redaction, web-tool enforcement, microphone cancellation, concurrent undo, MCP-only UI, chat deletion with SQLite foreign keys, endpoint rename lifecycle and every automatic active-node assignment path.
+- Fixed duplicate surviving-chain routes on delete, WireGuard SOCKS state persistence, safe `pitun-params` quoting and disabling SOCKS while `wg-quick` is stopped.
+- Login tokens use PyJWT; backend and frontend tooling dependencies were updated.
+
 ## v1.8.0-beta.13 — 2026-11-26
 
 **Fix xray startup for balancers using leastPing.**
