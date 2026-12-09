@@ -204,11 +204,47 @@ def test_relay_ssh_checks_host_key_before_password_authentication(tmp_path, monk
     asyncio.run(scenario())
 
 
+@pytest.mark.asyncio
+async def test_group_requests_only_use_local_endpoints_and_single_path_segments(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    from fastapi import HTTPException
+    from app.fleet_agent import browsers, groups
+    from app.config import settings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(settings, "fleet_controller_origin", "")
+    monkeypatch.setattr(settings, "fleet_additional_origins", "")
+    origin = groups.add_controller("https://controller.example.test:9443")
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(fleet_enabled=True)),
+                              query_params={"group": origin})
+    sent = []
+
+    async def send(client, method, url, **kwargs):
+        sent.append(str(url))
+        return httpx.Response(204)
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", send)
+    monkeypatch.setattr(browsers, "controller_connection", lambda group: (groups.membership(group)[0], True))
+    for suffix in ("//other.example.test", "/../admin", "/%2fother", "/box?override", "/box#fragment"):
+        with pytest.raises(HTTPException):
+            await browsers.forward(request, "GET", suffix)
+    request.query_params["group"] = origin + "@other.example.test"
+    with pytest.raises(HTTPException):
+        await browsers.forward(request, "GET")
+    assert not sent
+    request.query_params["group"] = origin
+    await browsers.forward(request, "PUT", "/box_1", resource="members")
+    assert sent == [origin + "/fleet/members/box_1"]
+
+
 def test_adding_a_trusted_controller_is_local_and_idempotent(tmp_path, monkeypatch):
     from app.fleet_agent.groups import add_controller, group_directories
     monkeypatch.chdir(tmp_path)
     for invalid in ("http://controller.example", "https://user@controller.example",
-                    "https://controller.example/path", "https://controller.example:70000"):
+                    "https://controller.example/path", "https://controller.example:70000",
+                    "https://@controller.example", "https://controller.example:", "https://controller.example?",
+                    "https://controller.example#", "https://controller.example%2fother", "https://controller.example\x00"):
         with pytest.raises(ValueError):
             add_controller(invalid)
     add_controller("https://controller.example/")

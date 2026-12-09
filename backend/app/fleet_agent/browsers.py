@@ -1,4 +1,5 @@
 import json
+import re
 import ssl
 import tempfile
 from pathlib import Path
@@ -36,13 +37,17 @@ def controller_connection(group=None):
     return origin, context
 
 
-async def forward(request, method: Literal["GET", "POST", "PUT", "DELETE"], suffix="", body=None, resource="browsers"):
+async def forward(request, method: Literal["GET", "POST", "PUT", "DELETE"], suffix="", body=None,
+                  resource: Literal["browsers", "members"] = "browsers"):
     if not request.app.state.fleet_enabled:
         raise HTTPException(409, "Fleet disabled")
     try:
         origin, context = controller_connection(request.query_params.get("group"))
+        if suffix and not re.fullmatch(r"/[a-zA-Z0-9_-]{1,64}", suffix):
+            raise ValueError("Invalid group resource identifier")
+        endpoint = httpx.URL(origin).copy_with(path=f"/fleet/{resource}{suffix}")
         async with httpx.AsyncClient(verify=context, trust_env=False, timeout=15) as client:
-            reply = await client.request(method, origin + "/fleet/" + resource + suffix, json=body)
+            reply = await client.request(method, endpoint, json=body)
         if reply.status_code >= 300:
             if suffix == "/overview" and reply.status_code == 405:
                 # Legacy routers match only PUT /members/{device_id}.

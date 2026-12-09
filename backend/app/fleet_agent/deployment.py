@@ -114,7 +114,7 @@ async def deploy(ssh, plan, server, log):
     from .local_dns import preflight
     await preflight(plan.origin, plan.zone)
     add_controller(plan.origin)
-    _, directory = membership(plan.origin)
+    origin, directory = membership(plan.origin)
     identity = await asyncio.to_thread(DeviceIdentity.load_or_create, directory)
     public = identity.enrollment_request(plan.owner)
     payload = bundle(plan, public["signing_public_key"])
@@ -131,11 +131,11 @@ async def deploy(ssh, plan, server, log):
     enrollment = setup["enrollment"]
     if "certificate" not in enrollment:
         async with httpx.AsyncClient(verify=trust_context(directory), trust_env=False, timeout=20) as client:
-            await register(directory, plan.origin, plan.owner, enrollment["enrollment_id"],
+            await register(directory, origin, plan.owner, enrollment["enrollment_id"],
                            enrollment["enrollment_token"], client)
     elif not (directory / "registration.json").exists():
         from .registration import save_certificate
-        save_certificate(directory, plan.origin, plan.owner, identity, enrollment["certificate"])
+        save_certificate(directory, origin, plan.owner, identity, enrollment["certificate"])
     await log("stdout", "Connecting the administrator box")
-    await connect_box(plan.origin, expected_zone=plan.zone)
-    return {"controller": plan.origin, "device": plan.owner}
+    await connect_box(origin, expected_zone=plan.zone)
+    return {"controller": origin, "device": plan.owner}

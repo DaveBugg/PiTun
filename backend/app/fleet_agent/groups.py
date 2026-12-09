@@ -11,9 +11,9 @@ from app.config import settings
 
 def validate_origin(origin):
     url = urlsplit(origin)
-    if (url.scheme != "https" or not url.hostname or url.username or url.password or url.path
-            or url.query or url.fragment or not origin.isascii() or any(c.isspace() for c in origin)
-            or "\\" in origin):
+    if (url.scheme != "https" or not url.hostname or url.username is not None or url.path
+            or not origin.isascii() or not origin.isprintable() or url.netloc.endswith(":")
+            or any(c in origin for c in (" ", "\\", "?", "#", "%"))):
         raise ValueError("Expected an HTTPS controller origin")
     # Accessing port validates the numeric range before persisting configuration.
     if url.port == 0:
@@ -56,7 +56,9 @@ def group_directories():
 
 def membership(origin=None):
     origin = settings.fleet_controller_origin.rstrip("/") if origin is None else origin
-    groups = group_directories()
-    if origin not in groups:
-        raise ValueError("Unknown group controller")
-    return origin, groups[origin]
+    # Treat a request's group as a lookup key only. Always dial the locally
+    # configured endpoint that owns this membership's credentials.
+    for configured, directory in group_directories().items():
+        if configured == origin:
+            return configured, directory
+    raise ValueError("Unknown group controller")
