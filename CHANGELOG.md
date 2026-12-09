@@ -22,6 +22,7 @@ PiTun 1.8.1 adds **PiTun's Group** for managing several boxes through one relay.
 - Fixed overlapping navigation and assistant buttons, clipped node filters, routing templates, subscription intervals, router status labels, log controls and metric periods. Updated Russian labels.
 - X-ui now uses the selected route for inbound and version requests. After a timeout, retry manually. Selecting another panel resets direct mode.
 - Nginx access logs omit query strings and referrers. Managed relay containers use bounded log rotation.
+- Group requests use saved controller addresses and validated paths. The browser certificate worker accepts only local OpenSSL assets. React Router is updated to `7.18.7`.
 
 ### ⚠️ Upgrading
 
