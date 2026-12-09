@@ -1,3 +1,4 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
 import { useMemo, useState } from 'react'
 import { FileDown, Layers, Globe2, Tag } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -129,36 +130,40 @@ export function RoutingExportModal({
             )}
           </p>
 
-          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-            {scopes.map(s => {
-              const isSel = selected.has(s.id)
-              const empty = s.rules.length === 0
-              return (
-                <label
-                  key={s.id}
-                  className={clsx(
-                    'flex items-center gap-3 rounded-lg border px-3 py-2 cursor-pointer transition-colors',
-                    isSel ? 'border-purple-600/60 bg-purple-50 dark:bg-purple-900/15' : 'border-gray-800 bg-gray-900/40 hover:border-gray-700',
-                    empty && 'opacity-60',
-                  )}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isSel}
-                    onChange={() => toggle(s.id)}
-                    className="h-4 w-4 accent-purple-500"
-                  />
-                  {s.isGlobal
-                    ? <Globe2 className="h-4 w-4 text-gray-400 shrink-0" />
-                    : <Tag className="h-4 w-4 text-purple-700 dark:text-purple-300 shrink-0" />}
-                  <span className="text-sm text-gray-200 truncate flex-1">{s.label}</span>
-                  <span className="text-xs text-gray-500 shrink-0">
-                    {s.rules.length} {t('rules', 'правил')}
-                  </span>
-                </label>
-              )
-            })}
-          </div>
+          <ChoiceFilter items={scopes} text={scope => scope.label} label={t('Find a rule set', 'Поиск по наборам правил')}>
+            {visible => (
+              <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+                {visible.map(s => {
+                  const isSel = selected.has(s.id)
+                  const empty = s.rules.length === 0
+                  return (
+                    <label
+                      key={s.id}
+                      className={clsx(
+                        'flex items-center gap-3 rounded-lg border px-3 py-2 cursor-pointer transition-colors',
+                        isSel ? 'border-purple-600/60 bg-purple-50 dark:bg-purple-900/15' : 'border-gray-800 bg-gray-900/40 hover:border-gray-700',
+                        empty && 'opacity-60',
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isSel}
+                        onChange={() => toggle(s.id)}
+                        className="h-4 w-4 accent-purple-500"
+                      />
+                      {s.isGlobal
+                        ? <Globe2 className="h-4 w-4 text-gray-400 shrink-0" />
+                        : <Tag className="h-4 w-4 text-purple-700 dark:text-purple-300 shrink-0" />}
+                      <span className="text-sm text-gray-200 truncate flex-1">{s.label}</span>
+                      <span className="text-xs text-gray-500 shrink-0">
+                        {s.rules.length} {t('rules', 'правил')}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </ChoiceFilter>
 
           <div className="flex items-center justify-between text-xs text-gray-500">
             <button

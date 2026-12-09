@@ -1,0 +1,57 @@
+name: pitun-e2e-preview
+x-agent: &agent
+  image: pitun-backend:latest
+  restart: unless-stopped
+  working_dir: /src
+  environment:
+    PYTHONPATH: /src:/src/backend
+  entrypoint: ["/bin/sh", "/src/controller/prototype/start.sh"]
+  cap_add: [NET_ADMIN]
+  sysctls:
+    net.ipv4.ip_forward: "0"
+services:
+  relay:
+    <<: *agent
+    command: [relay]
+    ports:
+      - "${PREVIEW_LAN_IP:?set LAN IP}:19443:19443"
+    volumes:
+      - ./src:/src:ro
+      - ./bin/wg:/usr/local/bin/wg:ro
+      - ./relay:/keys:ro
+  box-net:
+    image: nginx:1.25-alpine
+    entrypoint: ["/bin/sleep", "infinity"]
+    restart: unless-stopped
+    networks: [default, pitun]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+  box:
+    <<: *agent
+    sysctls: {}
+    command: [box]
+    network_mode: service:box-net
+    depends_on: [relay, box-net]
+    healthcheck:
+      test: ["CMD", "ip", "route", "get", "198.51.100.1", "oif", "wg-fleet"]
+      interval: 3s
+      timeout: 2s
+      retries: 5
+    volumes:
+      - ./src:/src:ro
+      - ./bin/wg:/usr/local/bin/wg:ro
+      - ./box-agent:/keys:ro
+  panel:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    network_mode: service:box-net
+    depends_on:
+      box:
+        condition: service_healthy
+    volumes:
+      - ./panel:/keys:ro
+      - ./src/controller/prototype/panel.conf:/etc/nginx/conf.d/default.conf:ro
+networks:
+  pitun:
+    external: true
+    name: pitun_default

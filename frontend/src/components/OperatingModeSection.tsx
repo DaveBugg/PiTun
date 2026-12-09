@@ -1,3 +1,5 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useQuery } from '@tanstack/react-query'
 import { Cable, Loader2, AlertTriangle } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -44,6 +46,7 @@ export default function OperatingModeSection({
 
   const capable = data?.router_capable ?? false
   const nics = data?.items ?? []
+  const extraPorts = nics.filter(n => n.name !== wan && n.name !== lan && (!n.wireless || n.ap_capable === true))
   // "We could not ask" is not "the box has no ports". Rendering a failed
   // request as `0 ports` tells the operator something about their hardware
   // that we never established — and on a box running an older backend, where
@@ -93,12 +96,12 @@ export default function OperatingModeSection({
             {nics.map((n) => (
               <div
                 key={n.name}
-                className="flex items-center gap-2 rounded-md border border-gray-800 bg-gray-950/40 px-2.5 py-1.5 text-[12px]"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-gray-800 bg-gray-950/40 px-2.5 py-1.5 text-[12px]"
               >
                 <Cable className={clsx('h-3.5 w-3.5 shrink-0', n.carrier ? 'text-emerald-500' : 'text-gray-600')} />
                 <span className="font-mono text-gray-200">{n.name}</span>
                 <span className="font-mono text-gray-600 text-[11px]">{n.mac}</span>
-                <span className="flex-1" />
+                <span className="basis-full sm:flex-1" />
                 {n.ipv4 && (
                   <span className="font-mono text-gray-400">
                     {n.ipv4}{n.cidr != null ? `/${n.cidr}` : ''}
@@ -252,9 +255,9 @@ export default function OperatingModeSection({
               <label className="block text-[11px] font-medium text-gray-400 mb-1">
                 {t('WAN port — faces the ISP', 'WAN-порт — в сторону провайдера')}
               </label>
-              <select
+              <SearchableSelect
                 value={wan}
-                onChange={(e) => onRoleChange('wan_interface', e.target.value)}
+                onChange={(nextValue) => onRoleChange('wan_interface', nextValue)}
                 className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
               >
                 <option value="">{t('— choose —', '— выберите —')}</option>
@@ -263,15 +266,15 @@ export default function OperatingModeSection({
                     {n.name}{n.is_default_route ? t(' (current uplink)', ' (текущий аплинк)') : ''}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
             <div>
               <label className="block text-[11px] font-medium text-gray-400 mb-1">
                 {t('LAN port — faces your network', 'LAN-порт — в сторону сети')}
               </label>
-              <select
+              <SearchableSelect
                 value={lan}
-                onChange={(e) => onRoleChange('lan_interface', e.target.value)}
+                onChange={(nextValue) => onRoleChange('lan_interface', nextValue)}
                 className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
               >
                 <option value="">{t('— choose —', '— выберите —')}</option>
@@ -286,7 +289,7 @@ export default function OperatingModeSection({
                       {n.name}{n.wireless ? t(' (WiFi AP)', ' (WiFi AP)') : ''}
                     </option>
                   ))}
-              </select>
+              </SearchableSelect>
               {nics.some((n) => n.wireless && n.ap_capable !== true) && (
                 <p className="mt-1 text-[10px] text-gray-600">
                   {t(
@@ -300,54 +303,54 @@ export default function OperatingModeSection({
                   extra ones are picked here rather than being separate
                   networks. The primary keeps the address; the bridge takes it
                   over while router mode is on. */}
-              {lan && nics.filter((n) => n.name !== wan && n.name !== lan
-                                         && (!n.wireless || n.ap_capable === true)).length > 0 && (
+              {lan && extraPorts.length > 0 && (
                 <div className="mt-2">
                   <div className="text-[11px] text-gray-500 mb-1">
                     {t('Also on the LAN (bridged with it)',
                        'Тоже в LAN (объединяются в один сегмент)')}
                   </div>
-                  <div className="space-y-1">
-                    {nics
-                      .filter((n) => n.name !== wan && n.name !== lan)
-                      .filter((n) => !n.wireless || n.ap_capable === true)
-                      .map((n) => {
-                        const on = lanExtras.includes(n.name)
-                        // One radio only: a second access point needs its own
-                        // SSID and channel, which this page doesn't configure.
-                        const radioTaken =
-                          n.wireless
-                          && !on
-                          && (lanIsWireless
-                              || lanExtras.some((e) => nics.find((i) => i.name === e)?.wireless))
-                        return (
-                          <label
-                            key={n.name}
-                            className={clsx(
-                              'flex items-center gap-2 text-[12px]',
-                              radioTaken ? 'text-gray-600 cursor-not-allowed' : 'text-gray-300 cursor-pointer',
-                            )}
-                            title={radioTaken
-                              ? t('Only one radio can serve the LAN',
-                                  'LAN может обслуживать только одно радио')
-                              : undefined}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={on}
-                              disabled={radioTaken}
-                              onChange={(e) => {
-                                const next = e.target.checked
-                                  ? [...lanExtras, n.name]
-                                  : lanExtras.filter((x) => x !== n.name)
-                                onRoleChange('lan_extra_interfaces', next.join(','))
-                              }}
-                            />
-                            {n.name}{n.wireless ? t(' (WiFi AP)', ' (WiFi AP)') : ''}
-                          </label>
-                        )
-                      })}
-                  </div>
+                  <ChoiceFilter items={extraPorts} text={port => port.name} label={t('Find a LAN port', 'Поиск по портам LAN')}>
+                    {visible => (
+                      <div className="space-y-1">
+                        {visible.map((n) => {
+                          const on = lanExtras.includes(n.name)
+                          // One radio only: a second access point needs its own
+                          // SSID and channel, which this page doesn't configure.
+                          const radioTaken =
+                            n.wireless
+                            && !on
+                            && (lanIsWireless
+                                || lanExtras.some((e) => nics.find((i) => i.name === e)?.wireless))
+                          return (
+                            <label
+                              key={n.name}
+                              className={clsx(
+                                'flex items-center gap-2 text-[12px]',
+                                radioTaken ? 'text-gray-600 cursor-not-allowed' : 'text-gray-300 cursor-pointer',
+                              )}
+                              title={radioTaken
+                                ? t('Only one radio can serve the LAN',
+                                    'LAN может обслуживать только одно радио')
+                                : undefined}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={on}
+                                disabled={radioTaken}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...lanExtras, n.name]
+                                    : lanExtras.filter((x) => x !== n.name)
+                                  onRoleChange('lan_extra_interfaces', next.join(','))
+                                }}
+                              />
+                              {n.name}{n.wireless ? t(' (WiFi AP)', ' (WiFi AP)') : ''}
+                            </label>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </ChoiceFilter>
                   {lanExtras.length > 0 && (
                     <p className="mt-1 text-[10px] text-gray-600">
                       {t(

@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState, useRef, useEffect } from 'react'
 import {
   Play, Square, RotateCw,
@@ -705,15 +706,15 @@ export function Dashboard() {
                     "Реализация сетевого стека для TUN. 'system' — сетевой стек ОС (максимальная совместимость). 'gvisor' — стек пользовательского пространства (лучшая изоляция, выше нагрузка CPU). 'mixed' — комбинация обоих.",
                   )} />
                 </label>
-                <select
+                <SearchableSelect
                   className="w-full rounded-sm bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-gray-100 focus:border-brand-500 focus:outline-hidden"
                   value={sysSettings?.tun_stack ?? 'system'}
-                  onChange={(e) => updateSettings.mutate({ tun_stack: e.target.value })}
+                  onChange={(nextValue) => updateSettings.mutate({ tun_stack: nextValue })}
                 >
                   <option value="system">system</option>
                   <option value="gvisor">gvisor</option>
                   <option value="mixed">mixed</option>
-                </select>
+                </SearchableSelect>
               </div>
               <div className="flex flex-col justify-end gap-1.5">
                 <label className="flex items-center gap-1.5 cursor-pointer">

@@ -20,6 +20,32 @@ permissions:
   contents: read
 
 jobs:
+  controller:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.11'
+      - run: pip install -r controller/requirements.txt -r backend/requirements-dev.txt
+      - name: Prepare TLS and database integration test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx postgresql
+          sudo systemctl start postgresql
+          sudo -u postgres createuser "$USER"
+          sudo -u postgres createdb -O "$USER" fleet_browser_test
+      - name: Build disposable WireGuard peers
+        run: |
+          mkdir "$RUNNER_TEMP/wg-image"
+          cp backend/requirements.txt "$RUNNER_TEMP/wg-image/"
+          docker build -f controller/tests/WireGuard.Dockerfile -t pitun-wg-test:ci "$RUNNER_TEMP/wg-image"
+      - run: python -m pytest controller/tests -q
+        env:
+          FLEET_TEST_DATABASE_URL: postgresql+psycopg:///fleet_browser_test
+          FLEET_WG_TEST_IMAGE: pitun-wg-test:ci
+          FLEET_MANAGED_TEST: '1'
+
   backend:
     name: Backend tests
     runs-on: ubuntu-latest

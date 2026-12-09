@@ -80,19 +80,19 @@ describe('<ProxyEndpointsSection> form', () => {
   it('hides the main-flow and other-endpoint nodes from the picker', async () => {
     await openForm()
     fireEvent.change(screen.getByPlaceholderText('work-laptop'), { target: { value: 'ep-x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Select node or balancer/ }))
-    expect(screen.queryByRole('button', { name: /Main node/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Taken node/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Free node/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('combobox', { name: /Select node or balancer/ }))
+    expect(screen.queryByRole('option', { name: /Main node/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Taken node/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /Free node/ })).toBeInTheDocument()
     // Offline nodes hidden by default (the shared hide-unavailable toggle).
-    expect(screen.queryByRole('button', { name: /Dead node/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Dead node/ })).not.toBeInTheDocument()
   })
 
   it('creates with auto port and node id payload', async () => {
     await openForm()
     fireEvent.change(screen.getByPlaceholderText('work-laptop'), { target: { value: 'ep-x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Select node or balancer/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Free node/ }))
+    fireEvent.click(screen.getByRole('combobox', { name: /Select node or balancer/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Free node/ }))
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(createMock).toHaveBeenCalled())
     expect(createMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -107,9 +107,10 @@ describe('<ProxyEndpointsSection> form', () => {
   it('requires a routing set in routing_set mode', async () => {
     await openForm()
     fireEvent.change(screen.getByPlaceholderText('work-laptop'), { target: { value: 'ep-x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Select node or balancer/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Free node/ }))
-    fireEvent.change(screen.getByDisplayValue(/Global/), { target: { value: 'routing_set' } })
+    fireEvent.click(screen.getByRole('combobox', { name: /Select node or balancer/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Free node/ }))
+    fireEvent.click(screen.getByRole('combobox', { name: /Global/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Routing set/ }))
     fireEvent.click(screen.getByText('Save'))
     expect(await screen.findByText('Pick a routing set')).toBeInTheDocument()
     expect(createMock).not.toHaveBeenCalled()
@@ -143,33 +144,33 @@ describe('<ProxyEndpointsSection> form', () => {
 
     // Main-flow node used by this endpoint stays visible and labeled.
     fireEvent.click(screen.getAllByText('Edit')[0])
-    expect(screen.getByRole('button', { name: /Main node \(current\)/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Main node \(current\)/ }))
-    expect(screen.getAllByRole('button', { name: /Main node \(current\)/ })).toHaveLength(2)
+    expect(screen.getByRole('combobox', { name: /Main node \(current\)/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('combobox', { name: /Main node \(current\)/ }))
+    expect(screen.getByRole('option', { name: /Main node \(current\)/ })).toHaveAttribute('aria-selected', 'true')
 
     // Other used/disabled nodes stay hidden.
-    expect(screen.queryByRole('button', { name: /Taken node/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Disabled node/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Taken node/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Disabled node/ })).not.toBeInTheDocument()
 
     // Offline current node is also labeled.
     fireEvent.click(screen.getByText('Cancel'))
     await waitFor(() => expect(screen.queryByText('Edit endpoint')).not.toBeInTheDocument())
     fireEvent.click(screen.getAllByText('Edit')[2])
-    expect(screen.getByRole('button', { name: /Dead node \(current\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /Dead node \(current\)/ })).toBeInTheDocument()
 
     // Disabled current node is also labeled.
     fireEvent.click(screen.getByText('Cancel'))
     await waitFor(() => expect(screen.queryByText('Edit endpoint')).not.toBeInTheDocument())
     fireEvent.click(screen.getAllByText('Edit')[3])
-    expect(screen.getByRole('button', { name: /Disabled node \(current\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /Disabled node \(current\)/ })).toBeInTheDocument()
   })
 
   it('blocks non-numeric and out-of-range ports before submitting', async () => {
     const user = userEvent.setup()
     await openForm()
     fireEvent.change(screen.getByPlaceholderText('work-laptop'), { target: { value: 'ep-x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Select node or balancer/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Free node/ }))
+    fireEvent.click(screen.getByRole('combobox', { name: /Select node or balancer/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Free node/ }))
 
     const portInput = screen.getByPlaceholderText(/auto/) as HTMLInputElement
     await user.type(portInput, '10.5')
@@ -187,8 +188,8 @@ describe('<ProxyEndpointsSection> form', () => {
   it('submits with a valid explicit port', async () => {
     await openForm()
     fireEvent.change(screen.getByPlaceholderText('work-laptop'), { target: { value: 'ep-x' } })
-    fireEvent.click(screen.getByRole('button', { name: /Select node or balancer/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Free node/ }))
+    fireEvent.click(screen.getByRole('combobox', { name: /Select node or balancer/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Free node/ }))
     fireEvent.change(screen.getByPlaceholderText(/auto/), { target: { value: '1500' } })
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(createMock).toHaveBeenCalled())

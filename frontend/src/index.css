@@ -279,3 +279,23 @@
     background: #4b5563;
   }
 }
+@layer components {
+  .fleet-button { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-200 hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50; }
+  .fleet-button.fleet-accent { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500; }
+  .group-form { @apply space-y-4 rounded-xl border border-gray-800 bg-surface-raised p-4 sm:p-5 text-sm text-gray-300; }
+  .group-form h2 { @apply font-semibold text-base text-gray-100; }
+  .group-form label { @apply text-sm font-medium text-gray-300; }
+  .group-form label:not(.flex) { @apply block; }
+  .group-form fieldset { @apply min-w-0; }
+  .group-form p, .group-form legend { @apply text-sm text-gray-400; }
+  .group-form input:not([type=checkbox]), .group-form .search-select, .group-form textarea {
+    @apply block mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-gray-100 outline-none focus:border-brand-500;
+  }
+  .group-form input[type=checkbox] { @apply accent-brand-500; }
+  .group-form button:where(:not(.search-select)) { @apply rounded-lg bg-gray-800 px-3 py-2 font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50; }
+  .search-select { @apply cursor-pointer focus-visible:outline-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed; }
+  .group-form .group-primary { @apply bg-brand-600 text-white hover:bg-brand-500; }
+  .group-form a, .group-form summary { @apply cursor-pointer text-brand-500; }
+  .group-form pre, .group-form code { @apply block overflow-auto whitespace-pre-wrap break-all rounded-lg bg-gray-900 p-3 text-xs; }
+  .group-form [role=alert] { @apply rounded-lg border border-red-500/30 p-3 text-red-500; }
+}

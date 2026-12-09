@@ -30,7 +30,7 @@ import { UriImport } from '@/components/UriImport'
 import { NaiveSidecarPanel } from '@/components/NaiveSidecarPanel'
 import { NodeFilterPopup, type NodeFilterState } from '@/components/NodeFilterPopup'
 import { Pagination } from '@/components/Pagination'
-import { useConfirm } from '@/components/ConfirmModal'
+import { useConfirm, useNotice } from '@/components/ConfirmModal'
 import { copyToClipboard } from '@/lib/clipboard'
 import { ModalShell } from '@/components/ModalShell'
 import { AutoCheckModal } from '@/components/AutoCheckModal'
@@ -438,7 +438,7 @@ export function Nodes() {
                   onEdit={() => { setEditNode(activeNode); setModal('edit') }}
                   onDelete={async () => {
                     const ok = await confirm({
-                      title: `Delete "${activeNode.name}"?`,
+                      title: t(`Delete "${activeNode.name}"?`, `Удалить ноду «${activeNode.name}»?`),
                       body: t('This node is currently active. Routing rules pointing at it will be left dangling.', 'Эта нода сейчас активна. Правила маршрутизации на неё останутся «висячими».'),
                       confirmLabel: t('Delete', 'Удалить'),
                       danger: true,
@@ -470,15 +470,15 @@ export function Nodes() {
 
       {/* Node list */}
       {isLoading && !pageData ? (
-        <div className="text-center py-12 text-gray-500">Loading…</div>
+        <div className="text-center py-12 text-gray-500">{t('Loading…', 'Загрузка…')}</div>
       ) : nodes.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
           {total === 0 && !search && Object.values(filters).every((v) => v == null || v === '')
-            ? 'No nodes yet. Add or import nodes to get started.'
-            : 'No nodes match the current filter.'}
+            ? t('No nodes yet. Add or import nodes to get started.', 'Нод пока нет. Добавьте или импортируйте первую ноду.')
+            : t('No nodes match the current filter.', 'По этим условиям нод не найдено.')}
         </div>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           {listNodes.map((node) => (
             <div
               key={node.id}
@@ -508,10 +508,10 @@ export function Nodes() {
               <div
                 className={clsx('mt-3 shrink-0 hidden sm:block', canDrag ? 'cursor-grab text-gray-600 hover:text-gray-400' : 'text-gray-800 cursor-not-allowed')}
                 title={canDrag
-                  ? 'Drag to reorder (within visible set)'
+                  ? t('Drag to reorder (within visible set)', 'Перетащите, чтобы изменить порядок видимых нод')
                   : nodes.length > 100
-                    ? 'Reorder disabled: 100+ visible nodes. Filter or use the Edit modal order field.'
-                    : 'Reorder needs at least 2 visible nodes.'}
+                    ? t('Reorder disabled: 100+ visible nodes. Filter or use the Edit modal order field.', 'В списке слишком много нод. Примените фильтр или задайте порядок при редактировании ноды.')
+                    : t('Reorder needs at least 2 visible nodes.', 'Для изменения порядка нужны хотя бы две видимые ноды.')}
               >
                 <GripVertical className="h-4 w-4" />
               </div>
@@ -522,7 +522,7 @@ export function Nodes() {
                   onEdit={() => { setEditNode(node); setModal('edit') }}
                   onDelete={async () => {
                     const ok = await confirm({
-                      title: `Delete "${node.name}"?`,
+                      title: t(`Delete "${node.name}"?`, `Удалить ноду «${node.name}»?`),
                       body: t('Routing rules pointing at this node will be left dangling — fix them after deletion.', 'Правила маршрутизации на эту ноду останутся «висячими» — поправьте их после удаления.'),
                       confirmLabel: t('Delete', 'Удалить'),
                       danger: true,
@@ -569,7 +569,7 @@ export function Nodes() {
 
       {/* Add / Edit modal */}
       {(modal === 'add' || modal === 'edit') && (
-        <Modal title={modal === 'add' ? 'Add Node' : 'Edit Node'} onClose={() => setModal('none')}>
+        <Modal title={modal === 'add' ? t('Add Node', 'Добавить ноду') : t('Edit Node', 'Изменить ноду')} onClose={() => setModal('none')}>
           <NodeForm
             initial={editNode ?? undefined}
             onSave={handleSave}
@@ -585,7 +585,7 @@ export function Nodes() {
 
       {/* Import modal */}
       {modal === 'import' && (
-        <Modal title="Import Nodes" onClose={() => setModal('none')}>
+        <Modal title={t('Import Nodes', 'Импорт нод')} onClose={() => setModal('none')}>
           <UriImport
             onDone={(count) => {
               if (count > 0) setModal('none')
@@ -634,6 +634,8 @@ function Modal({ title, children, onClose }: { title: string; children: React.Re
 // owns an import button — see Nodes.tsx for the wire-up.
 
 function NodesJsonIO() {
+  const notice = useNotice()
+  const t = useT()
   const [open, setOpen] = React.useState(false)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -661,7 +663,7 @@ function NodesJsonIO() {
       if (which === 'uris') await nodesApi.exportURIs()
       else await nodesApi.exportJSON()
     } catch (err: unknown) {
-      alert('Export failed: ' + (err instanceof Error ? err.message : String(err)))
+      void notice(t('Export failed', 'Ошибка экспорта'), err instanceof Error ? err.message : String(err))
     }
   }
 

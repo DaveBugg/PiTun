@@ -13,9 +13,11 @@ import { KnowledgeBase } from '@/pages/KnowledgeBase'
 import { Balancers } from '@/pages/Balancers'
 import { NodeCircles } from '@/pages/NodeCircles'
 import { Devices } from '@/pages/Devices'
+import { Group } from '@/pages/Group'
 import { Diagnostics } from '@/pages/Diagnostics'
 import RouterPage from '@/pages/Router'
 import { Settings } from '@/pages/Settings'
+import { AssistantSection } from '@/components/AssistantSection'
 import { Servers } from '@/pages/Servers'
 import { ServerTasks } from '@/pages/ServerTasks'
 import XuiPage from '@/pages/Xui'
@@ -64,13 +66,16 @@ export default function App() {
         <Route path="/circles"       element={<NodeCircles />} />
         <Route path="/subscriptions" element={<Subscriptions />} />
         <Route path="/devices"       element={<Devices />} />
+        <Route path="/group"         element={<Group />} />
         <Route path="/dns"           element={<DNS />} />
         <Route path="/domains"       element={<DomainStats />} />
         <Route path="/geodata"       element={<GeoData />} />
         <Route path="/logs"          element={<Logs />} />
         <Route path="/diagnostics"   element={<Diagnostics />} />
         <Route path="/router"        element={<RouterPage />} />
-        <Route path="/settings"      element={<Settings />} />
+        <Route path="/settings"      element={<Settings />}>
+          <Route path="assistant" element={<AssistantSection />} />
+        </Route>
         <Route path="/kb"            element={<KnowledgeBase />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

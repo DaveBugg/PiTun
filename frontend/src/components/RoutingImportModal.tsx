@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useRef, useState } from 'react'
 import { FileUp, Loader2, AlertCircle, AlertTriangle, Globe2, Tag, Plus, CheckCircle2 } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -258,14 +259,14 @@ export function RoutingImportModal({
                   </div>
 
                   {setMode === 'existing' ? (
-                    <select
+                    <SearchableSelect
                       value={setId ?? ''}
-                      onChange={(e) => { setSetId(Number(e.target.value) || null); resetPreview() }}
+                      onChange={(nextValue) => { setSetId(Number(nextValue) || null); resetPreview() }}
                       className="w-full rounded-lg bg-gray-900 border border-gray-700 px-3 py-2 text-sm text-white"
                     >
                       {routingSets.length === 0 && <option value="">{t('No sets yet', 'Сетов пока нет')}</option>}
                       {routingSets.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
+                    </SearchableSelect>
                   ) : (
                     <div className="space-y-2">
                       <input

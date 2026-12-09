@@ -134,7 +134,7 @@ export function ServerForm({ initial, onClose, onSubmit }: Props) {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Hetzner FRA-1"
+              placeholder="VPS FRA-1"
               className={inputCls}
               autoFocus
               required
@@ -158,7 +158,7 @@ export function ServerForm({ initial, onClose, onSubmit }: Props) {
                   type="text"
                   value={host}
                   onChange={(e) => setHost(e.target.value)}
-                  placeholder="1.2.3.4 or host.example.com"
+                  placeholder={t('192.0.2.10 or host.example.com', '192.0.2.10 или host.example.com')}
                   className={inputCls}
                   required
                 />

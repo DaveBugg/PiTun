@@ -302,6 +302,16 @@ class TestRouterNat:
         assert 'oifname "eth0" masquerade' in body
         assert "type nat hook postrouting" in body
 
+    def test_group_panel_forwarding_requires_fleet_and_published_http(self, monkeypatch):
+        import asyncio
+        nft, scripts = self._capture(monkeypatch)
+        for enabled in (False, True):
+            monkeypatch.setattr(nft.settings, "fleet_enabled", enabled)
+            asyncio.run(nft.apply_router_nat("eth0", "eth1"))
+            rules = [line.strip() for line in scripts[-1].splitlines() if '"wg-fleet"' in line]
+            assert rules == (['iifname "wg-fleet" ct status dnat tcp dport 80 ct original proto-dst 80 accept']
+                             if enabled else [])
+
     def test_forward_defaults_to_drop_with_stateful_returns(self, monkeypatch):
         import asyncio
         nft, scripts = self._capture(monkeypatch)

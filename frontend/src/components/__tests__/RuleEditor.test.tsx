@@ -49,7 +49,7 @@ describe('<RuleEditor> action parsing', () => {
         />,
       ),
     )
-    expect(getByRole('button', { name: 'Node Five' })).toBeInTheDocument()
+    expect(getByRole('combobox', { name: 'Node Five' })).toBeInTheDocument()
   })
 
   it('falls back to empty on malformed "node:abc" (THE regression)', () => {
@@ -67,8 +67,8 @@ describe('<RuleEditor> action parsing', () => {
         />,
       ),
     )
-    expect(getByRole('button', { name: 'Select node…' })).toBeInTheDocument()
-    expect(queryByRole('button', { name: 'Node Five' })).not.toBeInTheDocument()
+    expect(getByRole('combobox', { name: 'Select node…' })).toBeInTheDocument()
+    expect(queryByRole('combobox', { name: 'Node Five' })).not.toBeInTheDocument()
   })
 
   it('falls back to empty on bare "node:"', () => {
@@ -82,7 +82,7 @@ describe('<RuleEditor> action parsing', () => {
         />,
       ),
     )
-    expect(getByRole('button', { name: 'Select node…' })).toBeInTheDocument()
-    expect(queryByRole('button', { name: 'Node Nine' })).not.toBeInTheDocument()
+    expect(getByRole('combobox', { name: 'Select node…' })).toBeInTheDocument()
+    expect(queryByRole('combobox', { name: 'Node Nine' })).not.toBeInTheDocument()
   })
 })

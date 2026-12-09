@@ -6,6 +6,7 @@ import {
 import { Cpu, MemoryStick, HardDrive, Network } from 'lucide-react'
 import { clsx } from 'clsx'
 import { systemApi } from '@/api/client'
+import { useT } from '@/hooks/useT'
 import type { SystemMetric } from '@/types'
 
 const PERIODS = [
@@ -55,6 +56,7 @@ const chartStyle = {
 }
 
 export function MetricsCharts() {
+  const t = useT()
   const [period, setPeriod] = useState('1h')
 
   const { data: metrics = [], isLoading } = useQuery<SystemMetric[]>({
@@ -68,9 +70,9 @@ export function MetricsCharts() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-sm font-medium text-gray-400">System Metrics</h2>
-        <div className="flex rounded-lg overflow-hidden border border-gray-700">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 className="text-sm font-medium text-gray-400">{t('System Metrics', 'Системные показатели')}</h2>
+        <div className="flex max-w-full flex-wrap rounded-lg overflow-hidden border border-gray-700">
           {PERIODS.map(p => (
             <button
               key={p.value}

@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowDown, ArrowUp, Eraser, ListPlus, Loader2, Search, Trash2 } from 'lucide-react'
@@ -224,9 +225,9 @@ export function DomainStats() {
             className="w-16 rounded-sm bg-gray-800 border border-gray-700 px-2 py-1 text-gray-100"
           />
         </label>
-        <select
+        <SearchableSelect
           value={sinceDays}
-          onChange={(e) => { setSinceDays(Number(e.target.value)); setOffset(0) }}
+          onChange={(nextValue) => { setSinceDays(Number(nextValue)); setOffset(0) }}
           className="rounded-lg bg-gray-800 border border-gray-700 px-2 py-1.5 text-xs text-gray-200"
           aria-label={t('Seen within', 'Виден за период')}
         >
@@ -234,7 +235,7 @@ export function DomainStats() {
           <option value={1}>{t('Last 24 h', 'Последние 24 ч')}</option>
           <option value={7}>{t('Last 7 days', 'Последние 7 дней')}</option>
           <option value={30}>{t('Last 30 days', 'Последние 30 дней')}</option>
-        </select>
+        </SearchableSelect>
         <button
           type="button"
           onClick={() => setCleanOpen(true)}
@@ -437,7 +438,7 @@ function RuleModal({ count, body, onClose, onDone }: {
               <input className={field} value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <label className="block text-xs text-gray-400">{t('Send through', 'Направить')}
-              <select className={field} value={action} onChange={(e) => setAction(e.target.value)}>
+              <SearchableSelect className={field} value={action} onChange={(nextValue) => setAction(nextValue)}>
                 <option value="proxy">{t('Proxy (active node)', 'Прокси (активная нода)')}</option>
                 <option value="direct">{t('Direct', 'Напрямую')}</option>
                 <option value="block">{t('Block', 'Блокировать')}</option>
@@ -451,23 +452,23 @@ function RuleModal({ count, body, onClose, onDone }: {
                     {balancers.map((b) => <option key={b.id} value={`balancer:${b.id}`}>{b.name}</option>)}
                   </optgroup>
                 )}
-              </select>
+              </SearchableSelect>
             </label>
             {sets.length > 0 && (
               <label className="block text-xs text-gray-400">{t('Applies to', 'Действует для')}
-                <select className={field} value={setId} onChange={(e) => setSetId(e.target.value)}>
+                <SearchableSelect className={field} value={setId} onChange={(nextValue) => setSetId(nextValue)}>
                   <option value="">{t('Every device (global)', 'Всех устройств (глобально)')}</option>
                   {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                </SearchableSelect>
               </label>
             )}
           </div>
         ) : (
           <label className="block text-xs text-gray-400">{t('Rule', 'Правило')}
-            <select className={field} value={ruleId} onChange={(e) => setRuleId(e.target.value)}>
+            <SearchableSelect className={field} value={ruleId} onChange={(nextValue) => setRuleId(nextValue)}>
               <option value="">{t('Pick a rule…', 'Выберите правило…')}</option>
               {candidates.map((r) => <option key={r.id} value={r.id}>{r.name} · {r.action}</option>)}
-            </select>
+            </SearchableSelect>
             {candidates.length === 0 && (
               <span className="text-gray-500">{t(`No ${wantedType} rules yet — create a new one instead.`, `Правил типа ${wantedType} пока нет — создайте новое.`)}</span>
             )}

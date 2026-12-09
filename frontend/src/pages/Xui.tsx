@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -9,6 +10,7 @@ import {
 
 import { xuiApi, diagnosticsApi, type SniScanResult } from '@/api/client'
 import { useT } from '@/hooks/useT'
+import { panelReadError } from '@/lib/panelReadError'
 import { XrayPolicySection } from '@/components/XrayPolicySection'
 import { XuiImportModal } from '@/components/XuiImportModal'
 import { useConfirm } from '@/components/ConfirmModal'
@@ -262,9 +264,10 @@ function ServerDetail({ server }: { server: XuiServer }) {
   const [direct, setDirect] = useState(false)
 
   const { data: inbounds = [], isLoading, error, refetch } = useQuery<XuiInbound[]>({
-    queryKey: ['xui', 'inbounds', server.id],
-    queryFn: () => xuiApi.listInbounds(server.id),
+    queryKey: ['xui', 'inbounds', server.id, direct],
+    queryFn: () => xuiApi.listInbounds(server.id, direct),
     refetchOnWindowFocus: false,
+    retry: false,
   })
 
   // Healthcheck modal — fires the new multi-layer probe (panel API +
@@ -561,8 +564,8 @@ function ServerDetail({ server }: { server: XuiServer }) {
         </div>
       </header>
 
-      <PanelXrayCard serverId={server.id} />
-      <PanelUpdateCard serverId={server.id} />
+      <PanelXrayCard serverId={server.id} direct={direct} />
+      <PanelUpdateCard serverId={server.id} direct={direct} />
 
       {showPorts && (
         <div className="rounded-lg border border-gray-800 bg-gray-900/30 px-3 py-2 space-y-1">
@@ -590,8 +593,14 @@ function ServerDetail({ server }: { server: XuiServer }) {
       )}
 
       {error && (
-        <div className="rounded-lg border border-red-200 dark:border-red-700/40 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-          {t('Failed to load inbounds from panel', 'Не удалось получить инбаунды с панели')}
+        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 dark:border-red-700/40 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+          <div className="min-w-0 flex-1 basis-60 break-words">
+            <p className="font-medium">{t('Failed to load inbounds from panel', 'Не удалось получить инбаунды с панели')}</p>
+            <p>{panelReadError(error, direct, t)}</p>
+          </div>
+          <button type="button" className="rounded-lg border border-current px-3 py-1.5" onClick={() => void refetch()}>
+            {t('Retry', 'Повторить')}
+          </button>
         </div>
       )}
 
@@ -1334,13 +1343,13 @@ function AddInboundModal({
                   )}
                 </label>
                 {f.type === 'select' && f.choices ? (
-                  <select
+                  <SearchableSelect
                     value={values[f.name] ?? f.default ?? ''}
-                    onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+                    onChange={(nextValue) => setValues((v) => ({ ...v, [f.name]: nextValue }))}
                     className="w-full rounded-lg bg-gray-900 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
                   >
                     {f.choices.map((c) => <option key={c} value={c}>{c}</option>)}
-                  </select>
+                  </SearchableSelect>
                 ) : (
                   <input
                     type={f.type === 'int' ? 'number' : 'text'}

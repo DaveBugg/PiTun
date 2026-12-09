@@ -1,0 +1,45 @@
+name: pitun-managed-group
+x-logging: &group-logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+    compress: "true"
+services:
+  database:
+    logging: *group-logging
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fleet
+      POSTGRES_USER: fleet
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "fleet"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  group:
+    logging: *group-logging
+    build: .
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    env_file: .env
+    environment:
+      FLEET_DATABASE_URL: postgresql+psycopg://fleet:${DB_PASSWORD}@database/fleet
+      FLEET_CA_CERT: /state/group.crt
+    ports:
+      - "${HTTPS_PORT}:9443"
+      - "${FLEET_PANEL_PORT}:19443"
+      - "${FLEET_WG_PORT}:51820/udp"
+    volumes:
+      - ./state:/state
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  pg:

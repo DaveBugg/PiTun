@@ -1,0 +1,31 @@
+# Include in a dedicated HTTPS server for ONE box. Substitute its enrolled ID for office.
+ssl_client_certificate /etc/pitun-group/device-ca.crt;
+ssl_verify_client on;
+access_log off;
+auth_request /_fleet_authorize;
+auth_request_set $fleet_socket $upstream_http_x_fleet_socket;
+
+location = /_fleet_authorize {
+    internal;
+    auth_request off;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Fleet-Verified-Cert $ssl_client_escaped_cert;
+    proxy_pass http://unix:/run/pitun-group/access.sock:/panel-route/office;
+}
+
+# Panel proxy locations inherit the server-level auth_request, including WebSocket upgrades.
+# Keep the local fleet-management routes private on panel virtual hosts.
+location ^~ /api/fleet/ { return 403; }
+location / {
+    client_max_body_size 16m;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $fleet_connection;
+    proxy_set_header Host $host;
+    proxy_set_header X-Fleet-Verified-Cert "";
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+    proxy_pass http://unix:$fleet_socket:$request_uri;
+}

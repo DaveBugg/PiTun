@@ -67,7 +67,7 @@ function readDismissed(): string {
   try { return localStorage.getItem(DISMISS_KEY) ?? '' } catch { return '' }
 }
 
-export function UpdateSection() {
+export function UpdateSection({ revealKey }: { revealKey?: string } = {}) {
   const t = useT()
   const qc = useQueryClient()
   const confirm = useConfirm()
@@ -147,10 +147,10 @@ export function UpdateSection() {
   const rootRef = useRef<HTMLDivElement>(null)
   const checkNow = check.mutate
   useEffect(() => {
-    if (window.location.hash !== '#update') return
-    rootRef.current?.scrollIntoView({ block: 'start' })
+    if (revealKey === undefined || !rootRef.current) return
+    rootRef.current.scrollIntoView?.({ block: 'start' })
     checkNow()
-  }, [checkNow])
+  }, [revealKey, checkNow])
 
   const start = useMutation({
     // Pin the version the user was shown: the agent would otherwise look the
@@ -216,10 +216,10 @@ ${base}` : base,
   }
 
   return (
-    <div id="update" ref={rootRef} className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-4 scroll-mt-4">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
-          <ArrowUpCircle className="h-4 w-4 text-brand-400" />
+    <div id="update" ref={rootRef} className="space-y-4 rounded-xl border border-gray-800 bg-gray-900/50 p-4 scroll-mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-200">
+          <ArrowUpCircle aria-hidden="true" className="h-4 w-4 text-brand-400" />
           {t('Updates', 'Обновления')}
         </h2>
         <button

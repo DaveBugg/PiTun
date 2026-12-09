@@ -25,7 +25,7 @@ export function Logs() {
   }, [lines, autoScroll, paused])
 
   return (
-    <div className="flex flex-col h-full p-6 gap-4">
+    <div className="flex flex-col h-full p-4 sm:p-6 gap-4">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3 shrink-0">
         <div className="flex items-center gap-3">
@@ -38,15 +38,15 @@ export function Logs() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* Filter */}
-          <div className="relative">
+          <div className="relative min-w-28 flex-1 sm:flex-none">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-500" />
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder={t('Filter logs…', 'Фильтр логов…')}
-              className="rounded-lg bg-gray-900 border border-gray-800 pl-8 pr-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden w-48"
+              className="w-full sm:w-48 rounded-lg bg-gray-900 border border-gray-800 pl-8 pr-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
             />
           </div>
 
@@ -107,7 +107,7 @@ export function Logs() {
       </div>
 
       {/* Footer */}
-      <div className="shrink-0 flex items-center justify-between text-xs text-gray-600">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-1 text-xs text-gray-600">
         <span>{lines.length} {t('lines', 'строк')}{filter ? t(' (filtered)', ' (фильтр)') : ''}</span>
         {paused && lines.length > 0 && <span className="text-yellow-500">{t('⏸ Paused — new lines dropped', '⏸ Пауза — новые строки отбрасываются')}</span>}
       </div>

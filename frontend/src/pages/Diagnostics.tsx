@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import * as React from 'react'
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -408,34 +409,35 @@ function DockerLogs() {
 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/50">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-800">
         <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
           <Terminal className="h-4 w-4 text-brand-400" />
           {t('Backend Logs', 'Логи бэкенда')}
         </h2>
-        <div className="flex items-center gap-2">
-          <select
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchableSelect
             value={level}
-            onChange={(e) => setLevel(e.target.value)}
+            onChange={(nextValue) => setLevel(nextValue)}
             className="rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-gray-300 focus:outline-hidden"
           >
             <option value="">{t('All levels', 'Все уровни')}</option>
             <option value="ERROR">ERROR</option>
             <option value="WARNING">WARNING</option>
             <option value="INFO">INFO</option>
-          </select>
-          <select
+          </SearchableSelect>
+          <SearchableSelect
             value={lines}
-            onChange={(e) => setLines(Number(e.target.value))}
+            onChange={(nextValue) => setLines(Number(nextValue))}
             className="rounded-lg bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-gray-300 focus:outline-hidden"
           >
             <option value={50}>50 {t('lines', 'строк')}</option>
             <option value={100}>100 {t('lines', 'строк')}</option>
             <option value={200}>200 {t('lines', 'строк')}</option>
             <option value={500}>500 {t('lines', 'строк')}</option>
-          </select>
+          </SearchableSelect>
           <button
             onClick={() => refetch()}
+            aria-label={t('Refresh logs', 'Обновить логи')}
             disabled={isFetching}
             className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-gray-400 hover:bg-gray-800 hover:text-gray-200 transition-colors disabled:opacity-50"
           >
@@ -551,13 +553,13 @@ function RouteExplainer() {
           placeholder={t('port', 'порт')}
           className="rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         />
-        <select
-          value={protocol} onChange={(e) => setProtocol(e.target.value as 'tcp' | 'udp')}
+        <SearchableSelect
+          value={protocol} onChange={(nextValue) => setProtocol(nextValue as 'tcp' | 'udp')}
           className="rounded-sm bg-gray-800 border border-gray-700 px-2 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
-        </select>
+        </SearchableSelect>
         <button
           onClick={run} disabled={mut.isPending || !target.trim()}
           className="rounded-sm bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 flex items-center justify-center gap-1.5"

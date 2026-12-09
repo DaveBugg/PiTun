@@ -4,6 +4,31 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.1 — 2026-12-09
+
+PiTun 1.8.1 adds **PiTun's Group** for managing several boxes through one relay. It also brings searchable selectors across the panel, reorganized Settings and fixes for small screens.
+
+### 🌐 PiTun's Group
+
+- Open **PiTun's Group** under **Devices** to set up a controller on a Debian or Ubuntu VPS, or join an existing group with a one-time invitation file. The setup wizard checks the SSH host key, shows deployment progress and guards against overwriting an existing installation.
+- Boxes connect outbound using WireGuard, with WSS as a fallback. Browser TLS ends on the selected box. The relay coordinates access and forwards the encrypted panel connection.
+- Issue one browser credential for selected boxes in a group. Change its permissions or revoke access to close affected sessions. The panel still requires its usual login.
+- Manage administrator roles separately in each group. The last administrator keeps access. Local panel DNS is configured on creation and enrollment, with overlapping zones rejected.
+
+### 🛠️ Panel and networking
+
+- Search single and multiple choices across the panel. Menus stay within the visible area beside the sidebar and on small screens.
+- Settings now separates basic configuration from the optional AI assistant. Gateway mode can read the LAN interface address and subnet for review before saving.
+- Fixed overlapping navigation and assistant buttons, clipped node filters, routing templates, subscription intervals, router status labels, log controls and metric periods. Updated Russian labels.
+- X-ui now uses the selected route for inbound and version requests. After a timeout, retry manually. Selecting another panel resets direct mode.
+- Nginx access logs omit query strings and referrers. Managed relay containers use bounded log rotation.
+
+### ⚠️ Upgrading
+
+Group management is opt-in. Updating PiTun does not provision a VPS. Review firewall rules before deploying a relay. For private panel names, use PiTun DNS and install each box's panel CA from a trusted source. The browser credential and the panel CA serve different purposes.
+
+See the [group setup and trust model](https://github.com/DaveBugg/PiTun/blob/v1.8.1/controller/README.md) for ports, DNS and certificate instructions.
+
 ## v1.8.0 — 2026-11-29
 
 **AI assistant, independent SOCKS5 endpoints, safer routing and shared-panel chains — with the complete beta hardening batch.**

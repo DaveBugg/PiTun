@@ -576,6 +576,10 @@ async def apply_router_nat(
             f'{{ {", ".join(map(str, udp_ports))} }} accept'
         )
     wan_published_rules = ("\n" + "\n".join(fwd)) if fwd else ""
+    # Docker DNATs the local panel's published HTTP port before FORWARD.
+    # wg-fleet's own prerouting chain verifies the hub and local overlay address.
+    fleet_panel_rule = ('\n        iifname "wg-fleet" ct status dnat tcp dport 80 '
+                        'ct original proto-dst 80 accept') if settings.fleet_enabled else ""
 
     # One transaction, not two. `delete table` followed by a separate load
     # meant a script that failed to parse left NO ruleset behind — the box
@@ -646,7 +650,7 @@ table inet {_ROUTER_TABLE} {{
         # first apply cuts every LAN device off the panel, which also means
         # nobody can press the confirm button and the watchdog reverts a
         # working router purely because we blocked the way to its own UI.
-        iifname "{lan}" ct status dnat accept{wan_published_rules}
+        iifname "{lan}" ct status dnat accept{wan_published_rules}{fleet_panel_rule}
         # Container-to-container (the reverse proxy reaching the SPA) once
         # bridge-nf-call-iptables puts bridged traffic through this hook.
         iifname "br-*" oifname "br-*" accept

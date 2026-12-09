@@ -1,0 +1,26 @@
+name: pitun-group-relay
+services:
+  relay:
+    image: pitun-group-relay:local
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    volumes:
+      - ./keys:/keys:ro
+    ports:
+      - "127.0.0.1:29443:19443"
+      - "127.0.0.1:29444:9443"
+      - "127.0.0.1:31820:51820/udp"
+  ingress:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    network_mode: host
+    entrypoint: [nginx, "-g", "daemon off;"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    volumes:
+      - ./ingress.conf:/etc/nginx/nginx.conf:ro

@@ -47,11 +47,12 @@ describe('<PanelUpdateCard>', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('updates only after the confirmation, which mentions the database copy', async () => {
+  it.each([false, true])('reads and updates on the selected route after confirmation (direct=%s)', async (direct) => {
     const user = userEvent.setup()
-    render(wrap(<PanelUpdateCard serverId={1} />))
+    render(wrap(<PanelUpdateCard serverId={1} direct={direct} />))
     await user.click(await screen.findByRole('button', { name: /Update panel|Обновить панель/ }))
-    await waitFor(() => expect(xuiApi.updatePanel).toHaveBeenCalledWith(1))
+    expect(xuiApi.panelUpdateInfo).toHaveBeenCalledWith(1, direct)
+    await waitFor(() => expect(xuiApi.updatePanel).toHaveBeenCalledWith(1, direct))
     expect(JSON.stringify(confirmMock.mock.calls[0][0])).toMatch(/database|базу/)
     expect(await screen.findByText('Panel updated to 3.11.0.')).toBeInTheDocument()
   })

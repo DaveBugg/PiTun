@@ -10,21 +10,21 @@ import type { XuiPanelUpdateInfo, XuiPanelUpdateResult } from '@/types'
 // Updates the x-ui panel to the release PiTun has tested (not "whatever is
 // newest": a newer panel may change the API PiTun uses). Runs a pinned updater
 // over SSH; PiTun copies the panel database first and does not start without it.
-export function PanelUpdateCard({ serverId }: { serverId: number }) {
+export function PanelUpdateCard({ serverId, direct = false }: { serverId: number; direct?: boolean }) {
   const t = useT()
   const qc = useQueryClient()
   const confirm = useConfirm()
   const [result, setResult] = useState<XuiPanelUpdateResult | null>(null)
 
   const { data, isLoading } = useQuery<XuiPanelUpdateInfo>({
-    queryKey: ['xui', 'panel-update', serverId],
-    queryFn: () => xuiApi.panelUpdateInfo(serverId),
+    queryKey: ['xui', 'panel-update', serverId, direct],
+    queryFn: () => xuiApi.panelUpdateInfo(serverId, direct),
     refetchOnWindowFocus: false,
     retry: false,
   })
 
   const update = useMutation({
-    mutationFn: () => xuiApi.updatePanel(serverId),
+    mutationFn: () => xuiApi.updatePanel(serverId, direct),
     onSuccess: (r) => {
       setResult(r)
       qc.invalidateQueries({ queryKey: ['xui', 'panel-update', serverId] })

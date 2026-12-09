@@ -177,15 +177,15 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
 
       <div>
         <label className="block text-xs font-medium text-gray-400 mb-1">{t('Rule Type', 'Тип правила')}</label>
-        <select
+        <SearchableSelect
           value={form.rule_type}
-          onChange={(e) => set('rule_type', e.target.value as RuleType)}
+          onChange={(nextValue) => set('rule_type', nextValue as RuleType)}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           {RULE_TYPES.map((rt) => (
             <option key={rt} value={rt}>{t(RULE_TYPE_LABELS[rt], RULE_TYPE_LABELS_RU[rt])}</option>
           ))}
-        </select>
+        </SearchableSelect>
       </div>
 
       <div>
@@ -230,15 +230,15 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
 
       <div>
         <label className="block text-xs font-medium text-gray-400 mb-1">{t('Action', 'Действие')}</label>
-        <select
+        <SearchableSelect
           value={isNodeAction ? '_node' : isBalancerAction ? '_balancer' : form.action}
-          onChange={(e) => {
-            if (e.target.value === '_node') {
+          onChange={(nextValue) => {
+            if (nextValue === '_node') {
               set('action', '_node')
-            } else if (e.target.value === '_balancer') {
+            } else if (nextValue === '_balancer') {
               set('action', '_balancer')
             } else {
-              set('action', e.target.value)
+              set('action', nextValue)
             }
           }}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
@@ -252,7 +252,7 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
           {balancerGroups.length > 0 && (
             <option value="_balancer">{t('Route via balancer group…', 'Через группу балансировки…')}</option>
           )}
-        </select>
+        </SearchableSelect>
       </div>
 
       {isNodeAction && nodeOptions.length > 0 && (
@@ -270,16 +270,16 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
       {isBalancerAction && balancerGroups.length > 0 && (
         <div>
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Target Balancer Group', 'Целевая группа балансировки')}</label>
-          <select
+          <SearchableSelect
             value={form.customBalancer}
-            onChange={(e) => set('customBalancer', e.target.value)}
+            onChange={(nextValue) => set('customBalancer', nextValue)}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
           >
             <option value="">{t('Select balancer group…', 'Выберите группу…')}</option>
             {balancerGroups.map((bg) => (
               <option key={bg.id} value={bg.id}>{bg.name} ({bg.node_ids.length} {t('nodes', 'нод')}, {bg.strategy})</option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
       )}
 

@@ -1,3 +1,5 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useRef, useState } from 'react'
 import {
   Bot, Check, ChevronDown, ImagePlus, Loader2, Mic, MicOff, Plus, Send, Sparkles, Trash2, Undo2, Wrench, X, Zap,
@@ -476,7 +478,7 @@ export function AssistantPanel() {
           onClick={() => setOpen(true)}
           aria-label={t('Assistant', 'Помощник')}
           title={t('Assistant', 'Помощник')}
-          className="fixed bottom-5 right-5 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg hover:bg-brand-500 transition-colors"
+          className="fixed bottom-4 right-20 z-20 md:bottom-5 md:right-5 md:z-40 flex h-12 w-12 items-center justify-center rounded-full bg-brand-600 text-white shadow-lg hover:bg-brand-500 transition-colors"
         >
           <Sparkles className="h-5 w-5" />
           {(pending.data ?? []).length > 0 && (
@@ -495,15 +497,16 @@ export function AssistantPanel() {
         >
           <div className="flex items-center gap-2 border-b border-gray-800 px-3 py-2.5">
             <Bot className="h-5 w-5 text-brand-400 shrink-0" />
-            <select
+            <SearchableSelect
+              title={t('Chat history', 'История чатов')}
               value={cid ?? ''}
               disabled={busy}
-              onChange={(e) => { if (e.target.value) void load(Number(e.target.value)) }}
+              onChange={(nextValue) => { if (nextValue) void load(Number(nextValue)) }}
               className="min-w-0 flex-1 truncate rounded-sm bg-gray-900 border border-gray-800 px-2 py-1 text-sm text-gray-200"
             >
               {cid === null && <option value="">{t('New chat', 'Новый чат')}</option>}
               {(convs.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-            </select>
+            </SearchableSelect>
             {builtInEnabled && (
               <button onClick={newChat} disabled={busy}
                       title={t('New chat', 'Новый чат')} className="text-gray-400 hover:text-gray-200 disabled:opacity-50">
@@ -675,13 +678,18 @@ export function AssistantPanel() {
                     <Zap className="h-4 w-4" />
                   </button>
                   {menu && (
-                    <div className="absolute bottom-10 left-0 z-10 w-60 rounded-lg border border-gray-800 bg-gray-900 py-1 shadow-xl">
-                      {(macros.data ?? []).map((m) => (
-                        <button key={m.name} type="button" onClick={() => openForm(m.name)}
-                                className="block w-full px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800">
-                          {MACRO_LABEL[m.name] ? t(MACRO_LABEL[m.name].en, MACRO_LABEL[m.name].ru) : m.name}
-                        </button>
-                      ))}
+                    <div className="absolute bottom-10 left-0 z-10 max-h-[50dvh] w-60 overflow-y-auto rounded-lg border border-gray-800 bg-gray-900 p-2 shadow-xl">
+                      <ChoiceFilter items={macros.data ?? []} label={t('Find an action', 'Поиск по действиям')} autoFocus
+                        onDismiss={() => setMenu(false)} text={m => [m.name, MACRO_LABEL[m.name]?.en, MACRO_LABEL[m.name]?.ru].join(' ')}>
+                        {visible => (
+                          visible.map((m) => (
+                            <button key={m.name} type="button" onClick={() => openForm(m.name)}
+                                    className="block w-full px-3 py-1.5 text-left text-xs text-gray-200 hover:bg-gray-800">
+                              {MACRO_LABEL[m.name] ? t(MACRO_LABEL[m.name].en, MACRO_LABEL[m.name].ru) : m.name}
+                            </button>
+                          ))
+                        )}
+                      </ChoiceFilter>
                     </div>
                   )}
                 </div>

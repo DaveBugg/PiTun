@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState, useEffect } from 'react'
 import {
   Wifi, WifiOff, Radar, Search, RotateCcw, Pencil, Trash2,
@@ -5,7 +6,7 @@ import {
   Activity, Clock, ListFilter, Tag,
 } from 'lucide-react'
 import { isAxiosError } from 'axios'
-import { useConfirm } from '@/components/ConfirmModal'
+import { useConfirm, useNotice } from '@/components/ConfirmModal'
 import { clsx } from 'clsx'
 import { useDevices, useUpdateDevice, useDeleteDevice, useScanDevices, useBulkPolicy, useResetAllPolicies, useLastScanSummary } from '@/hooks/useDevices'
 import { useRoutingSets, useBulkAssignDevices } from '@/hooks/useRoutingSets'
@@ -40,6 +41,7 @@ function timeAgo(dateStr: string): string {
 }
 
 export function Devices() {
+  const notice = useNotice()
   const t = useT()
   const confirm = useConfirm()
   const [search, setSearch] = useState('')
@@ -154,7 +156,7 @@ export function Devices() {
             const d = err.response?.data?.detail
             if (typeof d === 'string') msg = d
           }
-          alert(msg)
+          void notice(msg)
         },
       },
     )
@@ -404,14 +406,13 @@ export function Devices() {
             never created a routing set. */}
         {routingSets.length > 0 && (
           <div className="flex items-center gap-1">
-            <select
+            <SearchableSelect
               value={
                 filterSet === 'any' ? 'any'
                 : filterSet === 'none' ? 'none'
                 : String(filterSet)
               }
-              onChange={(e) => {
-                const v = e.target.value
+              onChange={v => {
                 if (v === 'any') setFilterSet('any')
                 else if (v === 'none') setFilterSet('none')
                 else setFilterSet(Number(v))
@@ -424,7 +425,7 @@ export function Devices() {
               {routingSets.map((rs) => (
                 <option key={rs.id} value={rs.id}>{rs.name}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         )}
       </div>
@@ -459,14 +460,12 @@ export function Devices() {
             <>
               <span className="text-gray-700">|</span>
               <Tag className="h-3.5 w-3.5 text-purple-600 dark:text-purple-400" />
-              <select
+              <SearchableSelect
                 value=""
-                onChange={(e) => {
-                  const v = e.target.value
+                onChange={v => {
                   if (!v) return  // ignore the "Move to set…" placeholder
                   if (v === 'null') applyBulkSet(null)
                   else applyBulkSet(Number(v))
-                  e.target.value = ''  // reset to placeholder
                 }}
                 disabled={bulkAssignSet.isPending}
                 className="rounded-sm bg-gray-800 border border-gray-700 px-2 py-1 text-xs font-medium text-gray-200 focus:border-purple-500 focus:outline-hidden disabled:opacity-50"
@@ -480,7 +479,7 @@ export function Devices() {
                 {routingSets.map((rs) => (
                   <option key={rs.id} value={rs.id}>{rs.name}</option>
                 ))}
-              </select>
+              </SearchableSelect>
             </>
           )}
           <button
@@ -687,10 +686,9 @@ export function Devices() {
                         bypass TPROXY entirely at the nftables layer). */}
                     {routingSets.length > 0 && (
                       <td className="px-3 py-2.5">
-                        <select
+                        <SearchableSelect
                           value={d.routing_set_id === null ? 'null' : String(d.routing_set_id)}
-                          onChange={(e) => {
-                            const v = e.target.value
+                          onChange={v => {
                             assignSingleDeviceToSet(
                               d.id,
                               v === 'null' ? null : Number(v),
@@ -718,7 +716,7 @@ export function Devices() {
                           {routingSets.map((rs) => (
                             <option key={rs.id} value={rs.id}>{rs.name}</option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       </td>
                     )}
                     <td className="px-3 py-2.5 text-xs text-gray-500" title={d.last_seen}>

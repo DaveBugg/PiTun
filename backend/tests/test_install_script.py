@@ -7,14 +7,14 @@ would have passed while the shipped comparison was wrong.
 """
 import os
 import re
-import shutil
+from .shell import bash_for_tests
 import subprocess
 from pathlib import Path
 
 import pytest
 
 INSTALL_SH = Path(__file__).resolve().parents[2] / "install.sh"
-BASH = shutil.which("bash")
+BASH = bash_for_tests()
 
 pytestmark = pytest.mark.skipif(
     BASH is None or not INSTALL_SH.exists(), reason="bash or install.sh unavailable",

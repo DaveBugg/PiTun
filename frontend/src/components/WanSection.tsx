@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { Globe, AlertTriangle } from 'lucide-react'
 
 import { useT } from '@/hooks/useT'
@@ -57,15 +58,15 @@ export default function WanSection({
           <label className="block text-[11px] font-medium text-gray-400 mb-1">
             {t('Connection type', 'Тип подключения')}
           </label>
-          <select
+          <SearchableSelect
             value={values.mode}
-            onChange={(e) => onChange('wan_mode', e.target.value)}
+            onChange={(nextValue) => onChange('wan_mode', nextValue)}
             className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
           >
             <option value="dhcp">{t('Automatic (DHCP)', 'Автоматически (DHCP)')}</option>
             <option value="static">{t('Static address', 'Статический адрес')}</option>
             <option value="pppoe">{t('PPPoE (login required)', 'PPPoE (с логином)')}</option>
-          </select>
+          </SearchableSelect>
         </div>
         <div>
           <label className="block text-[11px] font-medium text-gray-400 mb-1">

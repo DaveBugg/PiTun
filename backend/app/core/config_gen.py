@@ -884,6 +884,8 @@ def _build_dns_section(
     # Pin DNS server IPs in hosts to prevent xray from trying to resolve
     # "tls://8.8.8.8" as a domain through its own DNS (recursive loop)
     dns_hosts: Dict[str, Any] = {}
+    for group in json.loads(settings_map.get("fleet_panel_dns", "{}")).values():
+        dns_hosts["domain:" + group["zone"]] = group["addresses"]
     import re as _re
     for srv in dns_servers:
         addr = srv if isinstance(srv, str) else srv.get("address", "")

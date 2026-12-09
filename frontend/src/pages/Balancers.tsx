@@ -1,3 +1,5 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, Layers } from 'lucide-react'
 import { InfoTip } from '@/components/InfoTip'
@@ -81,14 +83,14 @@ function BalancerModal({ initial, nodeOptions, onSave, onCancel, loading }: Moda
             'leastPing — xray измеряет пинг до каждой ноды и всегда выбирает самую быструю. random — распределяет соединения случайно по всем нодам группы. Обе стратегии автоматически пропускают офлайн-ноды.',
           )} />
         </label>
-        <select
+        <SearchableSelect
           value={strategy}
-          onChange={(e) => setStrategy(e.target.value as 'leastPing' | 'random')}
+          onChange={(nextValue) => setStrategy(nextValue as 'leastPing' | 'random')}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="leastPing">Least Ping</option>
           <option value="random">Random</option>
-        </select>
+        </SearchableSelect>
       </div>
 
       <div>
@@ -99,27 +101,31 @@ function BalancerModal({ initial, nodeOptions, onSave, onCancel, loading }: Moda
             'Ноды в этой группе балансировки. Все выбранные ноды должны быть доступны с RPi. Перед добавлением проверьте связность через health-check на странице Nodes.',
           )} />
         </label>
-        <div className="rounded-sm bg-gray-800 border border-gray-700 max-h-48 overflow-y-auto divide-y divide-gray-700/50">
-          {nodeOptions.length === 0 ? (
-            <div className="px-3 py-4 text-sm text-gray-500 text-center">{t('No nodes available', 'Нет доступных нод')}</div>
-          ) : (
-            nodeOptions.map((node) => (
-              <label
-                key={node.id}
-                className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-gray-700/50 transition-colors"
-              >
-                <input
-                  type="checkbox"
-                  checked={selectedIds.has(node.id)}
-                  onChange={() => toggleNode(node.id)}
-                  className="rounded-sm border-gray-600 bg-gray-700 text-brand-500"
-                />
-                <span className="text-sm text-gray-200">{node.name}</span>
-                <span className="ml-auto text-xs text-gray-600 font-mono">#{node.id}</span>
-              </label>
-            ))
+        <ChoiceFilter items={nodeOptions} text={node => node.name + ' #' + node.id} label={t('Find a node', 'Поиск по нодам')}>
+          {visible => (
+            <div className="rounded-sm bg-gray-800 border border-gray-700 max-h-48 overflow-y-auto divide-y divide-gray-700/50">
+              {nodeOptions.length === 0 ? (
+                <div className="px-3 py-4 text-sm text-gray-500 text-center">{t('No nodes available', 'Нет доступных нод')}</div>
+              ) : (
+                visible.map((node) => (
+                  <label
+                    key={node.id}
+                    className="flex items-center gap-3 px-3 py-2 cursor-pointer hover:bg-gray-700/50 transition-colors"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(node.id)}
+                      onChange={() => toggleNode(node.id)}
+                      className="rounded-sm border-gray-600 bg-gray-700 text-brand-500"
+                    />
+                    <span className="text-sm text-gray-200">{node.name}</span>
+                    <span className="ml-auto text-xs text-gray-600 font-mono">#{node.id}</span>
+                  </label>
+                ))
+              )}
+            </div>
           )}
-        </div>
+        </ChoiceFilter>
       </div>
 
       <div className="flex items-center gap-2">

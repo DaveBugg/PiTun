@@ -45,6 +45,7 @@ services:
     privileged: true            # needed for nftables manipulation
     pid: host                    # needed for nsenter to host PID 1
     volumes:
+      - ./controller:/app/controller:ro
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic              # migrations: picked up automatically by entrypoint.sh
       - ./backend/alembic.ini:/app/alembic.ini:ro
@@ -76,6 +77,9 @@ services:
       # Docker API endpoint used by NaiveManager. Default = direct socket.
       # Set to tcp://127.0.0.1:2375 to route through docker-proxy (secure profile).
       - DOCKER_HOST=unix:///var/run/docker.sock
+      - FLEET_ENABLED=${FLEET_ENABLED:-false}
+      - FLEET_ADDITIONAL_ORIGINS=${FLEET_ADDITIONAL_ORIGINS:-}
+      - FLEET_CONTROLLER_ORIGIN=${FLEET_CONTROLLER_ORIGIN:-}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/health"]
       interval: 30s

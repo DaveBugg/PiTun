@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { Copy, KeyRound, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -86,10 +87,10 @@ export function AssistantMcp({ enabled, onToggle }: {
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate() }}>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60}
                    placeholder={t('token name, e.g. laptop', 'имя токена, например ноутбук')} className={`${INPUT} flex-1 min-w-40`} />
-            <select value={scope} onChange={(e) => setScope(e.target.value as 'read' | 'plan')} className={`${INPUT} w-auto`}>
+            <SearchableSelect value={scope} onChange={(nextValue) => setScope(nextValue as 'read' | 'plan')} className={`${INPUT} w-auto`}>
               <option value="plan">{t('can propose plans', 'может предлагать планы')}</option>
               <option value="read">{t('read only', 'только чтение')}</option>
-            </select>
+            </SearchableSelect>
             <button type="submit" disabled={!name.trim() || create.isPending}
                     className="rounded-lg bg-gray-800 px-3 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-50">
               {t('Create token', 'Создать токен')}

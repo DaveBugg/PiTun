@@ -9,6 +9,8 @@ cascade-deleted the Node it had been exported to.
 from unittest import mock
 from unittest.mock import AsyncMock
 
+import pytest
+
 from app.models import (
     ChainChannel, ProxyChain, Server, XuiClient as XuiClientModel, XuiServer,
 )
@@ -27,6 +29,18 @@ def _seed_panel(session):
     session.commit()
     session.refresh(xs)
     return xs
+
+
+@pytest.mark.parametrize(("suffix", "expected"), [("", False), ("?direct=false", False), ("?direct=true", True)])
+def test_inbound_list_uses_only_requested_route(client, auth_headers, session, suffix, expected):
+    xs = _seed_panel(session)
+    with mock.patch("app.api.xui.XuiClient") as factory:
+        factory.return_value.__aenter__.return_value.list_inbounds = AsyncMock(return_value=[])
+        response = client.get(f"/api/xui/servers/{xs.id}/inbounds{suffix}", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == []
+    assert factory.call_count == 1
+    assert factory.call_args.kwargs["direct"] is expected
 
 
 class TestAddClientCachesNaturalId:

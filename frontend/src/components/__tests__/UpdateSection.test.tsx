@@ -51,6 +51,24 @@ describe('UpdateSection', () => {
     expect(updateApi.check).not.toHaveBeenCalled()
   })
 
+  it('keeps the update controls visible and checks when a link is followed', async () => {
+    vi.mocked(updateApi.check).mockResolvedValue({
+      current: '1.8.0', latest: 'v1.8.0', update_available: false,
+      network_path: 'direct', notes: null, error: null,
+    })
+    const qc = new QueryClient()
+    const panel = (revealKey?: string) => (
+      <QueryClientProvider client={qc}><UpdateSection revealKey={revealKey} /></QueryClientProvider>
+    )
+    const { rerender } = render(panel())
+    const heading = screen.getByRole('heading', { name: 'Updates' })
+    expect(heading.closest('details')).toBeNull()
+    await userEvent.click(heading)
+    expect(screen.getByRole('button', { name: /check for updates/i })).toBeVisible()
+    rerender(panel('update-link'))
+    await waitFor(() => expect(updateApi.check).toHaveBeenCalled())
+  })
+
   it('offers the update and names the route that answered', async () => {
     vi.mocked(updateApi.check).mockResolvedValue({
       current: '1.4.7', latest: 'v1.4.8', update_available: true,

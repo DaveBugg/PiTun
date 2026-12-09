@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -1022,9 +1023,9 @@ function PanelPicker({
   // That's much friendlier UX than the previous "disable the other
   // option" pattern, which dead-ended users with only 2 panels.
   return (
-    <select
+    <SearchableSelect
       value={value ?? ''}
-      onChange={(e) => onChange(Number(e.target.value))}
+      onChange={(nextValue) => onChange(Number(nextValue))}
       className="w-full rounded-lg bg-gray-900 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
     >
       <option value="" disabled>— pick a panel —</option>
@@ -1033,7 +1034,7 @@ function PanelPicker({
           {s.server_name} ({s.mode}) — {s.domain || s.server_host}
         </option>
       ))}
-    </select>
+    </SearchableSelect>
   )
 }
 

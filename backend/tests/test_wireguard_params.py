@@ -9,7 +9,7 @@ substitutions.
 import os
 import re
 import shlex
-import shutil
+from .shell import bash_for_tests
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +18,7 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent.parent / "scripts"
 SETUP_SCRIPT = SCRIPTS / "setup-wireguard-server.sh"
-BASH = shutil.which("bash")
+BASH = bash_for_tests()
 
 pytestmark = pytest.mark.skipif(
     BASH is None or not SETUP_SCRIPT.exists(),

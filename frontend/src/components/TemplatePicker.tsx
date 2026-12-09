@@ -1,3 +1,4 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -177,41 +178,45 @@ export function TemplatePicker({
 
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        {templates.map((tpl) => (
-          <TemplateCard
-            key={tpl.id}
-            template={tpl}
-            active={tpl.id === selected}
-            onClick={() => onChange(tpl.id, !!tpl.requires_php)}
-            onDelete={tpl.kind === 'custom' ? () => handleDelete(tpl) : undefined}
-            removing={removeMut.isPending && removeMut.variables === tpl.id}
-          />
-        ))}
-        {/* Upload card — last cell of the grid, dashed border to
-            visually separate from selectable entries. Click flips
-            into the inline upload form below; the form lands
-            full-width under the grid so the file inputs aren't
-            crammed into a 50%-width card. */}
-        {!showUploadForm && (
-          <button
-            type="button"
-            onClick={() => setShowUploadForm(true)}
-            className="rounded-lg border border-dashed border-gray-700 bg-gray-900/30 hover:bg-gray-900/60 hover:border-gray-600 px-3 py-2 text-left transition-colors flex items-start gap-2 text-gray-400 hover:text-gray-200"
-          >
-            <div className="text-gray-500 mt-0.5"><Plus className="h-4 w-4" /></div>
-            <div className="min-w-0">
-              <div className="text-sm font-medium">{t('Upload your own', 'Загрузить свой')}</div>
-              <div className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                {t(
-                  'Drop a .zip with index.html + assets. ≤10 MB.',
-                  'Скиньте .zip с index.html + ассеты. До 10 МБ.',
-                )}
-              </div>
-            </div>
-          </button>
+      <ChoiceFilter items={templates} text={tpl => [tpl.label, tpl.description, tpl.id].join(' ')} label={t('Find a template', 'Поиск по шаблонам')}>
+        {visible => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {visible.map((tpl) => (
+              <TemplateCard
+                key={tpl.id}
+                template={tpl}
+                active={tpl.id === selected}
+                onClick={() => onChange(tpl.id, !!tpl.requires_php)}
+                onDelete={tpl.kind === 'custom' ? () => handleDelete(tpl) : undefined}
+                removing={removeMut.isPending && removeMut.variables === tpl.id}
+              />
+            ))}
+            {/* Upload card — last cell of the grid, dashed border to
+                visually separate from selectable entries. Click flips
+                into the inline upload form below; the form lands
+                full-width under the grid so the file inputs aren't
+                crammed into a 50%-width card. */}
+            {!showUploadForm && (
+              <button
+                type="button"
+                onClick={() => setShowUploadForm(true)}
+                className="rounded-lg border border-dashed border-gray-700 bg-gray-900/30 hover:bg-gray-900/60 hover:border-gray-600 px-3 py-2 text-left transition-colors flex items-start gap-2 text-gray-400 hover:text-gray-200"
+              >
+                <div className="text-gray-500 mt-0.5"><Plus className="h-4 w-4" /></div>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">{t('Upload your own', 'Загрузить свой')}</div>
+                  <div className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    {t(
+                      'Drop a .zip with index.html + assets. ≤10 MB.',
+                      'Скиньте .zip с index.html + ассеты. До 10 МБ.',
+                    )}
+                  </div>
+                </div>
+              </button>
+            )}
+          </div>
         )}
-      </div>
+      </ChoiceFilter>
 
       {showUploadForm && (
         <form

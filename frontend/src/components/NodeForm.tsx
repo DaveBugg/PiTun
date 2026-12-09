@@ -114,13 +114,13 @@ export function NodeForm({ initial, onSave, onCancel, loading, nodes = [] }: Pro
   )
 
   const sel = (field: keyof FormData, options: string[]) => (
-    <select
+    <SearchableSelect
       value={String(form[field] ?? '')}
-      onChange={(e) => set(field, e.target.value as FormData[typeof field])}
+      onChange={(nextValue) => set(field, nextValue as FormData[typeof field])}
       className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
     >
       {options.map((o) => <option key={o} value={o}>{o}</option>)}
-    </select>
+    </SearchableSelect>
   )
 
   const fld = (label: React.ReactNode, children: React.ReactNode, hint?: string) => (
@@ -162,7 +162,7 @@ export function NodeForm({ initial, onSave, onCancel, loading, nodes = [] }: Pro
             onChange={(e) => set('enabled', e.target.checked)}
             className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
           />
-          <label htmlFor="enabled" className="text-sm text-gray-300">Enabled</label>
+          <label htmlFor="enabled" className="text-sm text-gray-300">{t('Enabled', 'Включено')}</label>
         </div>
       </section>
 
@@ -356,9 +356,9 @@ export function NodeForm({ initial, onSave, onCancel, loading, nodes = [] }: Pro
               'Опционально: привязать ноду к одному из серверов из вкладки Servers. Информационно — чтобы знать на какой машине крутится нода.',
             )} />
           </span>,
-          <select
+          <SearchableSelect
             value={serverId}
-            onChange={(e) => setServerId(e.target.value)}
+            onChange={(nextValue) => setServerId(nextValue)}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
           >
             <option value="">{t('— none —', '— нет —')}</option>
@@ -367,7 +367,7 @@ export function NodeForm({ initial, onSave, onCancel, loading, nodes = [] }: Pro
                 {s.name} ({s.host})
               </option>
             ))}
-          </select>,
+          </SearchableSelect>,
         )}
       </section>
 
@@ -452,14 +452,14 @@ export function NodeForm({ initial, onSave, onCancel, loading, nodes = [] }: Pro
           onClick={onCancel}
           className="rounded-lg px-4 py-2 text-sm text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
         >
-          Cancel
+          {t('Cancel', 'Отмена')}
         </button>
         <button
           type="submit"
           disabled={loading}
           className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
         >
-          {loading ? 'Saving…' : 'Save Node'}
+          {loading ? t('Saving…', 'Сохранение…') : t('Save Node', 'Сохранить ноду')}
         </button>
       </div>
     </form>

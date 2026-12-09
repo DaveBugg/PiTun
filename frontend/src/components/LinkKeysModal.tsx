@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { KeyRound, Loader2, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -108,9 +109,9 @@ export function LinkKeysModal({ onClose }: { onClose: () => void }) {
           className="space-y-2 border-t border-gray-800 pt-4"
         >
           <div className="grid grid-cols-2 gap-2">
-            <select value={kind} onChange={(e) => setKind(e.target.value as LinkKeyKind)} className={INPUT_CLASS}>
+            <SearchableSelect value={kind} onChange={(nextValue) => setKind(nextValue as LinkKeyKind)} className={INPUT_CLASS}>
               {KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
-            </select>
+            </SearchableSelect>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={meta.name}
                    required className={INPUT_CLASS + ' font-mono'} />
           </div>

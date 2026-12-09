@@ -97,6 +97,60 @@ class TestSettings:
         assert resp2.json()["failover_node_ids"] == [sample_node.id]
 
 
+class TestGatewayLan:
+    path = "/api/system/settings/gateway-lan"
+    values = {
+        "interface": "lan0",
+        "gateway_ip": "192.0.2.130",
+        "lan_cidr": "192.0.2.128/25",
+        "lan_interface": "lan0",
+    }
+
+    @staticmethod
+    def read_address(interface):
+        return ("192.0.2.130", 25) if interface == "lan0" else (None, None)
+
+    def test_saves_all_fields_and_detects_same_address(self, client, auth_headers, session, default_settings):
+        from sqlmodel import select
+        from app.models import Settings
+
+        with patch("app.api.system.read_interface_address", side_effect=self.read_address):
+            assert client.put(self.path, json=self.values, headers=auth_headers).status_code == 204
+            rows = session.exec(select(Settings).where(Settings.key.in_(self.values))).all()
+            assert {row.key: row.value for row in rows} == self.values
+            settings = client.get("/api/system/settings", headers=auth_headers).json()
+        assert {key: settings[key] for key in self.values} == self.values
+
+    @pytest.mark.parametrize(("changes", "status"), [
+        ({"interface": "lan 0"}, 422),
+        ({"gateway_ip": "192.0.2.256"}, 422),
+        ({"gateway_ip": 3221226114}, 422),
+        ({"lan_cidr": "192.0.2.130"}, 422),
+        ({"lan_cidr": "192.0.2.130/25"}, 422),
+        ({"lan_cidr": "192.0.2.0/24"}, 409),
+        ({"gateway_ip": "192.0.2.131"}, 409),
+        ({"lan_interface": "lan1"}, 422),
+        ({"interface": "lan1", "lan_interface": "lan1"}, 422),
+    ])
+    def test_invalid_or_stale_values_do_not_change_settings(
+        self, client, auth_headers, default_settings, changes, status,
+    ):
+        with patch("app.api.system.read_interface_address", side_effect=self.read_address):
+            before = client.get("/api/system/settings", headers=auth_headers).json()
+            result = client.put(self.path, json=self.values | changes, headers=auth_headers)
+            after = client.get("/api/system/settings", headers=auth_headers).json()
+        assert result.status_code == status
+        assert {key: after[key] for key in self.values} == {key: before[key] for key in self.values}
+
+    def test_router_mode_uses_its_own_lan_setup(self, client, auth_headers, session, default_settings):
+        from app.models import Settings
+
+        session.add(Settings(key="operating_mode", value="router"))
+        session.commit()
+        result = client.put(self.path, json=self.values, headers=auth_headers)
+        assert result.status_code == 409
+
+
 class TestLanProxyAuth:
     """LAN proxy auth on the explicit SOCKS5 + HTTP inbounds —
     settings round-trip, validation, and config_gen account injection.

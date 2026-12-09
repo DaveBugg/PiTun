@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Loader2, Radar, Sparkles, Trash2, XCircle } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -134,8 +135,7 @@ export function AssistantSection() {
       <div className="flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-200">
           <Sparkles className="h-4 w-4 text-brand-400" />
-          {t('Assistant', 'Помощник')}
-          <span className="rounded-sm bg-yellow-900/40 px-1.5 py-0.5 text-[10px] font-medium text-yellow-400">beta</span>
+          {t('AI Assistant', 'AI Помощник')}
         </h2>
         <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
           <input type="checkbox" checked={s.enabled} onChange={(e) => save.mutate({ enabled: e.target.checked })} />
@@ -152,9 +152,9 @@ export function AssistantSection() {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Provider', 'Провайдер')}</label>
-          <select value={p} onChange={(e) => save.mutate({ provider: e.target.value as AssistantProvider })} className={INPUT}>
+          <SearchableSelect value={p} onChange={(nextValue) => save.mutate({ provider: nextValue as AssistantProvider })} className={INPUT}>
             {s.providers.map((x) => <option key={x} value={x}>{PROVIDER_LABEL[x]}</option>)}
-          </select>
+          </SearchableSelect>
         </div>
         <div>
           <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
@@ -164,12 +164,12 @@ export function AssistantSection() {
               'Часть провайдеров отказывает запросам из некоторых стран; через активную ноду это обходится. Локальная модель всегда напрямую.',
             )} />
           </label>
-          <select value={s.egress} disabled={p === 'local'}
-                  onChange={(e) => save.mutate({ egress: e.target.value as 'active' | 'direct' })}
+          <SearchableSelect value={s.egress} disabled={p === 'local'}
+                  onChange={(nextValue) => save.mutate({ egress: nextValue as 'active' | 'direct' })}
                   className={clsx(INPUT, 'disabled:opacity-50')}>
             <option value="active">{t('through the active node', 'через активную ноду')}</option>
             <option value="direct">{t('directly', 'напрямую')}</option>
-          </select>
+          </SearchableSelect>
         </div>
       </div>
 
@@ -284,12 +284,12 @@ export function AssistantSection() {
           )} />
         </label>
         <div className="flex items-center gap-3">
-          <select value={s.small_mode} onChange={(e) => save.mutate({ small_mode: e.target.value as 'auto' | 'on' | 'off' })}
+          <SearchableSelect value={s.small_mode} onChange={(nextValue) => save.mutate({ small_mode: nextValue as 'auto' | 'on' | 'off' })}
                   className={clsx(INPUT, 'sm:w-60')}>
             <option value="auto">{t('auto', 'авто')}</option>
             <option value="on">{t('on', 'включён')}</option>
             <option value="off">{t('off', 'выключен')}</option>
-          </select>
+          </SearchableSelect>
           <span className="text-xs text-gray-500">
             {s.small_active ? t('active now', 'сейчас действует') : t('not active', 'не действует')}
           </span>
@@ -305,13 +305,13 @@ export function AssistantSection() {
               'Браузер: речь распознаёт сам браузер (звук уходит его разработчику). Провайдер: распознавание у провайдера (OpenAI или локальный сервер, если умеет). Сервер речи: OpenAI-совместимый whisper-сервер в сети. Микрофону нужна страница по HTTPS или localhost.',
             )} />
           </label>
-          <select value={s.voice_mode} onChange={(e) => save.mutate({ voice_mode: e.target.value as AssistantSettings['voice_mode'] })}
+          <SearchableSelect value={s.voice_mode} onChange={(nextValue) => save.mutate({ voice_mode: nextValue as AssistantSettings['voice_mode'] })}
                   className={INPUT}>
             <option value="browser">{t('browser', 'браузер')}</option>
             <option value="provider">{t('provider', 'провайдер')}</option>
             <option value="server">{t('speech server in LAN', 'сервер речи в сети')}</option>
             <option value="off">{t('off', 'выключен')}</option>
-          </select>
+          </SearchableSelect>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Speech language', 'Язык речи')}</label>
@@ -348,12 +348,12 @@ export function AssistantSection() {
             'Скриншоты, отправленные помощнику, удаляются из сохранённых чатов через это время (проверка раз в час). Текст чата остаётся.',
           )} />
         </label>
-        <select value={s.screenshot_days} onChange={(e) => save.mutate({ screenshot_days: Number(e.target.value) })}
+        <SearchableSelect value={s.screenshot_days} onChange={(nextValue) => save.mutate({ screenshot_days: Number(nextValue) })}
                 className={clsx(INPUT, 'sm:w-60')}>
           {[1, 3, 7, 30, 90].map((d) => (
             <option key={d} value={d}>{t(`${d} day(s)`, `${d} дн.`)}</option>
           ))}
-        </select>
+        </SearchableSelect>
       </div>
 
       <label className="flex items-center gap-2 text-xs text-gray-300">

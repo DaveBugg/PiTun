@@ -1,3 +1,5 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { clsx } from 'clsx'
@@ -165,38 +167,42 @@ function AutoCheckForm({
         {/* Scope */}
         <div>
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Scope', 'Область')}</label>
-          <select value={scopeKind} onChange={(e) => setScopeKind(e.target.value as AutoCheckScope)} className={inputCls}>
+          <SearchableSelect value={scopeKind} onChange={(nextValue) => setScopeKind(nextValue as AutoCheckScope)} className={inputCls}>
             <option value="all">{t('All nodes', 'Все ноды')}</option>
             <option value="subscription">{t('One subscription', 'Одна подписка')}</option>
             <option value="group">{t('One group', 'Одна группа')}</option>
             <option value="nodes">{t('Specific nodes', 'Выбранные ноды')}</option>
-          </select>
+          </SearchableSelect>
         </div>
 
         {scopeKind === 'subscription' && (
-          <select value={subId} onChange={(e) => setSubId(e.target.value)} className={inputCls}>
+          <SearchableSelect value={subId} onChange={(nextValue) => setSubId(nextValue)} className={inputCls}>
             <option value="">{t('— pick a subscription —', '— выберите подписку —')}</option>
             {subs.map((s) => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
-          </select>
+          </SearchableSelect>
         )}
 
         {scopeKind === 'group' && (
-          <select value={group} onChange={(e) => setGroup(e.target.value)} className={inputCls}>
+          <SearchableSelect value={group} onChange={(nextValue) => setGroup(nextValue)} className={inputCls}>
             <option value="">{t('— pick a group —', '— выберите группу —')}</option>
             {groups.map((g) => <option key={g} value={g}>{g}</option>)}
-          </select>
+          </SearchableSelect>
         )}
 
         {scopeKind === 'nodes' && (
-          <div className="max-h-48 overflow-y-auto rounded-sm border border-gray-800 bg-gray-900/40 p-2 space-y-1">
-            {nodes.length === 0 && <div className="text-xs text-gray-500 px-1">{t('No nodes', 'Нет нод')}</div>}
-            {nodes.map((n) => (
-              <label key={n.id} className="flex items-center gap-2 text-sm text-gray-300 px-1 py-0.5 cursor-pointer hover:bg-gray-800/60 rounded-sm">
-                <input type="checkbox" checked={nodeIds.has(n.id)} onChange={() => toggleNode(n.id)} className="accent-brand-500" />
-                <span className="truncate">{n.name}</span>
-              </label>
-            ))}
-          </div>
+          <ChoiceFilter items={nodes} text={node => node.name + ' #' + node.id} label={t('Find a node', 'Поиск по нодам')}>
+            {visible => (
+              <div className="max-h-48 overflow-y-auto rounded-sm border border-gray-800 bg-gray-900/40 p-2 space-y-1">
+                {nodes.length === 0 && <div className="text-xs text-gray-500 px-1">{t('No nodes', 'Нет нод')}</div>}
+                {visible.map((n) => (
+                  <label key={n.id} className="flex items-center gap-2 text-sm text-gray-300 px-1 py-0.5 cursor-pointer hover:bg-gray-800/60 rounded-sm">
+                    <input type="checkbox" checked={nodeIds.has(n.id)} onChange={() => toggleNode(n.id)} className="accent-brand-500" />
+                    <span className="truncate">{n.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </ChoiceFilter>
         )}
 
         {/* Status + run-now */}

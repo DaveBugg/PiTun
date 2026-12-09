@@ -361,21 +361,21 @@ function EndpointFormModal({
 
         <div>
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Mode', 'Режим')}</label>
-          <select value={mode} onChange={(e) => setMode(e.target.value as ProxyEndpointMode)} className={inputCls}>
+          <SearchableSelect value={mode} onChange={(nextValue) => setMode(nextValue as ProxyEndpointMode)} className={inputCls}>
             <option value="global">{t('Global — everything goes to the assigned egress', 'Глобально — всё в назначенный выход')}</option>
             <option value="routing_set">{t('Routing set — set rules first, egress is the catch-all', 'Набор правил — сначала правила, выход — по умолчанию')}</option>
-          </select>
+          </SearchableSelect>
         </div>
 
         {mode === 'routing_set' && (
           <div>
             <label className="block text-xs font-medium text-gray-400 mb-1">{t('Routing set', 'Набор правил')}</label>
-            <select value={setId} onChange={(e) => setSetId(e.target.value)} className={inputCls}>
+            <SearchableSelect value={setId} onChange={(nextValue) => setSetId(nextValue)} className={inputCls}>
               <option value="">{t('Select…', 'Выберите…')}</option>
               {routingSets.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         )}
 

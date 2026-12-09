@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useRef, useState } from 'react'
 import {
   Download, Fingerprint, KeyRound, Link, Lock, Plus, RefreshCw, Rss, Trash2, Upload, Zap,
@@ -88,13 +89,13 @@ function SubForm({
       className="space-y-4"
     >
       <div>
-        <label className="block text-xs font-medium text-gray-400 mb-1">Name</label>
+        <label className="block text-xs font-medium text-gray-400 mb-1">{t('Name', 'Название')}</label>
         <input
           value={form.name}
           onChange={(e) => set('name', e.target.value)}
           required
           autoFocus
-          placeholder="My Subscription"
+          placeholder={t('My Subscription', 'Моя подписка')}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         />
       </div>
@@ -110,15 +111,15 @@ function SubForm({
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 font-mono focus:border-brand-500 focus:outline-hidden"
         />
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
             User-Agent
             <InfoTip className="ml-0.5" text="User agent sent when fetching the subscription. Providers serve different formats based on UA. v2ray → base64 URI list, clash → YAML, sing-box → JSON config, happ/streisand → bypass some CDN protections, chrome → full browser UA for strict CDN. Manage the list with the 'UA templates' button on this page — a template can also carry extra request headers." />
           </label>
-          <select
+          <SearchableSelect
             value={form.ua}
-            onChange={(e) => set('ua', e.target.value)}
+            onChange={(nextValue) => set('ua', nextValue)}
             disabled={!!form.custom_ua.trim()}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden disabled:opacity-50"
           >
@@ -134,7 +135,7 @@ function SubForm({
                 {t(`${form.ua} (missing template)`, `${form.ua} (шаблон удалён)`)}
               </option>
             )}
-          </select>
+          </SearchableSelect>
           <div className="mt-1 flex items-start justify-between gap-2">
             <span className="text-[11px] text-gray-600 font-mono truncate" title={selectedTemplate?.user_agent}>
               {selectedTemplate?.user_agent ?? ''}
@@ -158,17 +159,17 @@ function SubForm({
         </div>
         <div>
           <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
-            Update Interval
+            {t('Update Interval', 'Интервал обновления')}
             <InfoTip className="ml-0.5" text="How often to auto-update. The scheduler checks every minute and refreshes subscriptions when the interval has elapsed." />
           </label>
-          <div className="flex rounded-sm overflow-hidden border border-gray-700">
+          <div className="grid grid-cols-6 rounded-sm overflow-hidden border border-gray-700">
             {INTERVAL_PRESETS.map((p) => (
               <button
                 key={p.value}
                 type="button"
                 onClick={() => set('update_interval', p.value)}
                 className={clsx(
-                  'flex-1 px-1.5 py-1.5 text-xs font-medium transition-colors',
+                  'min-w-0 py-2 text-xs font-medium transition-colors',
                   form.update_interval === p.value
                     ? 'bg-brand-600 text-white'
                     : 'bg-gray-800 text-gray-400 hover:text-gray-200',
@@ -182,7 +183,7 @@ function SubForm({
       </div>
       <div>
         <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
-          Custom User-Agent (override, optional)
+          {t('Custom User-Agent (override, optional)', 'Свой User-Agent (необязательно)')}
           <InfoTip className="ml-0.5" text="Override the User-Agent picked from the dropdown above. Paste the exact UA string the panel docs require — useful for non-standard panels that gate on a fingerprint we don't ship a preset for. When set, the dropdown is ignored. Leave empty for normal use." />
         </label>
         <input
@@ -194,7 +195,7 @@ function SubForm({
       </div>
       <div>
         <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
-          Name Filter (regex, optional)
+          {t('Name Filter (regex, optional)', 'Фильтр по имени (регулярное выражение, необязательно)')}
           <InfoTip className="ml-0.5" text="Optional regex to filter imported nodes by name. Example: 'HK|SG' keeps only nodes with HK or SG in their name. Leave empty to import all nodes." />
         </label>
         <input
@@ -212,7 +213,7 @@ function SubForm({
             onChange={(e) => set('auto_update', e.target.checked)}
             className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
           />
-          Auto-update
+          {t('Auto-update', 'Автообновление')}
         </label>
         <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
           <input
@@ -221,7 +222,7 @@ function SubForm({
             onChange={(e) => set('enabled', e.target.checked)}
             className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
           />
-          Enabled
+          {t('Enabled', 'Включено')}
         </label>
         <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
           <input
@@ -230,7 +231,7 @@ function SubForm({
             onChange={(e) => set('rotate_hwid', e.target.checked)}
             className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
           />
-          Rotate HWID
+          {t('Rotate HWID', 'Менять HWID')}
           <InfoTip className="ml-0.5" text="When enabled, each refresh generates a fresh random X-Hwid header instead of the stable machine-id-derived one. Most panels device-bind on first HWID, so leave OFF by default. Turn ON only if a panel starts returning degraded payloads (e.g. placeholder 'proxy' dummies) to the stable HWID — a fresh UUID often gets past the throttle." />
         </label>
         <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
@@ -240,16 +241,16 @@ function SubForm({
             onChange={(e) => set('allow_insecure_tls', e.target.checked)}
             className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
           />
-          Allow self-signed certificate
+          {t('Allow self-signed certificate', 'Разрешить самоподписанный сертификат')}
           <InfoTip className="ml-0.5" text="The subscription URL's HTTPS certificate is verified by default. Tick this only for a panel that uses a self-signed or otherwise untrusted certificate — without verification anyone on the path can read the token in the URL and swap the node list." />
         </label>
       </div>
       <div className="flex justify-end gap-3 pt-2 border-t border-gray-800">
         <button type="button" onClick={onCancel} className="rounded-lg px-4 py-2 text-sm text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors">
-          Cancel
+          {t('Cancel', 'Отмена')}
         </button>
         <button type="submit" disabled={loading} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors">
-          {loading ? 'Saving…' : 'Save'}
+          {loading ? t('Saving…', 'Сохранение…') : t('Save', 'Сохранить')}
         </button>
       </div>
     </form>
@@ -505,7 +506,7 @@ export function Subscriptions() {
   return (
     <div className="p-4 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-gray-100">Subscriptions</h1>
+        <h1 className="text-xl font-bold text-gray-100">{t('Subscriptions', 'Подписки')}</h1>
         <div className="flex items-center gap-2">
           {/* UA templates: manage, export, import. */}
           <div className="flex items-center rounded-lg bg-gray-800 overflow-hidden">
@@ -568,7 +569,7 @@ export function Subscriptions() {
             className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
           >
             <Plus className="h-4 w-4" />
-            Add
+            {t('Add', 'Добавить')}
           </button>
         </div>
       </div>
@@ -593,7 +594,7 @@ export function Subscriptions() {
       <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-3">
         <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 mb-2">
           <Zap className="h-3.5 w-3.5" />
-          Quick Add — paste subscription URL or a happ:// / incy:// link
+          {t('Quick Add — paste a subscription URL or a happ:// / incy:// link', 'Быстрое добавление по ссылке на подписку, happ:// или incy://')}
         </label>
         <div className="flex gap-2">
           <div className="relative flex-1">
@@ -611,17 +612,17 @@ export function Subscriptions() {
             disabled={!quickUrl.trim() || create.isPending || quickBusy}
             className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors whitespace-nowrap"
           >
-            {create.isPending || quickBusy ? 'Adding…' : 'Add'}
+            {create.isPending || quickBusy ? t('Adding…', 'Добавление…') : t('Add', 'Добавить')}
           </button>
         </div>
         {quickError && <p role="alert" className="text-xs text-red-400 mt-1.5">{quickError}</p>}
         <p className="text-[11px] text-gray-600 mt-1.5">
-          Auto-update: 24h · UA: v2ray · Press Enter or click Add. Edit settings later on the subscription card.
+          {t('Refreshes daily with v2ray. Press Enter or click Add. You can edit settings later.', 'Подписка будет обновляться раз в сутки с User-Agent v2ray. Нажмите Enter или «Добавить». Параметры можно поменять позже.')}
         </p>
       </div>
 
       {subs.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">No subscriptions yet. Paste a URL above or click Add.</div>
+        <div className="text-center py-12 text-gray-500">{t('No subscriptions yet. Paste a URL above or click Add.', 'Подписок пока нет. Вставьте ссылку выше или нажмите «Добавить».')}</div>
       ) : (
         <div className="space-y-3">
           {subs.map((sub) => {
@@ -740,7 +741,7 @@ export function Subscriptions() {
         >
           <div className="w-full max-w-lg rounded-2xl bg-gray-950 border border-gray-800 p-6">
             <h2 id="subscription-modal-title" className="text-base font-semibold text-gray-100 mb-5 pr-8">
-              {modal === 'add' ? 'Add Subscription' : 'Edit Subscription'}
+              {modal === 'add' ? t('Add Subscription', 'Добавить подписку') : t('Edit Subscription', 'Изменить подписку')}
             </h2>
             <SubForm
               initial={editSub ?? undefined}

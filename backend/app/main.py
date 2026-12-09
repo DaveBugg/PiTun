@@ -310,7 +310,19 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Endpoint sync on boot failed: %s", exc)
 
-    yield
+    from pathlib import Path as FleetPath
+    app.state.fleet_enabled = settings.fleet_enabled or FleetPath("data/fleet/enabled").is_file()
+    app.state.fleet_task = None
+    if app.state.fleet_enabled:
+        from app.fleet_agent.transport import run as run_fleet_transport
+        app.state.fleet_task = asyncio.create_task(run_fleet_transport())
+    try:
+        yield
+    finally:
+        if app.state.fleet_task:
+            app.state.fleet_task.cancel()
+            await asyncio.gather(app.state.fleet_task, return_exceptions=True)
+    app.state.fleet_enabled = False
 
     # ── Shutdown ─────────────────────────────────────────────────────────────
     logger.info("PiTun backend shutting down")
@@ -425,6 +437,8 @@ app.include_router(domain_stats_api.router, prefix="/api", dependencies=_auth)
 app.include_router(resources_api.router, prefix="/api", dependencies=_auth)
 app.include_router(backup.router, prefix="/api", dependencies=_auth)
 app.include_router(devices.router, prefix="/api", dependencies=_auth)
+from app.fleet_agent.api import router as fleet_router
+app.include_router(fleet_router, prefix="/api", dependencies=_auth)
 app.include_router(diagnostics.router, prefix="/api", dependencies=_auth)
 app.include_router(events.router, prefix="/api", dependencies=_auth)
 app.include_router(servers.router, prefix="/api", dependencies=_auth)

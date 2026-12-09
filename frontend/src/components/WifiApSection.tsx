@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useQuery } from '@tanstack/react-query'
 import { Wifi, AlertTriangle } from 'lucide-react'
 
@@ -129,41 +130,41 @@ export default function WifiApSection({
               <label className="block text-[11px] font-medium text-gray-400 mb-1">
                 {t('Band', 'Диапазон')}
               </label>
-              <select
+              <SearchableSelect
                 value={wifi.band}
-                onChange={(e) => { onChange('wifi_band', e.target.value); onChange('wifi_channel', 0) }}
+                onChange={(nextValue) => { onChange('wifi_band', nextValue); onChange('wifi_channel', 0) }}
                 className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
               >
                 <option value="2.4">2.4 GHz</option>
                 <option value="5">5 GHz</option>
-              </select>
+              </SearchableSelect>
             </div>
             <div>
               <label className="block text-[11px] font-medium text-gray-400 mb-1">
                 {t('Channel', 'Канал')}
               </label>
-              <select
+              <SearchableSelect
                 value={wifi.channel}
-                onChange={(e) => onChange('wifi_channel', Number(e.target.value))}
+                onChange={(nextValue) => onChange('wifi_channel', Number(nextValue))}
                 className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
               >
                 {channels.map((c) => (
                   <option key={c} value={c}>{c === 0 ? t('auto', 'авто') : c}</option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
             <div>
               <label className="block text-[11px] font-medium text-gray-400 mb-1">
                 {t('Security', 'Защита')}
               </label>
-              <select
+              <SearchableSelect
                 value={wifi.security}
-                onChange={(e) => onChange('wifi_security', e.target.value)}
+                onChange={(nextValue) => onChange('wifi_security', nextValue)}
                 className="w-full rounded-lg bg-gray-950 border border-gray-800 px-3 py-2 text-sm text-gray-100 focus:outline-hidden focus:border-gray-600"
               >
                 <option value="wpa2">WPA2</option>
                 <option value="wpa2wpa3">WPA2 + WPA3</option>
-              </select>
+              </SearchableSelect>
             </div>
           </div>
 

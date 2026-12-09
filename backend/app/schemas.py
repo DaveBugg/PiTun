@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Dict, Optional, List, Any
 from datetime import datetime
+from ipaddress import IPv4Address, IPv4Network
 
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -1502,6 +1503,28 @@ class ModeUpdate(BaseModel):
 
 class ActiveNodeUpdate(BaseModel):
     node_id: int
+
+
+class GatewayLanUpdate(BaseModel):
+    interface: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$")
+    gateway_ip: IPv4Address
+    lan_cidr: IPv4Network
+    lan_interface: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$")
+
+    @field_validator("gateway_ip", mode="before")
+    @classmethod
+    def require_ipv4_text(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise ValueError("Provide the IPv4 address in dotted decimal notation")
+        return value
+
+    @field_validator("lan_cidr", mode="before")
+    @classmethod
+    def require_prefix_length(cls, value: Any) -> Any:
+        prefix = value.partition("/")[2] if isinstance(value, str) else ""
+        if not prefix.isascii() or not prefix.isdecimal():
+            raise ValueError("Provide a LAN network with a numeric CIDR prefix length")
+        return value
 
 
 class SettingsRead(BaseModel):

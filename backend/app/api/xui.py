@@ -1699,7 +1699,7 @@ async def sync_xui_server(
 
 @router.get("/servers/{xui_server_id}/inbounds")
 async def list_inbounds(
-    xui_server_id: int, session: AsyncSession = Depends(get_session),
+    xui_server_id: int, session: AsyncSession = Depends(get_session), direct: bool = False,
 ):
     """Live list of inbounds from the panel. Includes everything —
     PiTun-managed AND hand-added. Frontend filters by `email` prefix
@@ -1713,7 +1713,7 @@ async def list_inbounds(
     xs, srv = await _get_xs_or_404(xui_server_id, session)
     base_url = _api_base_url(xs, srv)
     async with XuiClient(
-        base_url=base_url, api_token=xs.api_token, verify_tls=False,
+        base_url=base_url, api_token=xs.api_token, verify_tls=False, direct=direct,
     ) as client:
         try:
             inbounds = await client.list_inbounds()

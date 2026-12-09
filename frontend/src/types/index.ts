@@ -504,6 +504,7 @@ export interface SystemVersions {
 
 export interface SystemSettings {
   mode: ProxyMode
+  operating_mode?: 'gateway' | 'router'
   active_node_id?: number
   failover_enabled: boolean
   failover_node_ids: number[]

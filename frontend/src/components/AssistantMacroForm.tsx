@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { X } from 'lucide-react'
 
@@ -89,10 +90,10 @@ export function MacroForm({ macro, initial, reason, busy, onSubmit, onClose }: {
             <input type="checkbox" checked={!!flags[k]} onChange={(e) => setFlags({ ...flags, [k]: e.target.checked })}
                    className="ml-2 align-middle" />
           ) : p.enum ? (
-            <select value={text[k] ?? ''} onChange={(e) => setText({ ...text, [k]: e.target.value })} className={INPUT}>
+            <SearchableSelect value={text[k] ?? ''} onChange={(nextValue) => setText({ ...text, [k]: nextValue })} className={INPUT}>
               <option value="">—</option>
               {p.enum.map((v) => <option key={v} value={v}>{v}</option>)}
-            </select>
+            </SearchableSelect>
           ) : (
             <input value={text[k] ?? ''} onChange={(e) => setText({ ...text, [k]: e.target.value })}
                    inputMode={p.type === 'integer' || p.type === 'number' ? 'numeric' : undefined}

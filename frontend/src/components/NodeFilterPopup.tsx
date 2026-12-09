@@ -1,3 +1,5 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
+import { AnchoredMenu } from '@/components/AnchoredMenu'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Filter, X } from 'lucide-react'
@@ -94,7 +96,7 @@ export function NodeFilterPopup({ value, onChange, protocols, groups = [] }: Nod
   const set = <K extends keyof NodeFilterState>(key: K, v: NodeFilterState[K]) =>
     onChange({ ...value, [key]: v })
 
-  // Subscription dropdown encodes three modes in one <select>:
+  // The source selector encodes three modes:
   //   ''       = all sources (no subscription filter)
   //   'local'  = subscription_id IS NULL (locally-added nodes only)
   //   <id>     = belongs to that subscription
@@ -139,7 +141,7 @@ export function NodeFilterPopup({ value, onChange, protocols, groups = [] }: Nod
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-1 w-[min(92vw,20rem)] rounded-lg border border-gray-700 bg-gray-950 shadow-xl z-50 p-3 space-y-3">
+        <AnchoredMenu className="rounded-lg border border-gray-700 bg-gray-950 z-50 p-3 space-y-3">
           {/* Header — title + clear-all */}
           <div className="flex items-center justify-between pb-2 border-b border-gray-800">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
@@ -164,24 +166,23 @@ export function NodeFilterPopup({ value, onChange, protocols, groups = [] }: Nod
             <label className="text-[11px] uppercase tracking-wider text-gray-500">
               {t('Source', 'Источник')}
             </label>
-            <select
+            <SearchableSelect
               value={sourceValue}
-              onChange={(e) => handleSourceChange(e.target.value)}
+              onChange={(nextValue) => handleSourceChange(nextValue)}
               className="w-full rounded-md border border-gray-800 bg-gray-900 px-2 py-1.5 text-sm text-gray-200 focus:border-brand-400 focus:outline-hidden"
             >
               <option value="">{t('All sources', 'Все источники')}</option>
               <option value="local">
                 {t('Local only (no subscription)', 'Только локальные (без подписки)')}
               </option>
-              {subs.length > 0 && (
-                <option disabled>──────────</option>
-              )}
-              {subs.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} {s.node_count ? `(${s.node_count})` : ''}
-                </option>
-              ))}
-            </select>
+              {subs.length > 0 && <optgroup label={t('Subscriptions', 'Подписки')}>
+                {subs.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} {s.node_count ? `(${s.node_count})` : ''}
+                  </option>
+                ))}
+              </optgroup>}
+            </SearchableSelect>
           </div>
 
           {/* Protocol — only render if there's a choice to make */}
@@ -238,19 +239,19 @@ export function NodeFilterPopup({ value, onChange, protocols, groups = [] }: Nod
               <label className="text-[11px] uppercase tracking-wider text-gray-500">
                 {t('Group', 'Группа')}
               </label>
-              <select
+              <SearchableSelect
                 value={value.group ?? ''}
-                onChange={(e) => set('group', e.target.value === '' ? undefined : e.target.value)}
+                onChange={(nextValue) => set('group', nextValue === '' ? undefined : nextValue)}
                 className="w-full rounded-md border border-gray-800 bg-gray-900 px-2 py-1.5 text-sm text-gray-200 focus:border-brand-400 focus:outline-hidden"
               >
                 <option value="">{t('All groups', 'Все группы')}</option>
                 {groups.map((g) => (
                   <option key={g} value={g}>{g}</option>
                 ))}
-              </select>
+              </SearchableSelect>
             </div>
           )}
-        </div>
+        </AnchoredMenu>
       )}
     </div>
   )

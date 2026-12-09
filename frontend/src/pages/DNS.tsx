@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import React, { useState, useEffect } from 'react'
 import {
   Globe,
@@ -131,16 +132,16 @@ function DnsSettingsSection({
             'Способ резолвинга DNS в xray. plain — обычный UDP DNS. doh — DNS-over-HTTPS (зашифровано, труднее перехватить). dot — DNS-over-TCP на порту 53 (БЕЗ шифрования: xray-core не поддерживает нативный DoT, режим падает до plaintext TCP). fakedns — синтетические IP для маршрутизации. Влияет на основной upstream DNS-сервер.',
           )} />
         </label>
-        <select
+        <SearchableSelect
           value={form.dns_mode}
-          onChange={(e) => set('dns_mode', e.target.value)}
+          onChange={(nextValue) => set('dns_mode', nextValue)}
           className="rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="plain">Plain DNS (UDP)</option>
           <option value="doh">DNS-over-HTTPS (DoH) — encrypted</option>
           <option value="dot">DNS-over-TCP/53 — NOT encrypted (xray has no DoT)</option>
           <option value="fakedns">FakeDNS</option>
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Servers */}
@@ -245,15 +246,15 @@ function DnsSettingsSection({
               'Какие типы адресов xray отдаёт LAN-клиентам. UseIPv4 (рекомендуется) отдаёт только A-записи — закрывает IPv6-утечку: TPROXY у PiTun только IPv4, и AAAA-ответ позволил бы клиенту обойти прокси по IPv6 через роутер. Меняй только если IPv6 обрабатывается иначе.',
             )} />
           </label>
-          <select
+          <SearchableSelect
             value={form.dns_query_strategy ?? 'UseIPv4'}
-            onChange={(e) => set('dns_query_strategy', e.target.value)}
+            onChange={(nextValue) => set('dns_query_strategy', nextValue)}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
           >
             <option value="UseIPv4">UseIPv4 — IPv4 only (recommended, no leak)</option>
             <option value="UseIP">UseIP — IPv4 + IPv6 (may leak)</option>
             <option value="UseIPv6">UseIPv6 — IPv6 only</option>
-          </select>
+          </SearchableSelect>
         </div>
       </div>
 
@@ -266,10 +267,10 @@ function DnsSettingsSection({
             'Если выбрана нода, запросы к DNS-upstream (DoH / DoT / plain) идут через неё. Полезно, когда DoH до upstream заблокирован или ломается на активной ноде. При "Напрямую" DNS никогда не проходит через прокси.',
           )} />
         </label>
-        <select
+        <SearchableSelect
           aria-label={t('DNS goes through', 'DNS идёт через')}
           value={dnsOutbound}
-          onChange={(e) => set('dns_outbound', e.target.value)}
+          onChange={(nextValue) => set('dns_outbound', nextValue)}
           className="rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="">{t('Default — follow routing rules', 'По умолчанию — по правилам маршрутизации')}</option>
@@ -282,7 +283,7 @@ function DnsSettingsSection({
               {t(`node #${missingNodeId} (missing)`, `нода #${missingNodeId} (не найдена)`)}
             </option>
           )}
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Host resolver — the BOX's own DNS, separate from client DNS above */}
@@ -349,6 +350,7 @@ function RuleForm({
   onCancel: () => void
   submitting: boolean
 }) {
+  const t = useT()
   const [form, setForm] = useState<DnsRuleCreate>({ ...initial })
   const set = <K extends keyof DnsRuleCreate>(k: K, v: DnsRuleCreate[K]) =>
     setForm((prev) => ({ ...prev, [k]: v }))
@@ -357,44 +359,44 @@ function RuleForm({
     <div className="rounded-lg border border-gray-700 bg-gray-900 p-4 space-y-3">
       <div className="grid grid-cols-2 gap-3">
         <Input
-          label="Name (optional)"
+          label={t('Name (optional)', 'Название (необязательно)')}
           value={form.name}
           onChange={(v) => set('name', v)}
           placeholder="e.g. China DNS"
         />
         <Input
-          label="Domain Match"
+          label={t('Domain Match', 'Условие для домена')}
           value={form.domain_match}
           onChange={(v) => set('domain_match', v)}
           placeholder="geosite:cn, netflix.com, keyword:ads"
         />
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Input
-          label="DNS Server"
+          label={t('DNS Server', 'Сервер DNS')}
           value={form.dns_server}
           onChange={(v) => set('dns_server', v)}
           placeholder="114.114.114.114"
-          className="col-span-2"
+          className="sm:col-span-2"
         />
         <div>
-          <label className="block text-xs font-medium text-gray-400 mb-1">Type</label>
-          <select
+          <label className="block text-xs font-medium text-gray-400 mb-1">{t('Type', 'Тип')}</label>
+          <SearchableSelect
             value={form.dns_type}
-            onChange={(e) => set('dns_type', e.target.value as DnsRuleCreate['dns_type'])}
+            onChange={(nextValue) => set('dns_type', nextValue as DnsRuleCreate['dns_type'])}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
           >
-            <option value="plain">Plain (UDP)</option>
-            <option value="doh">DoH (encrypted)</option>
-            <option value="dot">TCP/53 (not encrypted)</option>
-          </select>
+            <option value="plain">{t('Plain (UDP)', 'Обычный (UDP)')}</option>
+            <option value="doh">{t('DoH (encrypted)', 'DoH (с шифрованием)')}</option>
+            <option value="dot">{t('TCP/53 (not encrypted)', 'TCP/53 (без шифрования)')}</option>
+          </SearchableSelect>
         </div>
       </div>
-      <div className="flex items-center gap-3 pt-1">
+      <div className="flex flex-wrap items-center gap-3 pt-1">
         <Toggle
           checked={form.enabled}
           onChange={(v) => set('enabled', v)}
-          label="Enabled"
+          label={t('Enabled', 'Включено')}
         />
         <div className="ml-auto flex gap-2">
           <button
@@ -402,7 +404,7 @@ function RuleForm({
             className="flex items-center gap-1 rounded-sm px-3 py-1.5 text-xs bg-gray-700 text-gray-300 hover:bg-gray-600 transition-colors"
           >
             <X className="h-3.5 w-3.5" />
-            Cancel
+            {t('Cancel', 'Отмена')}
           </button>
           <button
             onClick={() => onSubmit(form)}
@@ -410,7 +412,7 @@ function RuleForm({
             className="flex items-center gap-1 rounded-sm px-3 py-1.5 text-xs bg-brand-600 text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
           >
             <Save className="h-3.5 w-3.5" />
-            {submitting ? 'Saving…' : 'Save Rule'}
+            {submitting ? t('Saving…', 'Сохранение…') : t('Save Rule', 'Сохранить')}
           </button>
         </div>
       </div>
@@ -440,13 +442,13 @@ function DnsRulesSection({
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-gray-200">DNS Rules</h2>
+        <h2 className="text-sm font-semibold text-gray-200">{t('DNS Rules', 'Правила DNS')}</h2>
         <button
           onClick={() => { setShowAdd(true); setEditId(null) }}
           className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs bg-brand-600 text-white hover:bg-brand-500 transition-colors"
         >
           <Plus className="h-3.5 w-3.5" />
-          Add Rule
+          {t('Add Rule', 'Добавить правило')}
         </button>
       </div>
 
@@ -737,16 +739,16 @@ function DnsNodeTestSection({ dnsOutbound }: { dnsOutbound: string }) {
         />
         <div className="flex-1 min-w-40">
           <label className="block text-xs font-medium text-gray-400 mb-1">{t('Node', 'Нода')}</label>
-          <select
+          <SearchableSelect
             aria-label={t('Node', 'Нода')}
             value={nodeId ?? ''}
-            onChange={(e) => setPicked(Number(e.target.value))}
+            onChange={(nextValue) => setPicked(Number(nextValue))}
             className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
           >
             {enabledNodes.map((n) => (
               <option key={n.id} value={n.id}>{n.name}</option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
         <button
           onClick={() => mutation.mutate()}

@@ -1,3 +1,5 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import * as React from 'react'
 import { useState } from 'react'
 import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, RefreshCw, Circle, AlertTriangle } from 'lucide-react'
@@ -9,7 +11,7 @@ import { useNodes } from '@/hooks/useNodes'
 import { useSystemSettings, useUpdateSettings } from '@/hooks/useSystem'
 import { useT } from '@/hooks/useT'
 import { useSubscriptionNames } from '@/hooks/useSubscriptionNames'
-import { useConfirm } from '@/components/ConfirmModal'
+import { useConfirm, useNotice } from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ModalShell'
 import { CountrySelect } from '@/components/CountrySelect'
 import { countryFlag } from '@/lib/countries'
@@ -55,6 +57,7 @@ interface ModalProps {
 }
 
 function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalProps) {
+  const notice = useNotice()
   const t = useT()
   const [name, setName] = useState(initial?.name ?? '')
   const [mode, setMode] = useState<'sequential' | 'random' | 'best'>(initial?.mode ?? 'sequential')
@@ -128,7 +131,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
     const minN = Math.max(5, parseInt(intervalMin, 10) || 5)
     const maxN = Math.max(5, parseInt(intervalMax, 10) || 5)
     if (minN > maxN) {
-      alert('Min interval must be \u2264 Max interval')
+      void notice(t('Minimum interval must not exceed the maximum.', 'Минимальный интервал не может превышать максимальный.'))
       return
     }
     onSave({
@@ -155,7 +158,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div>
-        <label className="block text-xs font-medium text-gray-400 mb-1">Name</label>
+        <label className="block text-xs font-medium text-gray-400 mb-1">{t('Name', 'Название')}</label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -174,15 +177,15 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
             'Sequential ротирует ноды по порядку (1 → 2 → 3 → 1). Random каждый раз выбирает другую ноду. Best предпочитает живую ноду с наименьшим пингом.',
           )} />
         </label>
-        <select
+        <SearchableSelect
           value={mode}
-          onChange={(e) => setMode(e.target.value as 'sequential' | 'random' | 'best')}
+          onChange={(nextValue) => setMode(nextValue as 'sequential' | 'random' | 'best')}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="sequential">Sequential</option>
           <option value="random">Random</option>
           <option value="best">{t('Best (lowest latency + min speed)', 'Лучшая (мин. пинг + мин. скорость)')}</option>
-        </select>
+        </SearchableSelect>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -283,26 +286,30 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
             'Свяжи круг с подпиской — и каждое её обновление поддерживает состав в актуальном виде: ноды, которые панель ещё отдаёт, добавляются (в т.ч. вернувшаяся под новым адресом), исчезнувшие убираются. Ноды, выбранные вручную (или из другой подписки), всегда сохраняются. Без связи состав ведёшь сам.',
           )} />
         </label>
-        <div className="rounded-sm bg-gray-800 border border-gray-700 max-h-32 overflow-y-auto divide-y divide-gray-700/50">
-          {subs.length === 0 ? (
-            <div className="px-3 py-3 text-sm text-gray-500 text-center">
-              {t('No subscriptions yet', 'Подписок пока нет')}
+        <ChoiceFilter items={subs} text={sub => sub.name} label={t('Find a subscription', 'Поиск по подпискам')}>
+          {visible => (
+            <div className="rounded-sm bg-gray-800 border border-gray-700 max-h-32 overflow-y-auto divide-y divide-gray-700/50">
+              {subs.length === 0 ? (
+                <div className="px-3 py-3 text-sm text-gray-500 text-center">
+                  {t('No subscriptions yet', 'Подписок пока нет')}
+                </div>
+              ) : (
+                visible.map((s) => (
+                  <label key={s.id} className="flex items-center gap-3 px-3 py-1.5 cursor-pointer hover:bg-gray-700/50 select-none">
+                    <input
+                      type="checkbox"
+                      checked={subscriptionIds.includes(s.id)}
+                      onChange={() => toggleSub(s.id)}
+                      className="rounded-sm border-gray-600 bg-gray-700 text-brand-500"
+                    />
+                    <span className="text-sm text-gray-200">{s.name}</span>
+                    <span className="ml-auto text-xs text-gray-600">{s.node_count} {t('nodes', 'нод')}</span>
+                  </label>
+                ))
+              )}
             </div>
-          ) : (
-            subs.map((s) => (
-              <label key={s.id} className="flex items-center gap-3 px-3 py-1.5 cursor-pointer hover:bg-gray-700/50 select-none">
-                <input
-                  type="checkbox"
-                  checked={subscriptionIds.includes(s.id)}
-                  onChange={() => toggleSub(s.id)}
-                  className="rounded-sm border-gray-600 bg-gray-700 text-brand-500"
-                />
-                <span className="text-sm text-gray-200">{s.name}</span>
-                <span className="ml-auto text-xs text-gray-600">{s.node_count} {t('nodes', 'нод')}</span>
-              </label>
-            ))
           )}
-        </div>
+        </ChoiceFilter>
         {linked && (
           <p className="mt-1 text-[11px] text-gray-500">
             {t(
@@ -426,7 +433,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
           onChange={(e) => setEnabled(e.target.checked)}
           className="rounded-sm border-gray-600 bg-gray-800 text-brand-500"
         />
-        <label htmlFor="circle-enabled" className="text-sm text-gray-300">Enabled</label>
+        <label htmlFor="circle-enabled" className="text-sm text-gray-300">{t('Enabled', 'Включено')}</label>
       </div>
 
       <div className="flex justify-end gap-3 pt-2 border-t border-gray-800">
@@ -435,14 +442,14 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
           onClick={onCancel}
           className="rounded-lg px-4 py-2 text-sm text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
         >
-          Cancel
+          {t('Cancel', 'Отмена')}
         </button>
         <button
           type="submit"
           disabled={loading}
           className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
         >
-          {loading ? 'Saving\u2026' : 'Save Circle'}
+          {loading ? t('Saving…', 'Сохранение…') : t('Save Circle', 'Сохранить круг')}
         </button>
       </div>
     </form>
@@ -530,7 +537,7 @@ export function NodeCircles() {
           className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
         >
           <Plus className="h-4 w-4" />
-          Add Circle
+          {t('Add Circle', 'Добавить круг')}
         </button>
       </div>
 
@@ -545,7 +552,7 @@ export function NodeCircles() {
 
       {circles.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
-          No node circles yet. Create a circle with at least 2 nodes to enable automatic rotation.
+          {t('No node circles yet. Create a circle with at least 2 nodes to enable automatic rotation.', 'Кругов пока нет. Для автоматической смены нод создайте круг минимум из двух нод.')}
         </div>
       ) : (
         <div className="space-y-3">
@@ -731,7 +738,7 @@ export function NodeCircles() {
         <ModalShell onClose={() => setModal('none')} labelledBy="circle-modal-title">
           <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-gray-950 border border-gray-800 p-6">
             <h2 id="circle-modal-title" className="text-base font-semibold text-gray-100 mb-5 pr-8">
-              {modal === 'add' ? 'Add Node Circle' : 'Edit Node Circle'}
+              {modal === 'add' ? t('Add Node Circle', 'Добавить круг нод') : t('Edit Node Circle', 'Изменить круг нод')}
             </h2>
             <CircleModal
               key={editCircle?.id ?? 'add'}

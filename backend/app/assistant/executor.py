@@ -40,6 +40,7 @@ _DENY = [
     r"^/xui/servers/[^/]+/inbounds/[^/]+/clients/[^/]+/share-uri$",
     r"^/xui/servers/[^/]+/(panel-update|xray/update)$",
     r"^/subscriptions/link-keys(/|$)",
+    r"^/fleet/(browsers|connection|controllers|enable|members|enrollment|relays)(/|$)",
     r"^/subscriptions/decode-link$",
     r"^/templates/upload$",
     r"^/xui/servers/[^/]+/fakesite/upload$",

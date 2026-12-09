@@ -1,3 +1,6 @@
+import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { AnchoredMenu } from '@/components/AnchoredMenu'
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState, useEffect, useRef } from 'react'
 import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, GripVertical, Upload, Zap, FileUp, FileDown, HelpCircle, AlertTriangle, Tag, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
@@ -544,7 +547,7 @@ export function Routing() {
         </div>
       )}
       <div className="flex items-start justify-between flex-wrap gap-3">
-        <h1 className="text-xl font-bold text-gray-100">Routing</h1>
+        <h1 className="text-xl font-bold text-gray-100">{t('Routing', 'Маршрутизация')}</h1>
         {tab === 'rules' && (
           // Action buttons wrap to multiple rows on phones — same
           // pattern as the Servers + Nodes pages so the discovery
@@ -558,10 +561,10 @@ export function Routing() {
                 className="flex items-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-300 hover:bg-gray-700 transition-colors"
               >
                 <Zap className="h-4 w-4" />
-                Quick Add
+                {t('Quick Add', 'Из шаблона')}
               </button>
               {showPresets && (
-                <div className="absolute right-0 top-full mt-1 z-30 w-80 rounded-xl border border-gray-700 bg-gray-900 shadow-xl overflow-hidden">
+                <AnchoredMenu className="z-30 rounded-xl border border-gray-700 bg-gray-900 p-2">
                   {/* Profile indicator at top of dropdown — gives the
                       user context on which category set is in use, plus
                       a quick hop to the Geo profile picker if they want
@@ -569,7 +572,7 @@ export function Routing() {
                       "blocked-in-RU" preset and don't see it). */}
                   <div className="border-b border-gray-800 bg-gray-950/60 px-3 py-2 text-[11px] text-gray-500 flex items-center justify-between">
                     <span>
-                      Profile:{' '}
+                      {t('Profile', 'Профиль')} ·{' '}
                       <span className="text-gray-300">{activeProfile.label}</span>
                       {activeProfileId === 'custom' && (
                         <span className="text-yellow-500/80"> (custom URLs — using Loyalsoldier presets)</span>
@@ -578,38 +581,46 @@ export function Routing() {
                     <a
                       href="/geodata"
                       className="text-brand-400 hover:text-brand-700 dark:hover:text-brand-300"
-                      title="Switch geo profile in GeoData"
+                      title={t('Switch geo profile in GeoData', 'Выбрать другой профиль в GeoData')}
                     >
-                      change
+                      {t('change', 'изменить')}
                     </a>
                   </div>
-                  {PRESETS.map((preset) => {
-                    // Action badge shows the FIRST rule's action — for
-                    // multi-rule presets every rule typically shares the
-                    // same action ("Bypass RU sites" → both rules direct).
-                    const primaryAction = preset.rules[0]?.action ?? 'proxy'
-                    return (
-                      <button
-                        key={preset.label}
-                        onClick={() => handlePreset(preset)}
-                        className="block w-full px-3 py-2.5 text-sm text-gray-300 hover:bg-gray-800 transition-colors text-left border-b border-gray-800 last:border-b-0"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span>{preset.label}</span>
-                          <span className={clsx('rounded-sm px-1.5 py-0.5 text-[10px] font-medium', ACTION_BG_COLORS[primaryAction] ?? 'bg-gray-700 text-gray-300')}>
-                            {primaryAction}
-                            {preset.rules.length > 1 && (
-                              <span className="opacity-70"> ×{preset.rules.length}</span>
-                            )}
-                          </span>
-                        </div>
-                        {preset.hint && (
-                          <div className="mt-0.5 text-[11px] text-gray-500">{preset.hint}</div>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
+                  <ChoiceFilter items={PRESETS} label={t('Find a preset', 'Поиск по шаблонам')} autoFocus
+                    onDismiss={() => setShowPresets(false)}
+                    text={preset => [preset.label, preset.hint, ...preset.rules.map(rule => rule.action)].join(' ')}>
+                    {visible => (
+                      <div className="max-h-60 overflow-y-auto">
+                        {visible.map((preset) => {
+                          // Action badge shows the FIRST rule's action — for
+                          // multi-rule presets every rule typically shares the
+                          // same action ("Bypass RU sites" → both rules direct).
+                          const primaryAction = preset.rules[0]?.action ?? 'proxy'
+                          return (
+                            <button
+                              key={preset.label}
+                              onClick={() => handlePreset(preset)}
+                              className="block w-full px-3 py-2.5 text-sm text-gray-300 hover:bg-gray-800 transition-colors text-left border-b border-gray-800 last:border-b-0"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span>{preset.label}</span>
+                                <span className={clsx('rounded-sm px-1.5 py-0.5 text-[10px] font-medium', ACTION_BG_COLORS[primaryAction] ?? 'bg-gray-700 text-gray-300')}>
+                                  {primaryAction}
+                                  {preset.rules.length > 1 && (
+                                    <span className="opacity-70"> ×{preset.rules.length}</span>
+                                  )}
+                                </span>
+                              </div>
+                              {preset.hint && (
+                                <div className="mt-0.5 text-[11px] text-gray-500">{preset.hint}</div>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </ChoiceFilter>
+                </AnchoredMenu>
               )}
             </div>
             {/* Bulk Import */}
@@ -618,7 +629,7 @@ export function Routing() {
               className="flex items-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-300 hover:bg-gray-700 transition-colors"
             >
               <Upload className="h-4 w-4" />
-              Bulk
+              {t('Bulk', 'Массовый импорт')}
             </button>
             {/* Set-aware import (native PiTun envelope + legacy V2Ray) */}
             <button
@@ -641,7 +652,7 @@ export function Routing() {
             {/* Help */}
             <button
               onClick={() => setModal('help')}
-              title="Rule syntax help"
+              title={t('Rule syntax help', 'Справка по правилам')}
               className="flex items-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-300 hover:bg-gray-700 transition-colors"
             >
               <HelpCircle className="h-4 w-4" />
@@ -653,7 +664,7 @@ export function Routing() {
               className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-500 transition-colors"
             >
               <Plus className="h-4 w-4" />
-              Add Rule
+              {t('Add Rule', 'Добавить правило')}
             </button>
           </div>
         )}
@@ -685,15 +696,15 @@ export function Routing() {
               className="flex items-center gap-1 rounded-lg bg-red-50 dark:bg-red-900/50 border border-red-200 dark:border-red-700/50 px-2.5 py-1 text-xs text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-800/50 transition-colors"
             >
               <Trash2 className="h-3 w-3" />
-              Delete selected
+              {t('Delete selected', 'Удалить выбранные')}
             </button>
           )}
           <button
             onClick={async () => {
               const ok = await confirm({
-                title: `Delete ALL ${rules.length} routing rules?`,
-                body: 'Cannot be undone. Routing falls back to default behaviour until you add rules again.',
-                confirmLabel: 'Delete all',
+                title: t(`Delete ALL ${rules.length} routing rules?`, `Удалить все правила маршрутизации (${rules.length})?`),
+                body: t('Cannot be undone. Routing falls back to default behaviour until you add rules again.', 'Восстановить правила нельзя. До добавления новых правил будет действовать маршрутизация по умолчанию.'),
+                confirmLabel: t('Delete all', 'Удалить все'),
                 danger: true,
               })
               if (ok) deleteAll.mutate()
@@ -702,7 +713,7 @@ export function Routing() {
             className="flex items-center gap-1 rounded-lg border border-gray-700 px-2.5 py-1 text-xs text-gray-500 hover:text-red-400 hover:border-red-700/50 transition-colors ml-auto"
           >
             <Trash2 className="h-3 w-3" />
-            Delete all ({rules.length})
+            {t('Delete all', 'Удалить все')} ({rules.length})
           </button>
         </div>
       )}
@@ -1006,7 +1017,7 @@ export function Routing() {
               the viewport on phones. */}
           <div className="w-[min(92vw,48rem)] max-h-[90vh] overflow-y-auto rounded-2xl bg-gray-950 border border-gray-800 p-6">
             <h2 id="rule-modal-title" className="text-base font-semibold text-gray-100 mb-5 pr-8">
-              {modal === 'add' ? 'Add Routing Rule' : 'Edit Routing Rule'}
+              {modal === 'add' ? t('Add Routing Rule', 'Добавить правило маршрутизации') : t('Edit Routing Rule', 'Изменить правило маршрутизации')}
             </h2>
             <RuleEditor
               initial={editRule ?? undefined}
@@ -1028,47 +1039,47 @@ export function Routing() {
       {modal === 'bulk' && (
         <ModalShell onClose={() => setModal('none')} labelledBy="bulk-modal-title">
           <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-gray-950 border border-gray-800 p-6">
-            <h2 id="bulk-modal-title" className="text-base font-semibold text-gray-100 mb-5 pr-8">Bulk Import Rules</h2>
+            <h2 id="bulk-modal-title" className="text-base font-semibold text-gray-100 mb-5 pr-8">{t('Bulk Import Rules', 'Массовый импорт правил')}</h2>
             <div className="space-y-4">
               {/* Rule type */}
               <div>
-                <label className="block text-sm font-medium text-gray-400 mb-1.5">Rule Type</label>
-                <select
+                <label className="block text-sm font-medium text-gray-400 mb-1.5">{t('Rule Type', 'Тип правила')}</label>
+                <SearchableSelect
                   value={bulkRuleType}
-                  onChange={(e) => setBulkRuleType(e.target.value as RuleType)}
+                  onChange={(nextValue) => setBulkRuleType(nextValue as RuleType)}
                   className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-200 focus:border-brand-500 focus:outline-hidden"
                 >
                   {(['mac', 'src_ip', 'dst_ip', 'domain', 'port', 'protocol', 'geoip', 'geosite'] as RuleType[]).map((t) => (
                     <option key={t} value={t}>{t}</option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
               {/* Action */}
               <div>
-                <label className="block text-sm font-medium text-gray-400 mb-1.5">Action</label>
-                <select
+                <label className="block text-sm font-medium text-gray-400 mb-1.5">{t('Action', 'Действие')}</label>
+                <SearchableSelect
                   value={bulkAction}
-                  onChange={(e) => setBulkAction(e.target.value)}
+                  onChange={(nextValue) => setBulkAction(nextValue)}
                   className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-200 focus:border-brand-500 focus:outline-hidden"
                 >
                   <option value="proxy">proxy</option>
                   <option value="direct">direct</option>
                   <option value="block">block</option>
-                </select>
+                </SearchableSelect>
               </div>
               {/* Values textarea */}
               <div>
-                <label className="block text-sm font-medium text-gray-400 mb-1.5">Values</label>
+                <label className="block text-sm font-medium text-gray-400 mb-1.5">{t('Values', 'Значения')}</label>
                 <textarea
                   value={bulkValues}
                   onChange={(e) => setBulkValues(e.target.value)}
-                  placeholder={'Paste values, one per line\nExamples:\nnetflix.com\nyoutube.com\nspotify.com'}
+                  placeholder={t('One value per line\nexample.com\nexample.org', 'По одному значению в строке\nexample.com\nexample.org')}
                   className="w-full h-48 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-200 font-mono placeholder-gray-600 focus:border-brand-500 focus:outline-hidden resize-none"
                 />
               </div>
               {/* Preview */}
               <p className="text-xs text-gray-500">
-                Will create 1 rule with {bulkLineCount} {bulkLineCount === 1 ? 'value' : 'values'}
+                {t(`One rule will be created. Values entered: ${bulkLineCount}`, `Будет создано одно правило. Количество значений — ${bulkLineCount}`)}
               </p>
               {/* Actions */}
               <div className="flex justify-end gap-3 pt-2">
@@ -1076,7 +1087,7 @@ export function Routing() {
                   onClick={() => setModal('none')}
                   className="rounded-lg border border-gray-700 bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 hover:bg-gray-700 transition-colors"
                 >
-                  Cancel
+                  {t('Cancel', 'Отмена')}
                 </button>
                 <button
                   onClick={handleBulkImport}
@@ -1084,7 +1095,7 @@ export function Routing() {
                   className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   <Upload className="h-4 w-4" />
-                  {bulkCreate.isPending ? 'Importing...' : 'Import'}
+                  {bulkCreate.isPending ? t('Importing…', 'Импорт…') : t('Import', 'Импортировать')}
                 </button>
               </div>
             </div>
@@ -1361,7 +1372,7 @@ export function Routing() {
                 <h3 className="text-gray-100 font-semibold mb-2">{t('Tips', 'Советы')}</h3>
                 <ul className="list-disc pl-5 space-y-1 text-gray-400">
                   {lang === 'ru' ? (<>
-                    <li>Используйте <span className="font-mono bg-gray-800 px-1 rounded-sm">Bulk</span> для вставки множества значений одного типа/действия сразу (по одному на строку).</li>
+                    <li>Используйте <span className="font-mono bg-gray-800 px-1 rounded-sm">Массовый импорт</span> для вставки множества значений одного типа/действия сразу (по одному на строку).</li>
                     <li><span className="font-mono bg-gray-800 px-1 rounded-sm">Экспорт</span>/<span className="font-mono bg-gray-800 px-1 rounded-sm">Импорт</span> — переносят правила между областями (Global + сеты): выбери области галочками, импортируй в Global / существующий / новый сет. Импорт находит дубликаты и конфликты (тот же match, другой action) для разрешения. Читает и старые файлы V2RayN / Shadowrocket.</li>
                     <li>Отключайте правило вместо удаления при отладке — переключатель справа.</li>
                     <li>Ставьте более специфичные правила <em>выше</em> общих (напр. <span className="font-mono">full:api.x.com → direct</span> выше <span className="font-mono">domain:x.com → proxy</span>).</li>

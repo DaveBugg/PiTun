@@ -1,0 +1,19 @@
+# Optional fixture used by the Chromium "substitute" case.
+services:
+  substitute:
+    image: pitun-backend:latest
+    user: "65534:65534"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${PREVIEW_LAN_IP:?set LAN IP}:19444:19444"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        openssl req -new -x509 -nodes -days 1 -newkey ec -pkeyopt ec_paramgen_curve:P-256 \
+          -subj /CN=preview-panel.home.arpa -addext subjectAltName=DNS:preview-panel.home.arpa \
+          -keyout /tmp/fixture.key -out /tmp/fixture.crt
+        exec openssl s_server -accept 19444 -key /tmp/fixture.key -cert /tmp/fixture.crt -www -quiet

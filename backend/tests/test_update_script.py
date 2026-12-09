@@ -5,7 +5,7 @@ can call its functions in isolation with stubbed `curl`/`docker` on PATH.
 Skipped where bash is unavailable.
 """
 import os
-import shutil
+from .shell import bash_for_tests
 import subprocess
 import textwrap
 from pathlib import Path
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "pitun-update.sh"
-BASH = shutil.which("bash")
+BASH = bash_for_tests()
 
 pytestmark = pytest.mark.skipif(
     BASH is None or not SCRIPT.exists(), reason="bash or script unavailable",
@@ -23,10 +23,12 @@ pytestmark = pytest.mark.skipif(
 def run_bash(body: str, *, path_dir: Path | None = None, env: dict | None = None):
     """Source the script and run `body`, with an optional stub dir first on PATH."""
     full_env = dict(os.environ)
-    if path_dir is not None:
-        full_env["PATH"] = f"{path_dir}{os.pathsep}{full_env['PATH']}"
     full_env.update(env or {})
-    script = f'source "{SCRIPT.as_posix()}"\n{body}\n'
+    prefix = ""
+    if path_dir is not None:
+        full_env["PITUN_TEST_BIN"] = path_dir.as_posix()
+        prefix = 'stub_dir=$(cd "$PITUN_TEST_BIN" && pwd -P) || exit 1\nexport PATH="$stub_dir:$PATH"\n'
+    script = prefix + f'source "{SCRIPT.as_posix()}"\n{body}\n'
     return subprocess.run(
         [BASH, "-c", script], capture_output=True, text=True, env=full_env, timeout=60,
     )
@@ -440,8 +442,8 @@ class TestSnapshotRetention:
 
 def test_the_daily_check_does_not_overwrite_a_requested_update():
     """With a request waiting, a --check run must not write idle/available over it."""
-    import subprocess, tempfile, pathlib, shutil
-    bash = shutil.which("bash")
+    import subprocess, tempfile, pathlib
+    bash = BASH
     if not bash:
         pytest.skip("bash not available")
     script = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "pitun-update.sh"
@@ -460,7 +462,7 @@ def test_the_daily_check_does_not_overwrite_a_requested_update():
 
 
 def _bash_out(code: str) -> str:
-    bash = shutil.which("bash")
+    bash = BASH
     if not bash:
         pytest.skip("bash not available")
     script = Path(__file__).resolve().parents[2] / "scripts" / "pitun-update.sh"

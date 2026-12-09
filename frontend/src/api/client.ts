@@ -417,6 +417,13 @@ export const uaTemplatesApi = {
 
 // ── System ────────────────────────────────────────────────────────────────────
 
+export interface GatewayLanSettings {
+  interface: string
+  gateway_ip: string
+  lan_cidr: string
+  lan_interface: string
+}
+
 export const systemApi = {
   status: () =>
     http.get<SystemStatus>('/system/status').then(r => r.data),
@@ -443,6 +450,8 @@ export const systemApi = {
 
   updateSettings: (data: Partial<SystemSettings>) =>
     http.patch('/system/settings', data),
+  updateGatewayLan: (data: GatewayLanSettings) =>
+    http.put('/system/settings/gateway-lan', data),
 
   getStats: () =>
     http.get<Record<string, { uplink: number; downlink: number }>>('/system/stats').then(r => r.data),
@@ -1390,8 +1399,8 @@ export const xuiApi = {
   },
 
   // ── Inbounds ────────────────────────────────────────────────────────────
-  listInbounds: async (serverId: number): Promise<XuiInbound[]> => {
-    const r = await http.get(`/xui/servers/${serverId}/inbounds`)
+  listInbounds: async (serverId: number, direct = false): Promise<XuiInbound[]> => {
+    const r = await http.get(`/xui/servers/${serverId}/inbounds`, { params: { direct } })
     return r.data
   },
 

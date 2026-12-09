@@ -1,11 +1,13 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, NavLink, useLocation, useOutlet } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { systemApi } from '@/api/client'
 import HostNetworkSection from '@/components/HostNetworkSection'
+import { GatewayLanSection } from '@/components/GatewayLanSection'
 import BackupSection from '@/components/BackupSection'
 import { UpdateSection } from '@/components/UpdateSection'
-import { AssistantSection } from '@/components/AssistantSection'
+import { SettingsDisclosure } from '@/components/SettingsDisclosure'
 import { ResourceLimitsForm } from '@/components/ResourceLimitsForm'
 import {
   Settings as SettingsIcon,
@@ -65,6 +67,8 @@ export function Settings() {
   const t = useT()
   const qc = useQueryClient()
   const confirm = useConfirm()
+  const assistant = useOutlet()
+  const { hash, key } = useLocation()
   const { data: settings, isLoading } = useQuery({
     queryKey: ['settings'],
     queryFn: systemApi.getSettings,
@@ -129,15 +133,6 @@ export function Settings() {
     }
     mutation.mutate(patch)
   }
-
-  if (isLoading) return (
-    <div className="p-6">
-      <div className="h-8 w-48 rounded-sm bg-gray-800 animate-pulse mb-4" />
-      <div className="space-y-4">
-        {[1, 2, 3].map(i => <div key={i} className="h-40 rounded-xl bg-gray-800/50 animate-pulse" />)}
-      </div>
-    </div>
-  )
 
   // ── Input helpers ──────────────────────────────────────────────────────
   const textInput = (key: string, placeholder?: string, hint?: string) => (
@@ -218,66 +213,15 @@ export function Settings() {
     </div>
   )
 
-  const section = (icon: typeof Network, title: string, desc: string, children: React.ReactNode) => (
-    <div className="rounded-xl border border-gray-800 bg-gray-900/50">
-      <div className="px-4 py-3 border-b border-gray-800">
-        <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
-          {(() => { const I = icon; return <I className="h-4 w-4 text-brand-400" /> })()}
-          {title}
-        </h2>
-        <p className="text-[11px] text-gray-500 mt-0.5">{desc}</p>
-      </div>
-      <div className="p-4">{children}</div>
-    </div>
+  const section = (Icon: typeof Network, title: string, desc: string, children: React.ReactNode) => (
+    <SettingsDisclosure title={title} description={desc} icon={<Icon className="h-4 w-4" />}>
+      {children}
+    </SettingsDisclosure>
   )
 
-  return (
-    <div className="p-6 space-y-4 max-w-5xl">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-gray-100">Settings</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Network, ports, safety and health check configuration</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {saved && (
-            <span className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Saved
-            </span>
-          )}
-          <button
-            onClick={handleSave}
-            disabled={!hasChanges || mutation.isPending}
-            className={clsx(
-              'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
-              hasChanges
-                ? 'bg-brand-600 text-white hover:bg-brand-500'
-                : 'bg-gray-800 text-gray-500 cursor-not-allowed',
-            )}
-          >
-            {mutation.isPending
-              ? <RefreshCw className="h-4 w-4 animate-spin" />
-              : <Save className="h-4 w-4" />
-            }
-            Save
-          </button>
-        </div>
-      </div>
-
-      {/* Error */}
-      {error && (
-        <div className="flex items-center gap-2 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 px-4 py-2.5 text-xs text-red-700 dark:text-red-300">
-          <XCircle className="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
-          {error}
-        </div>
-      )}
-
-      {/* Updates — first block on the page: it is an action, not a
-          setting, and burying it inside a settings card made it
-          unfindable. */}
-      <UpdateSection />
-
-      <AssistantSection />
+  const general = (
+    <div className="space-y-3">
+      <UpdateSection revealKey={hash === '#update' ? key : undefined} />
 
       {/* Restart warning */}
       {hasChanges && (
@@ -288,7 +232,7 @@ export function Settings() {
       )}
 
       {/* Network */}
-      {section(Network, 'Network', t('Interface, gateway and LAN configuration', 'Интерфейс, шлюз и настройки LAN'), (
+      {section(Network, t('Network', 'Сеть'), t('Interface, gateway and LAN configuration', 'Интерфейс, шлюз и настройки LAN'), (
         <div className="space-y-5">
           {/* Operating mode, WAN and WiFi moved to their own Router page.
               They are the only settings that can take the network down, and
@@ -326,6 +270,18 @@ export function Settings() {
             {field('LAN CIDR', textInput('lan_cidr', '192.168.1.0/24', t('Local network subnet', 'Подсеть локальной сети')))}
             {field('Router IP', textInput('router_ip', '192.168.1.1', t('Main router (auto-detected if empty)', 'Основной роутер (автоопределение если пусто)')))}
           </div>
+
+          {settings && settings.operating_mode !== 'router' && (
+            <GatewayLanSection
+              currentInterface={settings.interface ?? ''}
+              onSaved={() => setDraft(current => {
+                const next = { ...current }
+                delete next.interface
+                delete next.lan_cidr
+                return next
+              })}
+            />
+          )}
 
           {/* Visual divider then the live host-network block (since
              v1.3.3). Same logical "Network" topic, different layer:
@@ -384,7 +340,7 @@ export function Settings() {
       ))}
 
       {/* Ports */}
-      {section(Cable, 'Service Ports', t('Proxy and DNS listening ports', 'Порты прослушивания прокси и DNS'), (
+      {section(Cable, t('Service Ports', 'Порты служб'), t('Proxy and DNS listening ports', 'Порты прослушивания прокси и DNS'), (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           {field('TPROXY TCP', numInput('tproxy_port_tcp', 1024, 65535))}
           {field('TPROXY UDP', numInput('tproxy_port_udp', 1024, 65535))}
@@ -439,10 +395,10 @@ export function Settings() {
       ))}
 
       {/* Resource limits */}
-      {section(Cpu, 'Resource limits', t('What PiTun may use of this box — off by default', 'Сколько этой системы может использовать PiTun — по умолчанию выключено'), <ResourceLimitsForm />)}
+      {section(Cpu, t('Resource limits', 'Ограничения ресурсов'), t('What PiTun may use of this box — off by default', 'Сколько этой системы может использовать PiTun — по умолчанию выключено'), <ResourceLimitsForm />)}
 
       {/* Safety */}
-      {section(Shield, 'Safety', t('Traffic protection and auto-recovery', 'Защита трафика и автовосстановление'), (
+      {section(Shield, t('Safety', 'Защита'), t('Traffic protection and auto-recovery', 'Защита трафика и автовосстановление'), (
         <div className="space-y-2">
           {toggle('kill_switch', 'Kill Switch', t('Block all traffic if proxy goes down', 'Блокировать весь трафик при падении прокси'))}
           {toggle('auto_restart_xray', 'Auto Restart', t('Automatically restart xray on crash', 'Автоматически перезапускать xray при падении'))}
@@ -458,7 +414,7 @@ export function Settings() {
       ))}
 
       {/* Health Check */}
-      {section(Activity, 'Health Check',
+      {section(Activity, t('Health Check', 'Проверка доступности'),
         t('Active node is checked every "Check Interval"; the full sweep below probes every other enabled node periodically so non-active nodes don\'t drift to a stale "online" state.',
           'Активная нода проверяется каждый "Check Interval"; "Full check interval" определяет как часто проверяются все остальные включённые ноды — чтобы они не висели в "online" если упали.'), (
         <div className="grid grid-cols-3 gap-4">
@@ -469,7 +425,7 @@ export function Settings() {
       ))}
 
       {/* GeoData auto-update */}
-      {section(Database, 'GeoData Auto-Update',
+      {section(Database, t('GeoData Auto-Update', 'Обновление GeoData'),
         t('Daily refresh of geoip.dat / geosite.dat / GeoLite2.mmdb. Runs in the off-peak window below (timezone-aware). Reloads xray after a successful download so new ranges take effect immediately.',
           'Ежедневное обновление geoip.dat / geosite.dat / GeoLite2.mmdb. Запускается в окне ниже (с учётом часового пояса). После успешной загрузки xray перезагружается чтобы новые диапазоны сразу применились.'), (
         <div className="space-y-3">
@@ -498,32 +454,32 @@ export function Settings() {
       ))}
 
       {/* Timezone */}
-      {section(Clock, 'Timezone',
+      {section(Clock, t('Timezone', 'Часовой пояс'),
         t('Used by the GeoData auto-update window and any future "do X at HH:MM" feature. Independent of the container TZ env var — change here, no docker edits needed.',
           'Используется окном автообновления GeoData и любыми будущими планировщиками "сделать X в HH:MM". Не зависит от TZ env var контейнера — меняешь здесь, docker трогать не надо.'), (
         <div className="grid grid-cols-2 gap-4">
-          {field('IANA timezone', (
-            <select
+          {field(t('IANA timezone', 'Часовой пояс IANA'), (
+            <SearchableSelect
               value={val('timezone') || 'UTC'}
-              onChange={(e) => set('timezone', e.target.value)}
+              onChange={(nextValue) => set('timezone', nextValue)}
               className={clsx(
                 'w-full rounded-lg bg-gray-950 border px-3 py-2 text-sm text-gray-100 focus:outline-hidden',
                 draft['timezone'] !== undefined ? 'border-brand-500' : 'border-gray-800',
               )}
             >
               {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
-            </select>
+            </SearchableSelect>
           ))}
         </div>
       ))}
 
       {/* Log Level */}
-      {section(SettingsIcon, 'Logging', t('Xray and system log verbosity', 'Уровень детализации логов xray'), (
+      {section(SettingsIcon, t('Logging', 'Журналирование'), t('Xray and system log verbosity', 'Уровень детализации логов xray'), (
         <div className="grid grid-cols-2 gap-4">
-          {field('Xray Log Level', (
-            <select
+          {field(t('Xray Log Level', 'Уровень логов Xray'), (
+            <SearchableSelect
               value={val('log_level')}
-              onChange={(e) => set('log_level', e.target.value)}
+              onChange={(nextValue) => set('log_level', nextValue)}
               className={clsx(
                 'w-full rounded-lg bg-gray-950 border px-3 py-2 text-sm text-gray-100 focus:outline-hidden',
                 draft['log_level'] !== undefined ? 'border-brand-500' : 'border-gray-800',
@@ -534,11 +490,60 @@ export function Settings() {
               <option value="info">info</option>
               <option value="warning">warning</option>
               <option value="error">error</option>
-            </select>
+            </SearchableSelect>
           ))}
-          {toggle('dns_query_log_enabled', 'DNS Query Logging', t('Log all DNS queries (performance impact)', 'Логировать все DNS-запросы (влияет на производительность)'))}
+          {toggle('dns_query_log_enabled', t('DNS Query Logging', 'Журнал DNS-запросов'), t('Log all DNS queries (performance impact)', 'Логировать все DNS-запросы (влияет на производительность)'))}
         </div>
       ))}
+    </div>
+  )
+
+  const tabClass = ({ isActive }: { isActive: boolean }) => clsx(
+    'inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap sm:px-3 sm:text-sm',
+    isActive ? 'bg-gray-800 text-gray-100' : 'text-gray-400 hover:bg-gray-800/60 hover:text-gray-200',
+  )
+
+  return (
+    <div className="w-full space-y-4 p-4 sm:p-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-bold text-gray-100">{t('Settings', 'Настройки')}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <nav aria-label={t('Settings sections', 'Подразделы настроек')}
+            className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-950/50 p-1"
+          >
+            <NavLink to="/settings" end className={tabClass}>{t('General', 'Основные')}</NavLink>
+            <NavLink to="/settings/assistant" end className={tabClass}>
+              {t('AI Assistant', 'AI Помощник')}
+              <span className="rounded-sm bg-yellow-900/30 px-1 py-0.5 text-[10px] font-medium text-yellow-700 dark:text-yellow-400">
+                {t('beta', 'бета')}
+              </span>
+            </NavLink>
+          </nav>
+          <button type="button" onClick={handleSave} disabled={!hasChanges || mutation.isPending}
+            title={t('Save general settings', 'Сохранить основные настройки')}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-500 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-500 sm:px-4"
+          >
+            {mutation.isPending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {t('Save', 'Сохранить')}
+          </button>
+        </div>
+      </header>
+      {saved && (
+        <span role="status" className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
+          <CheckCircle2 className="h-3.5 w-3.5" /> {t('Saved', 'Сохранено')}
+        </span>
+      )}
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          <XCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          {error}
+        </div>
+      )}
+      {assistant ?? (isLoading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map(i => <div key={i} className="h-16 animate-pulse rounded-xl bg-gray-800/50" />)}
+        </div>
+      ) : general)}
     </div>
   )
 }

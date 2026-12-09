@@ -1,16 +1,18 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cpu, Loader2, RotateCcw } from 'lucide-react'
 import { xuiApi } from '@/api/client'
 import { useConfirm } from '@/components/ConfirmModal'
 import { apiErrorText } from '@/lib/apiError'
+import { panelReadError } from '@/lib/panelReadError'
 import { useT } from '@/hooks/useT'
 import type { XuiXrayInfo, XuiXrayUpdateResult } from '@/types'
 
 // The xray core running inside one x-ui panel, and a way to change it — the
 // same call as the panel's own "switch xray version", with PiTun's guard rails
 // (a panel older than 3.8.0 is not offered the 26.9+ cores).
-export function PanelXrayCard({ serverId }: { serverId: number }) {
+export function PanelXrayCard({ serverId, direct = false }: { serverId: number; direct?: boolean }) {
   const t = useT()
   const qc = useQueryClient()
   const confirm = useConfirm()
@@ -18,14 +20,14 @@ export function PanelXrayCard({ serverId }: { serverId: number }) {
   const [result, setResult] = useState<XuiXrayUpdateResult | null>(null)
 
   const { data, isLoading, error, refetch } = useQuery<XuiXrayInfo>({
-    queryKey: ['xui', 'xray', serverId],
-    queryFn: () => xuiApi.panelXray(serverId),
+    queryKey: ['xui', 'xray', serverId, direct],
+    queryFn: () => xuiApi.panelXray(serverId, direct),
     refetchOnWindowFocus: false,
     retry: false,
   })
 
   const update = useMutation({
-    mutationFn: (version: string) => xuiApi.updatePanelXray(serverId, version),
+    mutationFn: (version: string) => xuiApi.updatePanelXray(serverId, version, direct),
     onSuccess: (r) => {
       setResult(r)
       qc.invalidateQueries({ queryKey: ['xui', 'xray', serverId] })
@@ -58,7 +60,7 @@ export function PanelXrayCard({ serverId }: { serverId: number }) {
   if (error || !data) {
     return (
       <div className="text-xs text-gray-500">
-        {t('xray version unavailable', 'Версия xray недоступна')} · {apiErrorText(error, t('panel did not answer', 'панель не ответила'))}{' '}
+        {t('Xray version unavailable', 'Версия Xray недоступна')} · {panelReadError(error, direct, t)}{' '}
         <button className="underline" onClick={() => refetch()}>{t('retry', 'повторить')}</button>
       </div>
     )
@@ -83,9 +85,9 @@ export function PanelXrayCard({ serverId }: { serverId: number }) {
           {t('panel', 'панель')} <span className="font-mono">{data.panel_version ?? '?'}</span>
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <select
+          <SearchableSelect
             value={picked}
-            onChange={(e) => setPicked(e.target.value)}
+            onChange={(nextValue) => setPicked(nextValue)}
             className="rounded-sm bg-gray-800 border border-gray-700 px-2 py-1 text-xs text-gray-100"
             aria-label={t('xray version', 'версия xray')}
           >
@@ -95,7 +97,7 @@ export function PanelXrayCard({ serverId }: { serverId: number }) {
                 {v.version}{v.newer ? ` (${t('newer', 'новее')})` : ` (${t('older', 'старее')})`}{v.blocked ? ' ⛔' : ''}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
           <button
             type="button"
             disabled={!selected || !!selected.blocked || update.isPending}

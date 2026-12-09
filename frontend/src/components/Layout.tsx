@@ -20,6 +20,7 @@ import {
   Key,
   X,
   Monitor,
+  Users,
   Activity,
   Router as RouterIcon,
   Settings2,
@@ -66,6 +67,7 @@ const NAV: { to: string; icon: typeof Scale; label: string; experimental?: boole
   { to: '/domains',      icon: ListChecks,      label: 'Domains'       },
   { to: '/geodata',      icon: Globe,           label: 'GeoData'       },
   { to: '/devices',      icon: Monitor,         label: 'Devices'       },
+  { to: '/group',        icon: Users,           label: "PiTun's Group" },
   { to: '/logs',         icon: ScrollText,      label: 'Logs'          },
   { to: '/diagnostics',  icon: Activity,        label: 'Diagnostics'   },
   { to: '/router',       icon: RouterIcon,      label: 'Router'        },
@@ -74,7 +76,7 @@ const NAV: { to: string; icon: typeof Scale; label: string; experimental?: boole
 ]
 
 // Routes after which a thin separator line groups the nav visually.
-const DIVIDE_AFTER = new Set(['/routing', '/subscriptions', '/chains', '/devices', '/router', '/settings'])
+const DIVIDE_AFTER = new Set(['/routing', '/subscriptions', '/chains', '/group', '/router', '/settings'])
 
 /** Shown next to the logo when the backend's daily check found a newer release. */
 function UpdateBadge({ collapsed }: { collapsed: boolean }) {

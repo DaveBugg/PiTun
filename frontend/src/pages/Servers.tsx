@@ -15,7 +15,7 @@ import {
 import { serversApi, scriptsApi } from '@/api/client'
 import { ServerForm } from '@/components/ServerForm'
 import { ModalShell } from '@/components/ModalShell'
-import { useConfirm } from '@/components/ConfirmModal'
+import { useConfirm, useNotice } from '@/components/ConfirmModal'
 import { DeployModal } from '@/components/DeployModal'
 import { ManageClientsModal } from '@/components/ManageClientsModal'
 import { TemplatePicker } from '@/components/TemplatePicker'
@@ -1375,6 +1375,7 @@ function FieldL({ label, hint, children }: { label: string; hint?: string; child
 // leaking a list of node configs. Default = strip secrets.
 
 function ServersJsonIO() {
+  const notice = useNotice()
   const t = useT()
   const fileRef = React.useRef<HTMLInputElement | null>(null)
   const qc = useQueryClient()
@@ -1414,7 +1415,7 @@ function ServersJsonIO() {
     try {
       await serversApi.exportJSON(includeSecrets)
     } catch (err: unknown) {
-      alert('Export failed: ' + (err instanceof Error ? err.message : String(err)))
+      void notice(t('Export failed', 'Ошибка экспорта'), err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -1429,7 +1430,7 @@ function ServersJsonIO() {
       const text = await file.text()
       bundle = JSON.parse(text)
     } catch {
-      alert('Invalid JSON file')
+      void notice(t('Invalid JSON file', 'Некорректный файл JSON'))
       return
     }
 
@@ -1462,11 +1463,12 @@ function ServersJsonIO() {
       const secretsNote = !result.has_secrets && result.imported > 0
         ? `\n${t('Note: bundle had no secrets — credentials are blank, edit each server to set them.', 'Внимание: в файле нет секретов — заполни их вручную.')}`
         : ''
-      alert(
-        `Imported: ${result.imported}, overwritten: ${result.overwritten ?? 0}, skipped: ${result.skipped}${errSuffix}${secretsNote}`,
+      void notice(t('Import complete', 'Импорт завершён'),
+        t(`Imported: ${result.imported}, overwritten: ${result.overwritten ?? 0}, skipped: ${result.skipped}`,
+          `Добавлено: ${result.imported}, заменено: ${result.overwritten ?? 0}, пропущено: ${result.skipped}`) + errSuffix + secretsNote,
       )
     } catch (err: unknown) {
-      alert('Import failed: ' + (err instanceof Error ? err.message : String(err)))
+      void notice(t('Import failed', 'Ошибка импорта'), err instanceof Error ? err.message : String(err))
     }
   }
 

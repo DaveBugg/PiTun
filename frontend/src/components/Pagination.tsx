@@ -1,3 +1,4 @@
+import { SearchableSelect } from '@/components/SearchableSelect'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { clsx } from 'clsx'
 
@@ -62,15 +63,15 @@ export function Pagination({
         <span>
           {t('Show', 'Показывать')}
         </span>
-        <select
+        <SearchableSelect
           value={pageSize}
-          onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          onChange={(nextValue) => onPageSizeChange(Number(nextValue))}
           className="rounded-md border border-gray-800 bg-gray-900 px-2 py-1 text-xs text-gray-200 focus:border-brand-400 focus:outline-hidden"
         >
           {pageSizeOptions.map((opt) => (
             <option key={opt} value={opt}>{opt}</option>
           ))}
-        </select>
+        </SearchableSelect>
         {total > 0 && (
           <span>
             {t(`Showing ${from}–${to} of ${total} ${noun}`,

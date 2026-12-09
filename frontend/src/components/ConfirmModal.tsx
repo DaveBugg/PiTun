@@ -45,7 +45,7 @@ interface ConfirmModalProps {
   title: string
   body?: ReactNode
   confirmLabel?: string
-  cancelLabel?: string
+  cancelLabel?: string | null
   danger?: boolean
   onConfirm: () => void
   onCancel: () => void
@@ -98,12 +98,12 @@ export function ConfirmModal({
         </div>
 
         <div className="mt-5 flex justify-end gap-2">
-          <button
+          {cancelLabel !== null && <button
             onClick={onCancel}
             className="rounded-lg px-3 py-1.5 text-sm text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
           >
             {cancelLabel}
-          </button>
+          </button>}
           <button
             ref={confirmBtnRef}
             onClick={onConfirm}
@@ -129,7 +129,7 @@ export interface ConfirmOptions {
   title: string
   body?: ReactNode
   confirmLabel?: string
-  cancelLabel?: string
+  cancelLabel?: string | null
   danger?: boolean
 }
 
@@ -181,4 +181,10 @@ export function useConfirm() {
     throw new Error('useConfirm() must be called inside <ConfirmProvider>')
   }
   return ctx
+}
+
+export function useNotice() {
+  const confirm = useConfirm()
+  return (title: string, body?: string) =>
+    confirm({ title, body, confirmLabel: 'OK', cancelLabel: null })
 }
