@@ -58,6 +58,23 @@ class TestActiveNode:
         assert resp.status_code == 404
 
 
+class TestNetworkSetup:
+    path = "/api/system/settings/network-setup"
+
+    def test_requires_login(self, client):
+        assert client.get(self.path).status_code == 401
+        assert client.put(self.path).status_code == 401
+
+    def test_global_dismissal_is_idempotent_and_does_not_change_network(self, client, auth_headers, default_settings):
+        before = client.get("/api/system/settings", headers=auth_headers).json()
+        assert client.get(self.path, headers=auth_headers).json() is False
+        assert client.put(self.path, headers=auth_headers).status_code == 204
+        assert client.put(self.path, headers=auth_headers).status_code == 204
+        client.cookies.clear()
+        assert client.get(self.path, headers=auth_headers).json() is True
+        assert client.get("/api/system/settings", headers=auth_headers).json() == before
+
+
 class TestSettings:
     def test_get_settings(self, client, admin_user, auth_headers, default_settings):
         resp = client.get("/api/system/settings", headers=auth_headers)

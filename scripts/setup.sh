@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-XRAY_VERSION="${XRAY_VERSION:-26.3.27}"
+XRAY_VERSION="${XRAY_VERSION:-26.11.9}"
 XRAY_INSTALL_DIR="/usr/local/bin"
 XRAY_ASSET_DIR="/usr/local/share/xray"
 PITUN_DIR="${PITUN_DIR:-/opt/pitun}"

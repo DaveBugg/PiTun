@@ -20,6 +20,8 @@ from tests.test_assistant_b5 import _rpc, _setup
     ("Что настроить на основном роутере?", "router-setup"),
     ("PiTun IP LAN CIDR Router IP", "getting-started"),
     ("Режим шлюза с роутером", "router-setup"),
+    ("Как настроить OpenWrt для PiTun?", "openwrt"),
+    ("LuCI DHCP-Options", "openwrt"),
     ("Router mode PPPoE WAN", "gateway-router"),
     ("приглашение в группу", "group"),
     ("Как установить сертификат браузера?", "browser-access"),
@@ -49,6 +51,16 @@ def test_network_onboarding_in_bundled_manual(lang):
     router = article("gateway-router")
     assert all(item in router for item in ("WAN", "LAN", "IPv4", "DHCP", "180"))
     assert ("Всё работает — оставить" if lang == "ru" else "Everything works — keep it") in router
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+def test_openwrt_dhcp_guide_and_citations(lang):
+    [guide] = lookup({"query": "/kb#openwrt", "lang": lang})
+    assert lookup({"query": "OpenWrt LuCI", "lang": lang})[0]["url"] == guide["url"]
+    assert guide["url"] == "/kb#openwrt" and "OpenWrt" in guide["title"]
+    assert "\n3,192.168.50.10\n6,192.168.50.10\n" in guide["text"]
+    assert all(term in guide["text"] for term in ("MAC", "192.168.50.1", "DHCP-Options", "Router IP"))
+    assert guide["next_offset"] is None
 
 
 def test_read_sections_in_both_languages_and_no_arbitrary_paths():

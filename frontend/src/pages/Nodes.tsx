@@ -2,9 +2,11 @@ import { useT } from '@/hooks/useT'
 import { AskAssistant } from '@/components/AskAssistant'
 import * as React from 'react'
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Activity, Search, GripVertical, FileDown, FileUp, Pin, ArrowDownNarrowWide, ArrowUpNarrowWide, Timer } from 'lucide-react'
+import { Plus, Activity, Search, FileDown, FileUp, Pin, ArrowDownNarrowWide, ArrowUpNarrowWide, Timer } from 'lucide-react'
 import { clsx } from 'clsx'
-import { useQueryClient, useMutation } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
+import { ReorderList } from '@/components/ReorderList'
+import { invalidateNodes } from '@/lib/panelQueries'
 import {
   useNodes,
   useNodesPage,
@@ -136,27 +138,10 @@ export function Nodes() {
     direction,
   }), [page, pageSize, search, filters, direction, hideUnavailable])
 
-  const { data: pageData, isLoading } = useNodesPage(pageParams)
+  const { data: pageData, isLoading, isPlaceholderData } = useNodesPage(pageParams)
   const nodes = pageData?.items ?? []
   const total = pageData?.total ?? 0
 
-  // Drag-to-reorder gate. Reorder runs **within the currently visible
-  // subset** — the user drags nodes they can see, and the backend
-  // updates the `order` field on those rows only. Nodes outside the
-  // view keep their existing order (interleaving may shift slightly
-  // but the relative ordering of the dragged set is preserved).
-  //
-  // Conditions:
-  //   * At least 2 visible nodes (1 row has nothing to reorder against).
-  //   * Visible count ≤ 100 — scrolling 100 cards trying to drag is
-  //     already painful UX; beyond that we point users at the Edit
-  //     modal's explicit `order` field.
-  //
-  // We DON'T gate on filters or pagination anymore — `total <= 100`
-  // was an overly conservative rule that made a 1256-node subscription
-  // un-reorderable even when the user had narrowed the view to 20 of
-  // them via filters.
-  const canDrag = nodes.length >= 2 && nodes.length <= 100
   // Only the editors need nodes outside the visible page.
   const { data: editorNodes = [] } = useNodes(undefined, {
     enabled: modal === 'add' || modal === 'edit' || showAutocheck,
@@ -167,7 +152,8 @@ export function Nodes() {
   // and filtering. If the operator filters out the subscription that
   // owns the active node, we still want it pinned at the top so they
   // never lose sight of which Node traffic is flowing through.
-  const { data: activeNode } = useActiveNode(status?.active_node_id ?? null)
+  const { data: pinned } = useActiveNode(status?.active_node_id ?? null)
+  const activeNode = pinned?.id === status?.active_node_id ? pinned : nodes.find(n => n.id === status?.active_node_id)
   // Always pinned on top, on every page; the list below skips it.
   const showActivePin = activeNode != null
   const listNodes = activeNode ? nodes.filter((n) => n.id !== activeNode.id) : nodes
@@ -185,7 +171,6 @@ export function Nodes() {
   // pagination, filtering and leaving the page mid-test.
   const { data: speedResults } = useSpeedResults()
   const { data: speedPending } = useSpeedPending()
-  const [dragId, setDragId] = useState<number | null>(null)
   const qc = useQueryClient()
 
   const speedAll = useSpeedtestAll()
@@ -194,15 +179,6 @@ export function Nodes() {
   const sweeping = useAutocheckSweep()
   const sweepProgress = useAutocheckProgress()
   const cancelSweep = useCancelSweep()
-
-  // Reorder via useMutation so it follows the same pattern as other CRUD
-  // operations (toast hooks, optimistic update later, error surface via
-  // mutation.error). Previously was a bare `.then(invalidateQueries)` that
-  // silently swallowed failures.
-  const reorderNodes = useMutation({
-    mutationFn: (ids: number[]) => nodesApi.reorder(ids),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
-  })
 
   const handleSave = (data: NodeCreate) => {
     if (editNode) {
@@ -231,24 +207,6 @@ export function Nodes() {
     } catch {
       /* protocol without a URL form (e.g. wireguard) — nothing to copy */
     }
-  }
-
-  const handleDrop = (targetId: number) => {
-    if (dragId === null || dragId === targetId) return
-    // Reorder runs on the **visible subset** — we send only the IDs
-    // currently rendered, in their new order. The backend rewrites
-    // `order` (steps of 10) on those rows; other rows keep their
-    // existing values. Relative ordering of the dragged set is what
-    // the user actually wants — minor interleaving with non-visible
-    // rows is acceptable. See note on `canDrag` above.
-    const ids = listNodes.map((n) => n.id)
-    const fromIndex = ids.indexOf(dragId)
-    const toIndex = ids.indexOf(targetId)
-    if (fromIndex === -1 || toIndex === -1) return
-    ids.splice(fromIndex, 1)
-    ids.splice(toIndex, 0, dragId)
-    setDragId(null)
-    reorderNodes.mutate(ids)
   }
 
   // Guard rail: Test-All / Speed-All operate on every ENABLED Node
@@ -484,76 +442,54 @@ export function Nodes() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3">
-          {listNodes.map((node) => (
-            <div
-              key={node.id}
-              draggable={canDrag}
-              onDragStart={() => setDragId(node.id)}
-              // `dragend` fires on EVERY drag termination — success, Esc
-              // cancel, dropped outside a valid target, or a click-hold
-              // without movement. `drop` fires only on a successful drop,
-              // so relying on it alone leaves `dragId` pointing at a row
-              // that's no longer being dragged → that row stays at
-              // opacity-50 forever until the next drag starts.
-              onDragEnd={() => setDragId(null)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => handleDrop(node.id)}
-              className={clsx('flex items-start gap-2', dragId === node.id && 'opacity-50')}
-            >
-              {/* Drag handle desktop-only — HTML5 DnD doesn't fire on
-                  touch events, so showing the grip on mobile would
-                  imply broken functionality. Mobile users reorder
-                  via the Edit modal's `order` field for now;
-                  full touch DnD is on the post-1.3.0 backlog.
-
-                  Drag is also gated by filters/pagination state since
-                  v1.3.3 — reordering a paginated subset would scramble
-                  off-page rows. The tooltip below tells the user why
-                  the handle is muted when those conditions aren't met. */}
-              <div
-                className={clsx('mt-3 shrink-0 hidden sm:block', canDrag ? 'cursor-grab text-gray-600 hover:text-gray-400' : 'text-gray-800 cursor-not-allowed')}
-                title={canDrag
-                  ? t('Drag to reorder (within visible set)', 'Перетащите, чтобы изменить порядок видимых нод')
-                  : nodes.length > 100
-                    ? t('Reorder disabled: 100+ visible nodes. Filter or use the Edit modal order field.', 'В списке слишком много нод. Примените фильтр или задайте порядок при редактировании ноды.')
-                    : t('Reorder needs at least 2 visible nodes.', 'Для изменения порядка нужны хотя бы две видимые ноды.')}
-              >
-                <GripVertical className="h-4 w-4" />
+          <ReorderList
+            items={listNodes}
+            label={node => node.name}
+            disabledReason={isPlaceholderData ? t('Loading…', 'Загрузка…') : nodes.length > 100
+              ? t('Filter to 100 nodes or fewer to reorder.', 'Для сортировки оставьте не более 100 нод.') : undefined}
+            onReorder={async ids => {
+              await nodesApi.reorder(ids)
+              await invalidateNodes(qc)
+            }}
+          >
+            {(node, handle) => (
+              <div className="flex items-center gap-1">
+                {handle}
+                <div className="flex-1 min-w-0">
+                  <NodeCard
+                    node={node}
+                    isActive={node.id === status?.active_node_id}
+                    onEdit={() => { setEditNode(node); setModal('edit') }}
+                    onDelete={async () => {
+                      const ok = await confirm({
+                        title: t(`Delete "${node.name}"?`, `Удалить ноду «${node.name}»?`),
+                        body: t('Routing rules pointing at this node will be left dangling — fix them after deletion.', 'Правила маршрутизации на эту ноду останутся «висячими» — поправьте их после удаления.'),
+                        confirmLabel: t('Delete', 'Удалить'),
+                        danger: true,
+                      })
+                      if (ok) deleteNode.mutate(node.id)
+                    }}
+                    onCheck={() => checkHealth.mutate(node.id)}
+                    onSpeedtest={() => handleSpeedtest(node)}
+                    onReachability={() => handleReachability(node)}
+                    onExportUri={() => handleExportUri(node)}
+                    onSelect={() => setActive.mutate(node.id)}
+                    checkLoading={checkHealth.isPending && checkHealth.variables === node.id}
+                    speedLoading={speedPending.includes(node.id)}
+                    reachLoading={speedPending.includes(node.id)}
+                  />
+                  {speedResults[node.id] && (
+                    <div className="text-xs text-gray-500 mt-1 pl-4 font-mono">
+                      Speed: {speedResults[node.id]}
+                    </div>
+                  )}
+                  {node.protocol === 'naive' && (
+                    <NaiveSidecarPanel nodeId={node.id} nodeName={node.name} />
+                  )}
+                </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <NodeCard
-                  node={node}
-                  isActive={node.id === status?.active_node_id}
-                  onEdit={() => { setEditNode(node); setModal('edit') }}
-                  onDelete={async () => {
-                    const ok = await confirm({
-                      title: t(`Delete "${node.name}"?`, `Удалить ноду «${node.name}»?`),
-                      body: t('Routing rules pointing at this node will be left dangling — fix them after deletion.', 'Правила маршрутизации на эту ноду останутся «висячими» — поправьте их после удаления.'),
-                      confirmLabel: t('Delete', 'Удалить'),
-                      danger: true,
-                    })
-                    if (ok) deleteNode.mutate(node.id)
-                  }}
-                  onCheck={() => checkHealth.mutate(node.id)}
-                  onSpeedtest={() => handleSpeedtest(node)}
-                  onReachability={() => handleReachability(node)}
-                  onExportUri={() => handleExportUri(node)}
-                  onSelect={() => setActive.mutate(node.id)}
-                  checkLoading={checkHealth.isPending && checkHealth.variables === node.id}
-                  speedLoading={speedPending.includes(node.id)}
-                  reachLoading={speedPending.includes(node.id)}
-                />
-                {speedResults[node.id] && (
-                  <div className="text-xs text-gray-500 mt-1 pl-4 font-mono">
-                    Speed: {speedResults[node.id]}
-                  </div>
-                )}
-                {node.protocol === 'naive' && (
-                  <NaiveSidecarPanel nodeId={node.id} nodeName={node.name} />
-                )}
-              </div>
-            </div>
-          ))}
+            )}
+          </ReorderList>
         </div>
       )}
 

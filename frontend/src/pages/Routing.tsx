@@ -1,8 +1,10 @@
 import { ChoiceFilter } from '@/components/ChoiceFilter'
 import { AnchoredMenu } from '@/components/AnchoredMenu'
 import { SearchableSelect } from '@/components/SearchableSelect'
-import { useState, useEffect, useRef } from 'react'
-import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, GripVertical, Upload, Zap, FileUp, FileDown, HelpCircle, AlertTriangle, Tag, Loader2 } from 'lucide-react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { ReorderList } from '@/components/ReorderList'
+import { SelectionBox } from '@/components/SelectionBox'
+import { Plus, Pencil, Trash2, ToggleLeft, ToggleRight, Upload, Zap, FileUp, FileDown, HelpCircle, AlertTriangle, Tag, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
@@ -78,7 +80,6 @@ export function Routing() {
   const [tab, setTab] = useState<Tab>('rules')
   const [modal, setModal] = useState<Modal>('none')
   const [editRule, setEditRule] = useState<RoutingRule | null>(null)
-  const [dragId, setDragId] = useState<number | null>(null)
   const [expandedRules, setExpandedRules] = useState<Set<number>>(new Set())
   const [viewMode, setViewMode] = useState<'priority' | 'action'>('priority')
   const [showPresets, setShowPresets] = useState(false)
@@ -105,7 +106,8 @@ export function Routing() {
   const [deleteErr, setDeleteErr] = useState<string | null>(null)
 
   // Multi-select for batch delete
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [selection, setSelectedIds] = useState<Set<number>>(new Set())
+  useEffect(() => { setSelectedIds(new Set()) }, [selectedSetId])
   const toggleSelect = (id: number) => setSelectedIds(prev => {
     const next = new Set(prev)
     next.has(id) ? next.delete(id) : next.add(id)
@@ -160,6 +162,7 @@ export function Routing() {
       : selectedSetId === 'global'
         ? rules.filter(r => r.routing_set_id === null)
         : rules.filter(r => r.routing_set_id === selectedSetId)
+  const selectedIds = new Set(filteredRules.filter(rule => selection.has(rule.id)).map(rule => rule.id))
 
   // Per-set rule counts for tab badges. `null` key counts globals,
   // numeric keys count each set, and we expose the total via 'all'.
@@ -250,17 +253,6 @@ export function Routing() {
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
   }, [showPresets])
-
-  const handleRuleDrop = (targetId: number) => {
-    if (dragId === null || dragId === targetId) return
-    const ids = rules.map((r) => r.id)
-    const fromIndex = ids.indexOf(dragId)
-    const toIndex = ids.indexOf(targetId)
-    ids.splice(fromIndex, 1)
-    ids.splice(toIndex, 0, dragId)
-    setDragId(null)
-    routingApi.reorderRules(ids).then(() => qc.invalidateQueries({ queryKey: ['routing', 'rules'] }))
-  }
 
   // When the user creates a NEW rule, inject the current sub-tab's
   // routing_set_id. The form (RuleEditor) doesn't know about v1.4 sets
@@ -399,36 +391,16 @@ export function Routing() {
     return groups
   }
 
-  const renderRuleRow = (rule: RoutingRule, isDndEnabled: boolean) => (
-    <div
-      key={rule.id}
-      draggable={isDndEnabled}
-      onDragStart={isDndEnabled ? () => setDragId(rule.id) : undefined}
-      // Always clear dragId on drag end — `drop` only fires on a
-      // successful drop, but `dragend` covers cancel/escape/miss too.
-      // Without this, a started-but-not-completed drag leaves the row
-      // at opacity-50 until the next drag starts.
-      onDragEnd={isDndEnabled ? () => setDragId(null) : undefined}
-      onDragOver={isDndEnabled ? (e) => e.preventDefault() : undefined}
-      onDrop={isDndEnabled ? () => handleRuleDrop(rule.id) : undefined}
-      // Tighter horizontal gap on mobile so the checkbox + grip
-      // don't eat half the row's width on a 360-wide phone.
-      className={clsx(
-        'flex items-center gap-1 sm:gap-2',
-        isDndEnabled && dragId === rule.id && 'opacity-50',
-      )}
-    >
-      <input
-        type="checkbox"
-        checked={selectedIds.has(rule.id)}
-        onChange={() => toggleSelect(rule.id)}
-        className="rounded-sm border-gray-600 bg-gray-700 shrink-0 ml-1 sm:ml-0"
-      />
-      {isDndEnabled && (
-        <div className="cursor-grab text-gray-600 hover:text-gray-400 shrink-0 hidden sm:block">
-          <GripVertical className="h-4 w-4" />
-        </div>
-      )}
+  const renderRuleRow = (rule: RoutingRule, handle: ReactNode) => (
+    <div key={rule.id} className="flex items-center gap-1">
+      <div className="flex shrink-0 flex-col items-center justify-center sm:flex-row">
+        <SelectionBox
+          label={t(`Select ${rule.name}`, `Выбрать: ${rule.name}`)}
+          checked={selectedIds.has(rule.id)}
+          onChange={() => toggleSelect(rule.id)}
+        />
+        {handle}
+      </div>
       <div
         className={clsx(
           // Tighter padding on mobile so the rule body doesn't push
@@ -678,14 +650,14 @@ export function Routing() {
       {/* Batch actions bar */}
       {tab === 'rules' && filteredRules.length > 0 && (
         <div className="flex items-center gap-3 flex-wrap">
-          <label className="flex items-center gap-1.5 cursor-pointer text-xs text-gray-500">
-            <input
-              type="checkbox"
-              checked={selectedIds.size === filteredRules.length && filteredRules.length > 0}
+          <label className="flex items-center gap-1 cursor-pointer text-xs text-gray-400">
+            <SelectionBox
+              label={t('Select all visible rules', 'Выбрать все видимые правила')}
+              checked={selectedIds.size === filteredRules.length}
+              mixed={selectedIds.size > 0 && selectedIds.size < filteredRules.length}
               onChange={() => selectedIds.size === filteredRules.length ? selectNone() : selectAll()}
-              className="rounded-sm border-gray-600 bg-gray-700"
             />
-            {selectedIds.size > 0 ? `${selectedIds.size} selected` : 'Select all'}
+            {selectedIds.size > 0 ? t(`${selectedIds.size} selected`, `Выбрано: ${selectedIds.size}`) : t('Select all', 'Выбрать все')}
           </label>
           {selectedIds.size > 0 && (
             <button
@@ -901,7 +873,17 @@ export function Routing() {
                     )}
             </div>
           ) : viewMode === 'priority' ? (
-            filteredRules.map((rule) => renderRuleRow(rule, true))
+            <ReorderList
+              items={filteredRules}
+              order={rules.map(rule => rule.id)}
+              label={rule => rule.name}
+              onReorder={async ids => {
+                await routingApi.reorderRules(ids)
+                await qc.invalidateQueries({ queryKey: ['routing', 'rules'] })
+              }}
+            >
+              {renderRuleRow}
+            </ReorderList>
           ) : (
             Object.entries(groupedRules()).map(([action, groupRules]) => {
               // Filter grouped rules to match the active sub-tab too.
@@ -923,7 +905,7 @@ export function Routing() {
                       ({visible.length} {visible.length === 1 ? 'rule' : 'rules'})
                     </span>
                   </div>
-                  {visible.map((rule) => renderRuleRow(rule, false))}
+                  {visible.map((rule) => renderRuleRow(rule, null))}
                 </div>
               )
             })

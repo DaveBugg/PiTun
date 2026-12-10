@@ -44,6 +44,32 @@ it('starts with the network fields and opens both setup guides even from filtere
   }
 })
 
+it('opens the OpenWrt guide with separate entries for DHCP gateway and DNS', () => {
+  const client = new QueryClient()
+  client.setQueryData(['assistant', 'settings'], { enabled: false })
+  window.history.replaceState(null, '', '/kb#openwrt')
+  try {
+    render(<QueryClientProvider client={client}><KnowledgeBase /></QueryClientProvider>)
+    const section = document.getElementById('openwrt')!
+    expect(within(section).getByRole('button', { expanded: true }).textContent).toContain('OpenWrt')
+    expect(section.querySelector('pre')?.textContent).toBe('3,192.168.50.10\n6,192.168.50.10')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'OpenWrt LuCI DHCP-Options' } })
+    expect(document.getElementById('openwrt')).toBeTruthy()
+    expect(document.getElementById('router-setup')).toBeNull()
+  } finally {
+    window.history.replaceState(null, '', '/')
+  }
+})
+
+it('links to OpenWrt from the gateway guide in both languages', () => {
+  const guide = SECTIONS.find(s => s.id === 'router-setup')!
+  for (const lang of ['en', 'ru'] as const) {
+    const view = render(guide.content[lang])
+    expect(view.getByRole('link', { name: /OpenWrt/ }).getAttribute('href')).toBe('#openwrt')
+    view.unmount()
+  }
+})
+
 it('opens a linked article, filters article bodies and prepares a question without sending it', () => {
   const client = new QueryClient()
   client.setQueryData(['assistant', 'settings'], { enabled: true })

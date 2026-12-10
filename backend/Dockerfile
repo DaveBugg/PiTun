@@ -3,7 +3,7 @@
 # bump the digest in PR form when a new patch lands. Override at build
 # time via --build-arg PYTHON_IMAGE=... if you need a different base.
 ARG PYTHON_IMAGE=python:3.11-slim@sha256:6d85378d88a19cd4d76079817532d62232be95757cb45945a99fec8e8084b9c2
-ARG XRAY_VERSION=26.10.31
+ARG XRAY_VERSION=26.11.9
 
 # ── 1. xray fetcher stage ─────────────────────────────────────────────────────
 # Downloads the official XTLS/Xray-core release matching the build platform
@@ -35,9 +35,9 @@ ARG TARGETARCH
 #     curl -sL https://github.com/XTLS/Xray-core/releases/download/v${VER}/Xray-linux-$a.zip \
 #       | bsdtar -xOf- xray | sha256sum | awk -v a=$a '{print a, $1}'
 #   done
-ARG XRAY_SHA256_AMD64=cc4b84d3069569f297a61f04b914f2bb37e9d202fd7b84cb50def1fc30fd40e1
-ARG XRAY_SHA256_ARM64=5939649960deaf535bcd5f7ce0467a2b1d63b72a2758a6f42eade714ae8d5328
-ARG XRAY_SHA256_ARM=2a893d5b5f7cf5a33168c102f01771ed69a674abeab0b8fb085b1ddf098cf52c
+ARG XRAY_SHA256_AMD64=e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d
+ARG XRAY_SHA256_ARM64=c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a
+ARG XRAY_SHA256_ARM=71ee3e29e884f7ed4bce2c1b28851db2bcf38306addc72edfbb8ec02e203caea
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl unzip; \
@@ -57,7 +57,9 @@ RUN set -eux; \
     # block above for what to do when the version changes.
     echo "${EXPECTED_SHA}  /tmp/xray-extract/xray" | sha256sum -c -; \
     install -m 0755 /tmp/xray-extract/xray /usr/local/bin/xray; \
-    /usr/local/bin/xray version | head -1
+    version=$(/usr/local/bin/xray version); \
+    echo "$version"; \
+    test "$(echo "$version" | awk 'NR == 1 {print $2}')" = "$XRAY_VERSION"
 
 # ── 2. base ──────────────────────────────────────────────────────────────────
 FROM ${PYTHON_IMAGE} AS base

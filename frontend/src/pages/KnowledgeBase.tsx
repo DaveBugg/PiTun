@@ -82,6 +82,8 @@ interface SectionDef {
   content: Record<Lang, React.ReactNode>
 }
 
+const openWrtOptions = '3,192.168.50.10\n6,192.168.50.10'
+
 export const SECTIONS: SectionDef[] = [
   {
     id: 'getting-started',
@@ -90,7 +92,7 @@ export const SECTIONS: SectionDef[] = [
     content: {
       en: <>
         <P>Connect from your local network. Find the box in your router’s client list, open its LAN address and change the initial password. Save your current network settings before changing anything.</P>
-        <P><B>Network setup wizard.</B> Open Settings → General → Network setup wizard. Choose a mode, check the detected ports and review any warnings before saving. “Skip setup” dismisses the automatic prompt in this browser. You can reopen it from Settings. For an existing bridge or Wi-Fi configuration use Router.</P>
+        <P><B>Network setup wizard.</B> Open Settings → General → Network setup wizard. Choose a mode, check the detected ports and review any warnings before saving. Skipping or finishing setup hides the automatic prompt on every device that uses this box. You can reopen it from Settings. For an existing bridge or Wi-Fi configuration use Router.</P>
         <P><B>Who will manage the network?</B> Choose the guide that fits your wiring.</P>
         <div className="grid gap-2 sm:grid-cols-2">
           <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#router-setup">
@@ -114,7 +116,7 @@ export const SECTIONS: SectionDef[] = [
       </>,
       ru: <>
         <P>Подключитесь к домашней сети. Найдите коробку в списке клиентов роутера, откройте её локальный адрес в браузере и смените начальный пароль. Сохраните текущие настройки сети, чтобы их можно было вернуть.</P>
-        <P><B>Мастер настройки сети.</B> Откройте «Настройки» → «Основные» → «Мастер настройки сети». Выберите схему и проверьте найденные порты и предупреждения до сохранения. Кнопка «Пропустить мастер» отключит автозапуск в этом браузере. Вручную мастер можно открыть снова. Для действующего моста и Wi-Fi используйте страницу «Роутер».</P>
+        <P><B>Мастер настройки сети.</B> Откройте «Настройки» → «Основные» → «Мастер настройки сети». Выберите схему и проверьте найденные порты и предупреждения до сохранения. После пропуска или завершения мастер этой коробки не будет запускаться автоматически на других устройствах. Его можно открыть снова из настроек. Для действующего моста и Wi-Fi используйте страницу «Роутер».</P>
         <P><B>Кто будет управлять сетью?</B> Откройте инструкцию для вашей схемы.</P>
         <div className="grid gap-2 sm:grid-cols-2">
           <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#router-setup">
@@ -152,6 +154,7 @@ export const SECTIONS: SectionDef[] = [
           <li><B>Avoid a loop.</B> The box’s own Default gateway must remain 192.168.50.1. A DHCP reservation fixes its IP only. Before changing the whole pool, exclude PiTun from the new gateway option or configure its network statically with the original gateway.</li>
           <li><B>For more devices</B>, set the router’s LAN DHCP options for those clients. Set gateway (option 3) and DNS (option 6) to 192.168.50.10. Renew the leases or reconnect. Verify the values on a client. DNS alone does not route traffic. If the router cannot supply a different gateway, keep per-device settings.</li>
         </ol>
+        <a className="inline-block text-brand-400 hover:underline" href="#openwrt">OpenWrt users — set up DHCP options 3 and 6 in LuCI →</a>
         <P><B>To undo</B>, restore the previous gateway and DNS on the router or the test device and renew the lease. Verify the internet works before disconnecting PiTun.</P>
       </>,
       ru: <>
@@ -163,6 +166,7 @@ export const SECTIONS: SectionDef[] = [
           <li><B>Как избежать петли.</B> У самой коробки в Default gateway должен остаться 192.168.50.1. Резервирование по MAC закрепляет только IP. До изменения DHCP для всей сети сделайте исключение для коробки по шлюзу или настройте её сеть статически с исходным шлюзом.</li>
           <li><B>Чтобы подключить другие устройства</B>, в настройках DHCP локальной сети роутера задайте для них шлюз (опция 3) и DNS (опция 6) равными 192.168.50.10. Обновите аренду DHCP или переподключитесь к сети. Проверьте полученные значения на клиенте. Одной смены DNS недостаточно. Если роутер не позволяет менять шлюз, оставьте ручную настройку на устройствах.</li>
         </ol>
+        <a className="inline-block text-brand-400 hover:underline" href="#openwrt">Для OpenWrt — как задать опции DHCP 3 и 6 в LuCI →</a>
         <P><B>Как вернуть всё обратно.</B> Восстановите прежние шлюз и DNS на роутере или тестовом устройстве, обновите аренду. Убедитесь, что интернет работает, прежде чем отключать PiTun.</P>
       </>,
     },
@@ -197,6 +201,43 @@ export const SECTIONS: SectionDef[] = [
           <li><B>Сохраните изменения.</B> Сеть перестроится сразу. Переподключите компьютер к LAN, обновите его адрес, откройте панель по LAN-адресу PiTun. Проверьте шлюз и DNS клиента, состояние WAN и открытие сайта по имени. Если всё в порядке, нажмите «Всё работает — оставить» до конца отсчёта.</li>
         </ol>
         <P><B>Если пропал доступ</B>, оставьте изменение без подтверждения. По умолчанию через 180 секунд PiTun вернётся в режим шлюза. Настройки старого роутера и подключение кабелей придётся восстановить самостоятельно. При необходимости снова включите на нём DHCP.</P>
+      </>,
+    },
+  },
+  {
+    id: 'openwrt',
+    title: { en: 'OpenWrt integration', ru: 'Интеграция с OpenWrt' },
+    keywords: 'LuCI DHCP-Options dnsmasq DHCPv4 static leases MAC опция 3 опция 6 параметры DHCP статическая аренда',
+    content: {
+      en: <>
+        <P>Use this when OpenWrt is your main router and PiTun runs in <B>Gateway</B> mode. OpenWrt still assigns addresses. Devices in this LAN will use PiTun for IPv4 traffic and DNS. Leave the WAN settings alone.</P>
+        <ol className="list-decimal space-y-3 pl-5">
+          <li><B>Give PiTun a fixed address.</B> Suppose OpenWrt is 192.168.50.1 and DHCP hands out .100 to .199. Set a free address such as 192.168.50.10/24 on the box itself. Keep its default gateway at 192.168.50.1 and use a working upstream DNS server. Check PiTun IP, LAN CIDR (192.168.50.0/24) and Router IP (192.168.50.1) in PiTun.</li>
+          <li><B>Prevent a loop.</B> If you use Network → DHCP and DNS → Static Leases, a MAC reservation fixes only the address. Exclude the box from options 3 and 6 or set its network manually before applying them to all clients. PiTun must never receive itself as its gateway.</li>
+          <li><B>Test one device first.</B> Set its IPv4 gateway and DNS to 192.168.50.10. Keep its own IP unique. Check the PiTun panel and a website.</li>
+          <li><B>Open LuCI</B> → Network → Interfaces → LAN → Edit → DHCP Server. Look for <B>DHCP-Options</B> under Advanced Settings or General Setup, depending on the version. Record the current values.</li>
+          <li><B>Add two separate entries.</B> Replace the sample IP with your PiTun IP. Option 3 sets the gateway. Option 6 sets DNS. Replace existing entries for these numbers and leave other options intact.
+            {'\n'}<Code>{openWrtOptions}</Code>
+          </li>
+          <li><B>Save &amp; Apply.</B> Return the test device to automatic settings and renew its DHCP lease or reconnect to Wi-Fi. Check that the gateway and DNS both show the PiTun IP. IPv6 and private DNS have separate settings.</li>
+        </ol>
+        <P><B>To undo</B>, restore the old entries or remove the two you added. Apply and renew client leases before disconnecting PiTun.</P>
+        <P><B>Other routers.</B> If LAN DHCP has Gateway and Primary DNS fields, enter the PiTun IP in both. If it only offers DNS, set the gateway and DNS on each device. Changing DNS alone leaves the route unchanged.</P>
+      </>,
+      ru: <>
+        <P>Этот способ подходит, если основной роутер работает на OpenWrt, а PiTun — в режиме «Шлюз». Адреса по-прежнему выдаёт OpenWrt. Устройства в этой LAN будут отправлять IPv4-трафик и DNS-запросы через PiTun. Настройки WAN оставьте как есть.</P>
+        <ol className="list-decimal space-y-3 pl-5">
+          <li><B>Назначьте PiTun постоянный адрес.</B> Допустим, адрес OpenWrt — 192.168.50.1, а DHCP выдаёт адреса от .100 до .199. На самой коробке задайте свободный адрес вне этого диапазона, например 192.168.50.10/24. Оставьте ей шлюз 192.168.50.1 и рабочий внешний DNS. В PiTun сверьте PiTun IP, LAN CIDR (192.168.50.0/24) и Router IP (192.168.50.1).</li>
+          <li><B>Исключите петлю.</B> В LuCI в разделе «Сеть» → «DHCP и DNS» → «Постоянная аренда» (Static Leases) можно закрепить IP по MAC. Шлюз и DNS при этом по-прежнему выдаёт DHCP. До применения опций 3 и 6 ко всей сети исключите из них коробку или задайте ей параметры вручную. Шлюзом самой коробки должен остаться OpenWrt.</li>
+          <li><B>Проверьте на одном устройстве.</B> Укажите ему 192.168.50.10 как шлюз IPv4 и DNS. У самого устройства должен быть свой IP. Откройте панель PiTun и любой сайт.</li>
+          <li><B>Откройте LuCI</B> → «Сеть» → «Интерфейсы» → LAN → «Изменить» → «DHCP-сервер». Найдите поле <B>«Параметры DHCP» (DHCP-Options)</B>. В разных версиях оно находится в дополнительных или основных настройках. Запишите исходные значения.</li>
+          <li><B>Добавьте две строки по отдельности.</B> Подставьте вместо адреса из примера свой PiTun IP. Опция 3 задаёт шлюз, опция 6 — DNS. Если эти номера уже есть, замените их значения. Остальные опции сохраните.
+            {'\n'}<Code>{openWrtOptions}</Code>
+          </li>
+          <li><B>Нажмите «Сохранить и применить».</B> На тестовом устройстве верните автоматическое получение настроек. Обновите аренду DHCP или переподключитесь к Wi-Fi. Убедитесь, что шлюз и DNS совпадают с адресом PiTun. IPv6 и частный DNS настраиваются отдельно.</li>
+        </ol>
+        <P><B>Как отменить.</B> Верните прежние значения или удалите две добавленные строки. Примените изменения и обновите аренду на устройствах до отключения PiTun.</P>
+        <P><B>На других роутерах</B> в настройках DHCP для LAN укажите IP коробки в полях «Шлюз» и «Основной DNS». Если доступен только DNS, задайте шлюз и DNS на каждом устройстве вручную. Одна смена DNS не меняет маршрут.</P>
       </>,
     },
   },
@@ -571,7 +612,8 @@ export const SECTIONS: SectionDef[] = [
             <li><B>node:&lt;id&gt;</B> — route through a specific node</li>
             <li><B>balancer:&lt;id&gt;</B> — route through a balancer group</li>
           </Ul>
-          <P><B>Features:</B> drag-and-drop reorder, bulk import (paste domains/IPs one per line), Quick Add presets, full v2ray JSON import/export.</P>
+          <P><B>Reordering.</B> In By Priority, drag the dotted handle with a finger or mouse. Other rows move to show the drop position. Swipe the card itself to scroll. With the handle focused, use Space, the arrow keys and Space again, or Escape to cancel. Nodes use the same controls within the visible page, excluding the pinned node. Filter to 100 nodes or fewer to reorder.</P>
+          <P><B>Other features.</B> Bulk import (paste domains/IPs one per line), Quick Add presets, full v2ray JSON import/export.</P>
           <P><B>Quick Add presets:</B></P>
           <Ul>
             <li><B>Bypass RU / CN</B> — adds <code className="text-gray-400">geoip:ru</code> / <code className="text-gray-400">geoip:cn</code> + <code className="text-gray-400">geosite:ru</code> / <code className="text-gray-400">geosite:cn</code> &rarr; direct, so local sites stay on the home ISP.</li>
@@ -612,7 +654,8 @@ export const SECTIONS: SectionDef[] = [
             <li><B>node:&lt;id&gt;</B> — через конкретную ноду</li>
             <li><B>balancer:&lt;id&gt;</B> — через группу балансировки</li>
           </Ul>
-          <P><B>Возможности:</B> drag-and-drop сортировка, массовый импорт (домены/IP построчно), пресеты Quick Add, полный импорт/экспорт v2ray JSON.</P>
+          <P><B>Порядок строк.</B> В режиме By Priority потяните за точки слева пальцем или мышью. Соседние строки покажут место вставки. Чтобы прокрутить список, проведите по самой карточке. С клавиатуры выберите ручку, нажмите пробел, переместите строку стрелками и снова нажмите пробел. Escape отменяет перенос. На странице нод так же можно менять порядок в пределах видимой страницы. Закреплённая нода остаётся на месте. Для сортировки оставьте в списке не более 100 нод.</P>
+          <P><B>Другие возможности.</B> Массовый импорт (домены/IP построчно), пресеты Quick Add, полный импорт/экспорт v2ray JSON.</P>
           <P><B>Пресеты Quick Add:</B></P>
           <Ul>
             <li><B>Bypass RU / CN</B> — добавляет <code className="text-gray-400">geoip:ru</code> / <code className="text-gray-400">geoip:cn</code> + <code className="text-gray-400">geosite:ru</code> / <code className="text-gray-400">geosite:cn</code> &rarr; direct, чтобы локальные сайты шли через домашнего провайдера.</li>
@@ -1834,41 +1877,6 @@ export const SECTIONS: SectionDef[] = [
       ),
     },
   },
-
-  /* 15. HomeProxy Integration */
-  {
-    id: 'homeproxy',
-    title: { en: 'HomeProxy Integration', ru: 'Интеграция с HomeProxy' },
-    content: {
-      en: (
-        <>
-          <P>PiTun works alongside OpenWrt HomeProxy for routers with limited resources.</P>
-          <P><B>Setup:</B></P>
-          <Ul>
-            <li>On your OpenWrt router, install HomeProxy</li>
-            <li>Add a SOCKS5 node pointing to <code className="text-gray-400">RPi_IP:1080</code> (PiTun's SOCKS5 inbound)</li>
-            <li>Route traffic through that SOCKS5 node in HomeProxy</li>
-            <li>The router sends traffic to RPi, which applies all routing rules and forwards through VPN</li>
-          </Ul>
-          <P>This approach offloads heavy crypto and routing to the RPi while the router just forwards.</P>
-        </>
-      ),
-      ru: (
-        <>
-          <P>PiTun работает совместно с OpenWrt HomeProxy для роутеров с ограниченными ресурсами.</P>
-          <P><B>Настройка:</B></P>
-          <Ul>
-            <li>На роутере OpenWrt установите HomeProxy</li>
-            <li>Добавьте SOCKS5-ноду, указывающую на <code className="text-gray-400">RPi_IP:1080</code> (SOCKS5-вход PiTun)</li>
-            <li>Маршрутизируйте трафик через эту SOCKS5-ноду в HomeProxy</li>
-            <li>Роутер отправляет трафик на RPi, который применяет правила и пересылает через VPN</li>
-          </Ul>
-          <P>Такой подход переносит тяжёлую криптографию и маршрутизацию на RPi, а роутер только форвардит.</P>
-        </>
-      ),
-    },
-  },
-
 
   /* 17. TPROXY vs TUN Comparison */
   {

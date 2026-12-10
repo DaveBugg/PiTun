@@ -1098,9 +1098,21 @@ if [[ "$USE_BUILD" != "1" ]]; then
         # while the release tarball itself was bit-perfect — see the
         # post-mortem in notes.md). The Dockerfile also pins these at
         # build-time; this is the runtime check on the target device.
-        XRAY_SHA_AMD64="${PITUN_XRAY_SHA_AMD64:-cc4b84d3069569f297a61f04b914f2bb37e9d202fd7b84cb50def1fc30fd40e1}"
-        XRAY_SHA_ARM64="${PITUN_XRAY_SHA_ARM64:-5939649960deaf535bcd5f7ce0467a2b1d63b72a2758a6f42eade714ae8d5328}"
-        XRAY_SHA_ARM="${PITUN_XRAY_SHA_ARM:-2a893d5b5f7cf5a33168c102f01771ed69a674abeab0b8fb085b1ddf098cf52c}"
+        # The bootstrap script can be newer than the downloaded release
+        # (also true for offline bundles). Select exactly one trusted set
+        # before loading the image. Never retry a mismatch with older pins.
+        if grep -Fqx 'ARG XRAY_VERSION=26.10.31' "$INSTALL_DIR/backend/Dockerfile"; then
+            XRAY_SHA_AMD64="cc4b84d3069569f297a61f04b914f2bb37e9d202fd7b84cb50def1fc30fd40e1"
+            XRAY_SHA_ARM64="5939649960deaf535bcd5f7ce0467a2b1d63b72a2758a6f42eade714ae8d5328"
+            XRAY_SHA_ARM="2a893d5b5f7cf5a33168c102f01771ed69a674abeab0b8fb085b1ddf098cf52c"
+        else
+            XRAY_SHA_AMD64="e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d"
+            XRAY_SHA_ARM64="c2d1e66a130556d32089adcf38202fcb6f9027e41fb456cc2cda9a5fabdc093a"
+            XRAY_SHA_ARM="71ee3e29e884f7ed4bce2c1b28851db2bcf38306addc72edfbb8ec02e203caea"
+        fi
+        XRAY_SHA_AMD64="${PITUN_XRAY_SHA_AMD64:-$XRAY_SHA_AMD64}"
+        XRAY_SHA_ARM64="${PITUN_XRAY_SHA_ARM64:-$XRAY_SHA_ARM64}"
+        XRAY_SHA_ARM="${PITUN_XRAY_SHA_ARM:-$XRAY_SHA_ARM}"
 
         # Wrap docker load + xray-sha verification in a retry loop. Each
         # attempt: nuke any stale tag, load fresh, run sha256sum on the
@@ -1122,31 +1134,37 @@ if [[ "$USE_BUILD" != "1" ]]; then
         # Helper: load image tarball + verify it (for backend; sha
         # check applies because xray lives in this image only).
         load_backend_with_verify() {
-            local attempt
+            local attempt previous_id got_sha
+            # Release archives are version-tagged. Keep the running tag until
+            # verification succeeds, even when retrying a corrupt download.
+            previous_id=$(docker image inspect --format '{{.Id}}' pitun-backend:latest 2>/dev/null || true)
             for attempt in 1 2 3; do
-                # Clean any remnants of a prior failed attempt so we get
-                # a fresh layer materialisation each retry.
-                docker rmi -f pitun-backend:latest >/dev/null 2>&1 || true
-                be_loaded=$(docker load < "$BACKEND_IMG" \
-                            | sed -n 's/^Loaded image: //p' | head -n1)
-                if [[ -z "$be_loaded" ]]; then
-                    warn "  Backend load (attempt $attempt) returned no tag — retrying"
+                if ! be_loaded=$(docker load < "$BACKEND_IMG" \
+                            | sed -n 's/^Loaded image: //p') || [[ ! "$be_loaded" =~ ^pitun-backend:[a-zA-Z0-9_.-]+$ ]]; then
+                    warn "  Backend load (attempt $attempt) failed or returned an unexpected tag — retrying"
+                    if [[ -n "$previous_id" ]]; then
+                        docker tag "$previous_id" pitun-backend:latest || return 1
+                    fi
                     continue
                 fi
                 if [[ -z "$EXPECTED_XRAY_SHA" ]]; then
                     # No expected sha for this arch — accept and move on.
                     return 0
                 fi
-                got_sha=$(docker run --rm --entrypoint sha256sum \
+                got_sha=$(docker run --rm --network none --read-only --cap-drop ALL --entrypoint sha256sum \
                             "$be_loaded" /usr/local/bin/xray 2>/dev/null \
-                          | awk '{print $1}')
+                          | awk '{print $1}') || got_sha=""
                 if [[ "$got_sha" == "$EXPECTED_XRAY_SHA" ]]; then
                     info "  xray sha verified (attempt $attempt) ✓"
                     return 0
                 fi
                 warn "  xray sha MISMATCH on attempt $attempt — got '$got_sha'"
                 warn "  expected '$EXPECTED_XRAY_SHA' — retrying load…"
-                docker rmi -f "$be_loaded" >/dev/null 2>&1 || true
+                if [[ "$be_loaded" == pitun-backend:latest && -n "$previous_id" ]]; then
+                    docker tag "$previous_id" pitun-backend:latest || return 1
+                else
+                    docker rmi "$be_loaded" >/dev/null 2>&1 || true
+                fi
             done
             return 1
         }

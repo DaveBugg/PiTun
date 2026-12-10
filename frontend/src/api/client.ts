@@ -451,6 +451,10 @@ export const systemApi = {
 
   updateSettings: (data: SystemSettingsPatch) =>
     http.patch('/system/settings', data),
+  networkSetupDismissed: () =>
+    http.get<boolean>('/system/settings/network-setup').then(r => r.data),
+  dismissNetworkSetup: () =>
+    http.put('/system/settings/network-setup').then(() => undefined),
   updateGatewayLan: (data: GatewayLanSettings) =>
     http.put('/system/settings/gateway-lan', data),
 

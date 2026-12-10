@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -70,8 +70,10 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function setup(initial = '/') {
+function setup(initial = '/', dismissed = false) {
   const data = snapshot()
+  vi.spyOn(systemApi, 'networkSetupDismissed').mockResolvedValue(dismissed)
+  const dismiss = vi.spyOn(systemApi, 'dismissNetworkSetup').mockResolvedValue(undefined)
   vi.spyOn(networkApi, 'interfaces').mockResolvedValue(data.ports)
   const host = vi.spyOn(networkApi, 'getState').mockResolvedValue(data.host)
   vi.spyOn(networkApi, 'routerModePending').mockResolvedValue({ pending: false, seconds_left: 0 })
@@ -87,30 +89,50 @@ function setup(initial = '/') {
     </Routes></MemoryRouter></ConfirmProvider>
   </QueryClientProvider>)
   const click = async (name: string) => user.click(await screen.findByRole('button', { name }))
-  return { user, click, view, put, patch, host, data }
+  return { user, click, view, put, patch, host, data, dismiss }
 }
 
-it('skips with no writes, remembers the choice and still allows manual setup', async () => {
-  const { click, view, put, patch } = setup()
+it('skips globally without network writes and still allows manual setup', async () => {
+  const { click, view, put, patch, dismiss } = setup()
   await click('Skip setup')
   expect(await screen.findByText('Dashboard')).toBeVisible()
   expect(put).not.toHaveBeenCalled()
   expect(patch).not.toHaveBeenCalled()
+  expect(dismiss).toHaveBeenCalledTimes(1)
   view.unmount()
-  const second = setup()
-  expect(screen.getByText('Dashboard')).toBeVisible()
+  localStorage.clear()
+  const second = setup('/', true)
+  expect(await screen.findByText('Dashboard')).toBeVisible()
   second.view.unmount()
-  setup('/setup/network')
+  setup('/setup/network', true)
   expect(await screen.findByText('Keep my router')).toBeVisible()
+})
+
+it.each(['completed', 'skipped'])('imports the legacy %s preference once', async value => {
+  localStorage.setItem('pitun_network_setup', value)
+  const { dismiss } = setup()
+  expect(await screen.findByText('Dashboard')).toBeVisible()
+  await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(1))
+  expect(localStorage.getItem('pitun_network_setup')).toBeNull()
+})
+
+it('shows a failed preference write and permits a retry without applying the network', async () => {
+  const { dismiss, click, put, patch } = setup()
+  dismiss.mockRejectedValueOnce(new Error('offline'))
+  await click('Skip setup')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your choice')
+  await click('Skip setup')
+  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  expect(patch).not.toHaveBeenCalled()
 })
 
 it('allows skipping when inspection failed', async () => {
   const { click, host, put } = setup()
   host.mockRejectedValue(new Error('offline'))
-  await click('Continue')
-  await click('Recheck')
   expect(await screen.findByText(/Could not read the network/)).toBeVisible()
   await click('Skip setup')
+  expect(await screen.findByText('Dashboard')).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
 
@@ -158,6 +180,7 @@ it('shows existing differences and commits only detected values after confirmati
   await click('Save LAN')
   await click('Save settings')
   expect(await screen.findByText('LAN settings saved')).toBeVisible()
+  expect(systemApi.dismissNetworkSetup).toHaveBeenCalledTimes(1)
   expect(put).toHaveBeenCalledExactlyOnceWith({
     interface: 'lan0', lan_interface: 'lan0', gateway_ip: '192.0.2.130',
     lan_cidr: '192.0.2.128/25', router_ip: '192.0.2.129',
@@ -174,6 +197,7 @@ it('refuses a stale snapshot and blocks a self-loop on recheck', async () => {
   host.mockResolvedValue({ ...data.host, gateway: data.host.ip })
   await click('Save settings')
   expect(await screen.findByText(/The network changed/)).toBeVisible()
+  expect(systemApi.dismissNetworkSetup).not.toHaveBeenCalled()
   expect(screen.getByText(/Routing loop/)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
   expect(put).not.toHaveBeenCalled()
@@ -196,6 +220,7 @@ it('reviews searched port choices and never acknowledges the router watchdog on 
   expect(patch).not.toHaveBeenCalled()
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Apply now' }))
   expect(await screen.findByText('Check the connection')).toBeVisible()
+  expect(systemApi.dismissNetworkSetup).toHaveBeenCalledTimes(1)
   expect(patch).toHaveBeenCalledExactlyOnceWith({ ...router, wan_mode: 'dhcp' })
   expect(put).not.toHaveBeenCalled()
   expect(confirm).not.toHaveBeenCalled()

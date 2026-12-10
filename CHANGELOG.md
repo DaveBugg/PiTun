@@ -4,6 +4,31 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.3 — 2026-12-10
+
+PiTun 1.8.3 bundles **Xray-core 26.11.9** and makes it easier to reorder nodes and routing rules on phones and desktops. Finishing or skipping network setup now applies to the whole box.
+
+### ✨ What's new
+
+- **Nodes and Routing** — Drag a row by its handle to see the whole row move and its neighbors make room. On a keyboard, use Space to pick up a row, the arrow keys to move it and Space to drop it. Escape cancels the move.
+- **Network setup** — Skip or complete the wizard once and other browsers will go straight to the dashboard. You can reopen the wizard from Settings at any time.
+- **OpenWrt** — The built-in guide shows how to reserve a stable PiTun address, set LAN DHCP options 3 (gateway) and 6 (DNS), verify the result and undo the change. The assistant and MCP use the same updated guide.
+
+### 🛠️ Install / UX polish
+
+- Routing has centered, theme-aware checkboxes for bulk selection. Error notifications are easier to read in the light theme.
+- Reordering keeps hidden items in their relative order. If saving fails, the list returns to its previous order.
+
+### 🔧 Under the hood
+
+- The backend image and installation scripts use Xray-core 26.11.9, up from 26.10.31. Release builds verify the bundled binary's SHA-256, version and a minimal configuration on native amd64 and arm64 runners before packaging.
+- The box stores the wizard preference in its existing settings database. Opening the dashboard in a browser that remembers an earlier skip or completion carries that choice over.
+
+### ⚠️ Notes on upgrading
+
+- No manual database migration is needed. Dismissing the wizard leaves network settings unchanged.
+- The router guide has moved to `/kb#openwrt` in the PiTun panel. Update any saved links.
+
 ## v1.8.2 — 2026-12-10
 
 PiTun 1.8.2 adds a skippable **network setup wizard**, connects the **AI assistant and MCP** to the built-in manual, and keeps lists up to date as you move between pages.

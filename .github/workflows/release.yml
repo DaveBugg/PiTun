@@ -134,6 +134,23 @@ jobs:
           cache-from: type=gha,scope=backend-${{ matrix.arch }}
           cache-to: type=gha,scope=backend-${{ matrix.arch }},mode=max
 
+      - name: Verify bundled Xray on the native runner
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          image="pitun-backend:${VERSION}"
+          version=$(sed -n 's/^ARG XRAY_VERSION=//p' backend/Dockerfile)
+          sha=$(sed -n "s/^ARG XRAY_SHA256_${ARCH^^}=//p" backend/Dockerfile)
+          test "$(docker image inspect -f '{{.Architecture}}' "$image")" = "$ARCH"
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --entrypoint /bin/sh "$image" -ec '
+              echo "$1  /usr/local/bin/xray" | sha256sum -c -
+              test "$(xray version | head -1 | cut -d " " -f2)" = "$2"
+              echo "{\"outbounds\":[{\"protocol\":\"freedom\"}]}" | xray run -test -format json -config stdin:
+            ' check-xray "$sha" "$version"
+
       - name: Save image to tarball
         env:
           VERSION: ${{ steps.ver.outputs.version }}

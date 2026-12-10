@@ -929,6 +929,23 @@ async def get_system_metrics(
     return result
 
 
+@router.get("/settings/network-setup")
+async def network_setup_dismissed(session: AsyncSession = Depends(get_session)) -> bool:
+    return await _get_setting(session, "network_setup_dismissed") == "true"
+
+
+@router.put("/settings/network-setup", status_code=204)
+async def dismiss_network_setup(session: AsyncSession = Depends(get_session)):
+    """Dismiss the automatic wizard for this box without applying any network settings."""
+    from sqlalchemy.dialects.sqlite import insert
+
+    # Two browsers can import the same legacy preference concurrently.
+    await session.exec(insert(DBSettings).values(
+        key="network_setup_dismissed", value="true",
+    ).on_conflict_do_update(index_elements=["key"], set_={"value": "true"}))
+    await session.commit()
+
+
 @router.put("/settings/gateway-lan", status_code=204)
 async def update_gateway_lan(body: GatewayLanUpdate, session: AsyncSession = Depends(get_session)):
     """Save PiTun's Gateway LAN from an IPv4 already configured on the host."""

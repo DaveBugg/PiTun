@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, Network, RefreshCw, Router, ShieldCheck } from 'lucide-react'
 import { clsx } from 'clsx'
 
@@ -14,7 +14,20 @@ import { apiErrorText } from '@/lib/apiError'
 import { rememberLanPanel } from '@/lib/panelReachability'
 import { reviewNetwork, type NetworkDraft, type NetworkSnapshot } from '@/lib/networkSetup'
 
-const marker = 'pitun_network_setup'
+const legacyMarker = 'pitun_network_setup'
+const dismissedKey = ['network-setup-dismissed']
+
+function previouslyDismissed() {
+  try { return ['skipped', 'completed'].includes(localStorage.getItem(legacyMarker) ?? '') }
+  catch { return false }
+}
+
+async function dismissSetup(client: QueryClient) {
+  await systemApi.dismissNetworkSetup()
+  await client.cancelQueries({ queryKey: dismissedKey })
+  client.setQueryData(dismissedKey, true)
+  try { localStorage.removeItem(legacyMarker) } catch { /* browser storage unavailable */ }
+}
 const primary = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50'
 const secondary = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-gray-800 px-3 py-2 text-sm font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50'
 const input = 'mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100'
@@ -22,8 +35,22 @@ const card = 'rounded-xl border border-gray-800 bg-gray-900 p-4 sm:p-5 space-y-4
 
 export function SetupEntry({ children }: { children: ReactNode }) {
   const { state, hash, search } = useLocation()
-  return state?.skipSetup || hash || search || localStorage.getItem(marker)
-    ? <>{children}</> : <Navigate to="/setup/network" replace />
+  const qc = useQueryClient()
+  const bypass = !!(state?.skipSetup || hash || search)
+  const legacy = previouslyDismissed()
+  const { data: dismissed, isFetching, isError } = useQuery({
+    queryKey: dismissedKey, queryFn: systemApi.networkSetupDismissed,
+    enabled: !bypass, retry: false, staleTime: 0,
+  })
+  useEffect(() => {
+    if (!bypass && legacy && dismissed === false) {
+      // Keep the local preference for a retry if the box is offline.
+      void dismissSetup(qc).catch(() => {})
+    }
+  }, [bypass, legacy, dismissed, qc])
+  if (bypass || legacy || dismissed || isError) return <>{children}</>
+  if (isFetching) return <div role="status" className="mx-auto mt-8 size-6 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+  return dismissed === false ? <Navigate to="/setup/network" replace /> : <>{children}</>
 }
 
 async function inspect(): Promise<NetworkSnapshot> {
@@ -54,6 +81,7 @@ export function NetworkSetup() {
   const [draft, setDraft] = useState<NetworkDraft>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [dismissError, setDismissError] = useState('')
   const [local, setLocal] = useState(false)
   const [saved, setSaved] = useState<{ ip: string; router: boolean }>()
   const scan = useQuery({
@@ -76,8 +104,18 @@ export function NetworkSetup() {
     retry: false, gcTime: 0, refetchOnWindowFocus: false,
   })
 
-  function leave(skipped: boolean) {
-    try { localStorage.setItem(marker, skipped ? 'skipped' : 'completed') } catch { /* storage disabled */ }
+  async function leave() {
+    if (busy) return
+    if (qc.getQueryData(dismissedKey) !== true) {
+      setBusy(true)
+      try {
+        await dismissSetup(qc)
+      } catch {
+        setDismissError(t('Could not save your choice on the box. Retry or open the dashboard for this session.',
+          'Не удалось сохранить выбор на коробке. Повторите попытку или откройте главную на этот сеанс.'))
+        return
+      } finally { setBusy(false) }
+    }
     navigate('/', { replace: true, state: { skipSetup: true } })
   }
 
@@ -136,8 +174,15 @@ export function NetworkSetup() {
         void qc.invalidateQueries({ queryKey })
       }
       setSaved({ ip: proposal.gateway_ip, router })
-      try { localStorage.setItem(marker, 'completed') } catch { /* settings already saved */ }
+      setDismissError('')
       go(3)
+      try {
+        await dismissSetup(qc)
+      } catch {
+        // WAN may have changed. Retry only the preference when the user finishes.
+        setDismissError(t('Settings saved. Reconnect and press Finish to dismiss the wizard on all devices.',
+          'Настройки сохранены. Восстановите связь и нажмите «Готово», чтобы скрыть мастер на всех устройствах.'))
+      }
     } catch (e) {
       setError(apiErrorText(e, t('Could not confirm the changes. Check the network again.', 'Не удалось подтвердить результат. Проверьте сеть ещё раз.')))
     } finally {
@@ -178,8 +223,12 @@ export function NetworkSetup() {
         <h1 id="setup-heading" className="flex items-center gap-2 text-xl font-bold text-gray-100">
           <Network className="h-5 w-5 shrink-0 text-brand-400" />{t('Network setup', 'Настройка сети')}
         </h1>
-        {!saved && <button className={secondary} disabled={busy} onClick={() => leave(true)}>{t('Skip setup', 'Пропустить мастер')}</button>}
+        {!saved && <button className={secondary} disabled={busy} onClick={leave}>{t('Skip setup', 'Пропустить мастер')}</button>}
       </div>
+      {dismissError && <p role="alert" className="rounded-lg bg-orange-100 p-3 text-orange-900 dark:bg-amber-900/20 dark:text-amber-300">
+        {dismissError}{' '}
+        <Link className="underline" to="/" state={{ skipSetup: true }} replace>{t('Dashboard', 'Главная')}</Link>
+      </p>}
       <ol className="flex items-start gap-1 sm:gap-3">
         {steps.map((label, index) => (
           <li key={label} aria-current={index === step ? 'step' : undefined}
@@ -203,7 +252,7 @@ export function NetworkSetup() {
           <div className="flex flex-wrap gap-2">
             <Link to="/diagnostics" className={primary}>{t('Diagnostics', 'Диагностика')}</Link>
             <Link to="/nodes" className={secondary}>{t('Nodes', 'Ноды')}</Link>
-            <button onClick={() => leave(false)} className={secondary}>{t('Finish', 'Готово')}</button>
+            <button disabled={busy} onClick={leave} className={secondary}>{t('Finish', 'Готово')}</button>
           </div>
         </section>
       ) : scan.isError || !snapshot || !report || !cfg ? (
@@ -329,7 +378,7 @@ export function NetworkSetup() {
           </button>
         </div>
         <p className="text-xs leading-relaxed text-gray-500">
-          {t('You can reopen the wizard from Settings → General.', 'Мастер можно открыть снова в «Настройки» → «Основные».')}{' '}
+          {t('Skipping hides this wizard on all devices for this box. Reopen it from Settings → General.', 'При пропуске мастер этой коробки скроется на всех устройствах. Открыть его снова можно в «Настройки» → «Основные».')}{' '}
           <Link className="text-brand-400 hover:underline" to={router ? '/kb#gateway-router' : '/kb#router-setup'} target="_blank" rel="noopener noreferrer">{t('Setup guide', 'Инструкция по настройке')} ↗</Link>
         </p>
       </>}

@@ -137,7 +137,7 @@ that switch refuses outright if the uplink address turns out to be public.
 ## Why PiTun?
 
 A bunch of self-hosted proxy managers already exist:
-**OpenWrt + podkop / passwall / passwall2 / homeproxy**, **xKeen** on
+**OpenWrt + podkop / passwall / passwall2**, **xKeen** on
 Keenetic, **Hiddify**, **Outline**, and others. They're all great at
 "drop on a small router, set up bypass, forget it." PiTun is built
 around features that **aren't there** in those lighter-weight,
@@ -190,8 +190,8 @@ router-bound options:
   proxy policy applies to everything on the network by construction,
   not only to the devices you remembered to point at it.
 
-vs. **router-based packages** (podkop, passwall, passwall2,
-homeproxy, xKeen): they're brilliant at "all my devices, minimal
+**Router packages** such as podkop, passwall and passwall2 on OpenWrt
+or xKeen on Keenetic are great for "all my devices, minimal
 setup" on a $30 router with 64 MB RAM, and if that is your whole
 requirement they are the lighter answer. PiTun is for the case where
 you want **server-side orchestration** (deploy & manage your own
