@@ -3,6 +3,7 @@ import { Wifi, WifiOff, Trash2, Pause, Play, Search } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useLogs } from '@/hooks/useLogs'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 
 const LEVEL_COLORS = {
   error: 'text-red-600 dark:text-red-400',
@@ -39,6 +40,10 @@ export function Logs() {
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <AskAssistant prompt={t(
+            'Diagnose recent errors and resource usage. Explain what to check first without changing any settings.',
+            'Проверь недавние ошибки и нагрузку на коробку. Объясни, что проверить в первую очередь, без изменения настроек.',
+          )} />
           {/* Filter */}
           <div className="relative min-w-28 flex-1 sm:flex-none">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-500" />

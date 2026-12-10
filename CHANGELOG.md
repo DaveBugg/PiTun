@@ -4,6 +4,35 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.2 — 2026-12-10
+
+PiTun 1.8.2 adds a skippable **network setup wizard**, connects the **AI assistant and MCP** to the built-in manual, and keeps lists up to date as you move between pages.
+
+### 🌐 Network setup and Router mode
+
+- Review the PiTun address, LAN subnet and upstream router together. The wizard shows link state for each port, checks for conflicting addresses and overlapping networks, and explains what to change on the main router. You can skip it and return from Settings.
+- Router mode can bring up a Wi-Fi bridge with no wired clients when a suitable saved LAN profile supplies the address. The panel shows which ports have a link.
+- Explicitly selecting DHCP for WAN now applies the host profile and checks for an IPv4 lease and a default route. A legacy DHCP default alone does not replace an existing static uplink.
+
+### 📖 Knowledge base, assistant and MCP
+
+- Search inside 45 bilingual articles, open direct links to sections, and find new guides for Gateway and Router mode. The assistant and the MCP `knowledge_base` tool use the same local manual.
+- Prepare a question from the page you are on, review it and decide whether to send it. Diagnostic summaries are available on request.
+- PiTun masks recognizable credentials in chat text before sending it to the provider. It encrypts stored plan data and redaction maps and rechecks MCP authorization before approval. Avoid pasting secrets into chat or screenshots.
+
+### 🛠️ Panel improvements
+
+- Returning to Nodes, Servers, Devices and other lists shows cached rows immediately and refreshes the data in the background. An X-ui export appears in Nodes without a page reload. Subscription refreshes continue to be tracked after navigation.
+- Background updates preserve local edits in settings forms. Opening a list does not trigger a new SSH connectivity test.
+- The **Custom** geo profile remembers your own source URLs when you switch to a preset. Select it to restore those sources. The panel updates file status when the download finishes.
+- Updated the sidebar logo and browser icon.
+
+### ⚠️ Upgrading
+
+Back up the database and keep the existing `SECRET_KEY`. On the first start, PiTun protects existing assistant records and rejects pending plans from revoked MCP tokens. The key is needed to read protected data. No manual database migration is required.
+
+The setup wizard may appear once per browser after upgrading. You can skip it to keep your current network settings.
+
 ## v1.8.1 — 2026-12-09
 
 PiTun 1.8.1 adds **PiTun's Group** for managing several boxes through one relay. It also brings searchable selectors across the panel, reorganized Settings and fixes for small screens.

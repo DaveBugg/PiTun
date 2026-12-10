@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import Dict, Optional, List, Any
+from typing import Dict, Optional, List, Any, Literal
 from datetime import datetime
 from ipaddress import IPv4Address, IPv4Network
 
@@ -1510,8 +1510,9 @@ class GatewayLanUpdate(BaseModel):
     gateway_ip: IPv4Address
     lan_cidr: IPv4Network
     lan_interface: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$")
+    router_ip: Optional[IPv4Address] = None
 
-    @field_validator("gateway_ip", mode="before")
+    @field_validator("gateway_ip", "router_ip", mode="before")
     @classmethod
     def require_ipv4_text(cls, value: Any) -> Any:
         if not isinstance(value, str):
@@ -1564,6 +1565,8 @@ class SettingsRead(BaseModel):
     geoip_url: str
     geosite_url: str
     geoip_mmdb_url: Optional[str] = None
+    has_custom_geo_profile: bool = False
+    geo_sources_version: str = ""
     # TUN mode
     inbound_mode: str = "tproxy"
     tun_address: str = "10.0.0.1/30"
@@ -1718,6 +1721,8 @@ class SettingsUpdate(BaseModel):
     geoip_url: Optional[str] = None
     geosite_url: Optional[str] = None
     geoip_mmdb_url: Optional[str] = None
+    geo_profile_action: Optional[Literal["remember", "restore"]] = None
+    expected_geo_version: Optional[str] = None
     # TUN mode
     inbound_mode: Optional[str] = None
     tun_address: Optional[str] = None

@@ -15,6 +15,7 @@ import { RoutingSetModal } from '@/components/RoutingSetModal'
 import { RoutingExportModal } from '@/components/RoutingExportModal'
 import { RoutingImportModal } from '@/components/RoutingImportModal'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import { apiErrorText } from '@/lib/apiError'
 import { useAppStore } from '@/store'
 import { useSystemSettings } from '@/hooks/useSystem'
@@ -554,6 +555,10 @@ export function Routing() {
           // affordance stays consistent (a horizontal-scroll strip
           // wasn't obvious enough that the row was scrollable).
           <div className="flex items-center gap-2 flex-wrap">
+            <AskAssistant prompt={t(
+              `Review routing rules (scope: ${selectedSetId}) for duplicates, conflicts and priority problems. Explain the effect without applying changes.`,
+              `Проверь правила маршрутизации (набор: ${selectedSetId}) на повторы, конфликты и ошибки приоритета. Объясни последствия без изменений.`,
+            )} />
             {/* Quick Add Presets */}
             <div className="relative" ref={presetsRef}>
               <button

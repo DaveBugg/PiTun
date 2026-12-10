@@ -123,6 +123,8 @@ async def lifespan(app: FastAPI):
     logger.info("PiTun backend starting up")
     await asyncio.to_thread(create_db_and_tables)
     await init_default_settings()
+    from app.assistant.storage import protect_history
+    await protect_history()
 
     from app.core.xray import xray_manager
     from app.core.healthcheck import health_checker

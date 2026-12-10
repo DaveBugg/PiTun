@@ -110,6 +110,47 @@ class TestGatewayLan:
     def read_address(interface):
         return ("192.0.2.130", 25) if interface == "lan0" else (None, None)
 
+    def test_setup_records_live_router_and_legacy_save_preserves_it(
+        self, client, auth_headers, session, default_settings,
+    ):
+        from app.models import Settings
+        from sqlmodel import select
+
+        with patch("app.api.system.read_interface_address", side_effect=self.read_address), \
+                patch("app.core.network_config.read_default_route", return_value=("lan0", "192.0.2.129")):
+            data = dict(self.values, router_ip="192.0.2.129")
+            assert client.put(self.path, json=data, headers=auth_headers).status_code == 204
+            assert client.put(self.path, json=self.values, headers=auth_headers).status_code == 204
+            session.expire_all()
+            assert session.exec(select(Settings).where(Settings.key == "router_ip")).one().value == data["router_ip"]
+
+    @pytest.mark.parametrize(("router", "route", "status"), [
+        ("192.0.2.130", ("lan0", "192.0.2.130"), 422),
+        ("192.0.2.1", ("lan0", "192.0.2.1"), 422),
+        ("192.0.2.128", ("lan0", "192.0.2.128"), 422),
+        ("192.0.2.255", ("lan0", "192.0.2.255"), 422),
+        ("192.0.2.129", ("lan0", "192.0.2.131"), 409),
+        ("192.0.2.129", ("wan0", "192.0.2.129"), 409),
+        ("192.0.2.129", (None, None), 409),
+    ])
+    def test_setup_rejects_conflict_before_writing(
+        self, client, auth_headers, session, default_settings, router, route, status,
+    ):
+        from app.models import Settings
+        from sqlmodel import select
+
+        def snapshot():
+            return {r.key: r.value for r in session.exec(select(Settings)).all()
+                    if r.key in self.values or r.key == "router_ip"}
+
+        before = snapshot()
+        with patch("app.api.system.read_interface_address", side_effect=self.read_address), \
+                patch("app.core.network_config.read_default_route", return_value=route):
+            result = client.put(self.path, json=dict(self.values, router_ip=router), headers=auth_headers)
+        assert result.status_code == status
+        session.expire_all()
+        assert snapshot() == before
+
     def test_saves_all_fields_and_detects_same_address(self, client, auth_headers, session, default_settings):
         from sqlmodel import select
         from app.models import Settings

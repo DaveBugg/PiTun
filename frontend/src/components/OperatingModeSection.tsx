@@ -1,13 +1,12 @@
 import { ChoiceFilter } from '@/components/ChoiceFilter'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { useQuery } from '@tanstack/react-query'
-import { Cable, Loader2, AlertTriangle } from 'lucide-react'
+import { Loader2, AlertTriangle } from 'lucide-react'
 import { clsx } from 'clsx'
 
 import { networkApi } from '@/api/client'
 import { useT } from '@/hooks/useT'
-import { useAppStore } from '@/store'
-import { translateWifiDetail } from '@/lib/wifiDetail'
+import { NetworkPorts, linkLabel } from '@/components/NetworkPorts'
 
 /**
  * Operating mode + physical NIC inventory.
@@ -37,11 +36,10 @@ export default function OperatingModeSection({
   onDhcpChange: (key: string, value: string | boolean) => void
 }) {
   const t = useT()
-  const lang = useAppStore((s) => s.lang)
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['network-interfaces'],
     queryFn: () => networkApi.interfaces(),
-    refetchInterval: 30_000,
+    refetchInterval: 4_000,
   })
 
   const capable = data?.router_capable ?? false
@@ -92,51 +90,8 @@ export default function OperatingModeSection({
             {t('No physical interfaces detected.', 'Физические интерфейсы не найдены.')}
           </div>
         ) : (
-          <div className="space-y-1">
-            {nics.map((n) => (
-              <div
-                key={n.name}
-                className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-gray-800 bg-gray-950/40 px-2.5 py-1.5 text-[12px]"
-              >
-                <Cable className={clsx('h-3.5 w-3.5 shrink-0', n.carrier ? 'text-emerald-500' : 'text-gray-600')} />
-                <span className="font-mono text-gray-200">{n.name}</span>
-                <span className="font-mono text-gray-600 text-[11px]">{n.mac}</span>
-                <span className="basis-full sm:flex-1" />
-                {n.ipv4 && (
-                  <span className="font-mono text-gray-400">
-                    {n.ipv4}{n.cidr != null ? `/${n.cidr}` : ''}
-                  </span>
-                )}
-                {n.is_default_route && (
-                  <span className="rounded-sm border border-brand-200 bg-brand-50 text-brand-700 dark:border-brand-800/50 dark:bg-brand-900/30 dark:text-brand-300 px-1.5 py-0.5 text-[10px]">
-                    {t('uplink', 'аплинк')}
-                  </span>
-                )}
-                {n.wireless && (
-                  <span
-                    className={clsx(
-                      'rounded-sm border px-1.5 py-0.5 text-[10px]',
-                      n.ap_capable === true
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/30 dark:text-emerald-300'
-                        : n.ap_capable === false
-                        ? 'border-gray-700 text-gray-500'
-                        : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/50 dark:bg-amber-950/30 dark:text-amber-300',
-                    )}
-                    title={translateWifiDetail(n.wifi_detail, lang)}
-                  >
-                    {n.ap_capable === true
-                      ? t('WiFi · can serve', 'WiFi · может раздавать')
-                      : n.ap_capable === false
-                      ? t('WiFi · client only', 'WiFi · только клиент')
-                      : t('WiFi · unknown', 'WiFi · неизвестно')}
-                  </span>
-                )}
-                <span className={clsx('text-[10px]', n.carrier ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-600')}>
-                  {n.carrier ? t('link up', 'линк есть') : t('no link', 'нет линка')}
-                </span>
-              </div>
-            ))}
-          </div>
+          <NetworkPorts ports={nics} wan={value === 'router' ? wan : undefined}
+            lan={value === 'router' ? [lan, ...lanExtras] : []} />
         )}
 
         {/* Hardware on the bus that produced no interface. Saying "not found"
@@ -263,7 +218,7 @@ export default function OperatingModeSection({
                 <option value="">{t('— choose —', '— выберите —')}</option>
                 {nics.filter((n) => n.name !== lan).map((n) => (
                   <option key={n.name} value={n.name}>
-                    {n.name}{n.is_default_route ? t(' (current uplink)', ' (текущий аплинк)') : ''}
+                    {n.name} · {linkLabel(n, t)}{n.is_default_route ? t(' (current uplink)', ' (текущий аплинк)') : ''}
                   </option>
                 ))}
               </SearchableSelect>
@@ -286,7 +241,7 @@ export default function OperatingModeSection({
                   .filter((n) => !n.wireless || n.ap_capable === true)
                   .map((n) => (
                     <option key={n.name} value={n.name}>
-                      {n.name}{n.wireless ? t(' (WiFi AP)', ' (WiFi AP)') : ''}
+                      {n.name} · {linkLabel(n, t)}
                     </option>
                   ))}
               </SearchableSelect>
@@ -344,7 +299,7 @@ export default function OperatingModeSection({
                                   onRoleChange('lan_extra_interfaces', next.join(','))
                                 }}
                               />
-                              {n.name}{n.wireless ? t(' (WiFi AP)', ' (WiFi AP)') : ''}
+                              {n.name} · {linkLabel(n, t)}
                             </label>
                           )
                         })}

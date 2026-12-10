@@ -25,7 +25,7 @@ export type PartialSettings =
 export function useSettingsDraft(intFields: readonly string[] = []) {
   const qc = useQueryClient()
   const { data: settings, isLoading } = useQuery({
-    queryKey: ['settings'],
+    queryKey: ['system', 'settings'],
     queryFn: systemApi.getSettings,
     staleTime: 60_000,
   })
@@ -40,10 +40,12 @@ export function useSettingsDraft(intFields: readonly string[] = []) {
     mutationFn: (patch: PartialSettings) =>
       systemApi.updateSettings(patch as Partial<SystemSettings>),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['settings'] })
       // Both pages read this; a router-mode change alters what the other
       // one should be showing.
       qc.invalidateQueries({ queryKey: ['system', 'settings'] })
+      qc.invalidateQueries({ queryKey: ['network-state'] })
+      qc.invalidateQueries({ queryKey: ['network-interfaces'] })
+      qc.invalidateQueries({ queryKey: ['router-mode-pending'] })
       setSaved(true)
       setError('')
       setDraft({})
@@ -72,10 +74,10 @@ export function useSettingsDraft(intFields: readonly string[] = []) {
 
   const hasChanges = Object.keys(draft).length > 0
 
-  const save = () => {
+  const save = (extra: PartialSettings = {}) => {
     if (!hasChanges) return
     setError('')
-    const patch: PartialSettings = {}
+    const patch: PartialSettings = { ...extra }
     for (const [k, v] of Object.entries(draft)) {
       if (intFields.includes(k)) {
         const n = parseInt(String(v ?? ''))

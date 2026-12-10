@@ -2,7 +2,7 @@
 
 Four shapes, because ISPs differ and the differences are not cosmetic:
 
-* **DHCP** — the common case; the OS already does this.
+* **DHCP** — reuse a live lease or request one on the selected uplink.
 * **Static** — address, gateway and resolvers supplied by hand.
 * **PPPoE** — the "authorising WAN": a session is established with a username
   and password before any IP exists.
@@ -32,7 +32,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from app.core.network_config import detect_manager, host_run
+from app.core.network_config import detect_manager, detect_mode, host_run, read_default_route, read_interface_address
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +190,21 @@ def _require_networkmanager() -> None:
         )
 
 
+def dhcp_ready(interface: str) -> bool:
+    """A saved mode alone is insufficient. Verify the lease and actual route."""
+    manager = detect_manager()
+    if detect_mode(manager, interface) != "dhcp":
+        return False
+    device, gateway = read_default_route()
+    address, _ = read_interface_address(interface)
+    if device != interface or not gateway or not address or address == gateway:
+        return False
+    if manager != "networkmanager":
+        return True
+    lease = _nmcli("-g", "DHCP4.OPTION", "device", "show", interface, timeout=5)
+    return lease.returncode == 0 and bool(lease.stdout.strip())
+
+
 def apply(cfg: WanConfig) -> dict:
     """Create (or replace) the uplink connection. Returns a summary.
 
@@ -248,7 +263,7 @@ def apply(cfg: WanConfig) -> dict:
             if cfg.dns:
                 args += ["ipv4.dns", ",".join(cfg.dns)]
         else:
-            args += ["ipv4.method", "auto"]
+            args += ["ipv4.method", "auto", "ipv4.may-fail", "no"]
         r = _nmcli(*args)
         if r.returncode != 0:
             raise WanConfigError(f"Could not create the uplink connection: {r.stderr.strip()}")

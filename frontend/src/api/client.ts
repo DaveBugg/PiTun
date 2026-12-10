@@ -10,7 +10,7 @@ import type {
   DecodedLink, LinkKey, LinkKeyCreate, LinkKeyList,
   UserAgentTemplate, UserAgentTemplateCreate, UserAgentTemplateUpdate,
   UserAgentTemplateImportResult,
-  SystemStatus, SystemSettings, SystemVersions, ProxyMode,
+  SystemStatus, SystemSettings, SystemSettingsPatch, SystemVersions, ProxyMode,
   GeoDataStatus, GeoUpdateProgress,
   DecoyTemplate,
   DnsRule, DnsRuleCreate, DnsRuleUpdate, DnsSettings, DnsTestResult, DnsTestNodeRequest,
@@ -422,6 +422,7 @@ export interface GatewayLanSettings {
   gateway_ip: string
   lan_cidr: string
   lan_interface: string
+  router_ip?: string
 }
 
 export const systemApi = {
@@ -448,7 +449,7 @@ export const systemApi = {
   getSettings: () =>
     http.get<SystemSettings>('/system/settings').then(r => r.data),
 
-  updateSettings: (data: Partial<SystemSettings>) =>
+  updateSettings: (data: SystemSettingsPatch) =>
     http.patch('/system/settings', data),
   updateGatewayLan: (data: GatewayLanSettings) =>
     http.put('/system/settings/gateway-lan', data),
@@ -637,6 +638,8 @@ export interface RouterModeStatus {
   configured_mode: string
   wan_interface: string
   lan_interface: string
+  lan_address?: string | null
+  lan_prefix?: number | null
   dhcp: { exists: boolean; running: boolean; status: string }
 }
 
@@ -648,6 +651,8 @@ export interface WanFinding {
 }
 
 export interface HostInterface {
+  speed_mbps?: number | null
+  master?: string
   wireless: boolean
   /** true = can be an AP, false = client-only, null = undetermined (no `iw`). */
   ap_capable: boolean | null
@@ -1832,6 +1837,7 @@ export interface AssistantJob {
 }
 
 export type AssistantItem =
+  | { kind: 'sources'; articles: { id: string; title: string }[] }
   | { kind: 'user' | 'assistant' | 'note'; text: string; images?: string[]; images_removed?: number }
   | { kind: 'form'; macro: string; args: Record<string, unknown>; reason?: string; fid?: number }
   | { kind: 'tool'; name: string; summary: string; ok?: boolean }
@@ -1839,6 +1845,7 @@ export type AssistantItem =
   | { kind: 'error'; text: string }
 
 export type AssistantEvent =
+  | { type: 'sources'; articles: { id: string; title: string }[] }
   | { type: 'message'; text: string }
   | { type: 'user_masked'; text: string }
   | { type: 'tool'; name: string; summary: string }

@@ -11,6 +11,8 @@ import { useConfirm } from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ModalShell'
 import { UserAgentTemplatesModal } from '@/components/UserAgentTemplatesModal'
 import { LinkKeysModal } from '@/components/LinkKeysModal'
+import { trackSubscription, usePendingSubscriptions } from '@/components/SubscriptionRefreshTracker'
+import { invalidateNodes } from '@/lib/panelQueries'
 import { useT } from '@/hooks/useT'
 import { apiErrorText } from '@/lib/apiError'
 import type { Subscription, SubscriptionCreate, UserAgentTemplate } from '@/types'
@@ -271,36 +273,11 @@ export function Subscriptions() {
   const confirm = useConfirm()
   const t = useT()
 
-  // `refreshing` holds the ids whose background refresh we're waiting on.
-  // The endpoint answers 202 and does the fetch AFTER the response, so a
-  // one-shot invalidate on success only ever re-read the OLD rows — and
-  // with refetchOnMount/refetchOnWindowFocus off, nothing refreshed them
-  // afterwards. We poll until `last_updated` moves (or we give up).
-  const [refreshing, setRefreshing] = useState<Record<number, string | null>>({})
-
+  const refreshing = usePendingSubscriptions()
   const { data: subs = [] } = useQuery({
     queryKey: ['subscriptions'],
     queryFn: () => subsApi.list(),
-    refetchInterval: Object.keys(refreshing).length > 0 ? 2000 : false,
   })
-
-  // Drop ids whose row has moved on — `last_updated` changed, so the
-  // background job finished.
-  useEffect(() => {
-    if (Object.keys(refreshing).length === 0) return
-    setRefreshing((prev) => {
-      const next = { ...prev }
-      let changed = false
-      for (const sub of subs) {
-        if (!(sub.id in next)) continue
-        if ((sub.last_updated ?? null) !== next[sub.id]) {
-          delete next[sub.id]
-          changed = true
-        }
-      }
-      return changed ? next : prev
-    })
-  }, [subs, refreshing])
 
   // Same key as the templates modal, so a save there repaints this list.
   const { data: uaTemplates = [] } = useQuery({
@@ -392,7 +369,7 @@ export function Subscriptions() {
     mutationFn: (d: SubscriptionCreate) => subsApi.create(d),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['subscriptions'] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
       setModal('none')
       setQuickUrl('')
       setQuickError(null)
@@ -402,7 +379,11 @@ export function Subscriptions() {
   const update = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Partial<SubscriptionCreate> }) =>
       subsApi.update(id, data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['subscriptions'] }); setModal('none') },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['subscriptions'] })
+      void invalidateNodes(qc)
+      setModal('none')
+    },
   })
   // A failed save's message belongs to that attempt, not the next dialog.
   const resetCreate = create.reset
@@ -414,33 +395,14 @@ export function Subscriptions() {
     mutationFn: (id: number) => subsApi.delete(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['subscriptions'] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
+      qc.invalidateQueries({ queryKey: ['nodecircles'] })
     },
   })
   const refresh = useMutation({
     mutationFn: (id: number) => subsApi.refresh(id),
-    // The endpoint returns 202 and runs the fetch in a background task,
-    // so nothing is committed yet when this resolves. Remember the row's
-    // pre-refresh `last_updated` and poll the list until it moves; the
-    // effect above clears the marker and stops the polling.
-    onMutate: (id) => {
-      const before = subs.find((s) => s.id === id)?.last_updated ?? null
-      setRefreshing((prev) => ({ ...prev, [id]: before }))
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['subscriptions'] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
-    },
-    onError: (_err, id) => {
-      // 409 from the in-flight mutex, or a plain network failure —
-      // either way we're not waiting on this one. The global toast
-      // renders the message (including the backend's hint).
-      setRefreshing((prev) => {
-        const next = { ...prev }
-        delete next[id]
-        return next
-      })
-    },
+    onMutate: id => ({ before: subs.find(sub => sub.id === id)?.last_updated ?? null }),
+    onSuccess: (_result, id, context) => trackSubscription(qc, id, context?.before ?? null),
   })
 
   const handleQuickAdd = async () => {
@@ -692,7 +654,7 @@ export function Subscriptions() {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       onClick={() => refresh.mutate(sub.id)}
-                      disabled={sub.id in refreshing}
+                      disabled={sub.id in refreshing || (refresh.isPending && refresh.variables === sub.id)}
                       title="Refresh now"
                       className="rounded-sm p-1.5 text-gray-500 hover:text-gray-200 hover:bg-gray-800 transition-colors"
                     >

@@ -502,9 +502,34 @@ export interface SystemVersions {
   }
 }
 
+export type SystemSettingsPatch = Partial<SystemSettings> & {
+  geo_profile_action?: 'remember' | 'restore'
+  expected_geo_version?: string
+}
+
 export interface SystemSettings {
+  xray_handshake?: number
+  xray_conn_idle?: number
+  xray_uplink_only?: number
+  xray_downlink_only?: number
+  xray_tcp_keepalive_idle?: number
+  xray_tcp_keepalive_interval?: number
   mode: ProxyMode
   operating_mode?: 'gateway' | 'router'
+  lan_interface?: string
+  lan_extra_interfaces?: string
+  wan_interface?: string
+  wan_mode?: string
+  wan_vlan_id?: number
+  wan_mac_clone?: string
+  wan_static_address?: string
+  wan_static_gateway?: string
+  wan_static_dns?: string
+  wan_pppoe_user?: string
+  dhcp_enabled?: boolean
+  dhcp_pool_start?: string
+  dhcp_pool_end?: string
+  wifi_enabled?: boolean
   active_node_id?: number
   failover_enabled: boolean
   failover_node_ids: number[]
@@ -528,6 +553,8 @@ export interface SystemSettings {
   geoip_url: string
   geosite_url: string
   geoip_mmdb_url?: string
+  has_custom_geo_profile?: boolean
+  geo_sources_version?: string
   // TUN mode
   inbound_mode: 'tproxy' | 'tun' | 'both'
   tun_address?: string

@@ -1,5 +1,6 @@
 """System control: start/stop/status/mode/settings."""
 import asyncio
+import hashlib
 import json
 import logging
 import subprocess
@@ -662,6 +663,30 @@ async def set_active_node(
 
 # ── Settings ──────────────────────────────────────────────────────────────────
 
+_GEO_SOURCE_KEYS = ("geoip_url", "geosite_url", "geoip_mmdb_url")
+
+
+def _geo_sources_version(settings: dict[str, str]) -> str:
+    sources = [settings.get(key, "") for key in _GEO_SOURCE_KEYS]
+    return hashlib.sha256(json.dumps(sources).encode()).hexdigest()
+
+
+def _custom_geo_sources(settings: dict[str, str]) -> Optional[dict[str, str]]:
+    """Only restore complete snapshots. Never merge arbitrary JSON into settings."""
+    raw = settings.get("custom_geo_sources")
+    if not raw:
+        return None
+    try:
+        sources = json.loads(raw)
+    except ValueError:
+        return None
+    if (not isinstance(sources, dict) or set(sources) != set(_GEO_SOURCE_KEYS)
+            or not all(isinstance(url, str) for url in sources.values())
+            or not any(url.strip() for url in sources.values())):
+        return None
+    return sources
+
+
 @router.get("/settings", response_model=SettingsRead)
 async def get_settings(session: AsyncSession = Depends(get_session)):
     m = await _load_settings_map(session)
@@ -757,6 +782,8 @@ async def get_settings(session: AsyncSession = Depends(get_session)):
         geoip_url=m.get("geoip_url", ""),
         geosite_url=m.get("geosite_url", ""),
         geoip_mmdb_url=m.get("geoip_mmdb_url") or None,
+        has_custom_geo_profile=_custom_geo_sources(m) is not None,
+        geo_sources_version=_geo_sources_version(m),
         inbound_mode=m.get("inbound_mode", "tproxy"),
         tun_address=m.get("tun_address", "10.0.0.1/30"),
         tun_mtu=_int("tun_mtu", 9000),
@@ -919,7 +946,23 @@ async def update_gateway_lan(body: GatewayLanUpdate, session: AsyncSession = Dep
     if body.gateway_ip != live.ip or body.lan_cidr != live.network:
         raise HTTPException(409, "The IPv4 address or LAN subnet has changed. Check the interface again.")
 
-    for key, value in body.model_dump(mode="json").items():
+    if body.router_ip is not None:
+        # A wizard snapshot can go stale between preview and confirmation.
+        from app.core.network_config import read_default_route
+
+        subnet = live.network
+        reserved = {subnet.network_address, subnet.broadcast_address}
+        if (subnet.prefixlen < 1 or subnet.prefixlen > 30 or live.ip in reserved
+                or body.router_ip not in subnet or body.router_ip in reserved
+                or body.router_ip == live.ip or body.router_ip.is_loopback
+                or body.router_ip.is_link_local or body.router_ip.is_multicast
+                or body.router_ip.is_reserved or body.router_ip.packed[0] == 0):
+            raise HTTPException(422, "Choose distinct usable LAN and router addresses in the same subnet.")
+        route = await asyncio.to_thread(read_default_route)
+        if route != (body.interface, str(body.router_ip)):
+            raise HTTPException(409, "Default route changed. Check the network again.")
+
+    for key, value in body.model_dump(mode="json", exclude_none=True).items():
         await _set_setting(session, key, value)
     await session.commit()
 
@@ -1174,6 +1217,46 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
     # reverted three minutes later.
     _before = {r.key: r.value for r in (await session.exec(select(DBSettings))).all()}
 
+    # The UI owns the preset registry. Keep the last custom set on the box,
+    # in the same transaction as the switch. Inactive URLs can contain tokens.
+    geo_action = patches.pop("geo_profile_action", None)
+    expected_geo_version = patches.pop("expected_geo_version", None)
+    if expected_geo_version is not None and expected_geo_version != _geo_sources_version(_before):
+        raise HTTPException(409, "Geo sources changed. Refresh before switching profiles.")
+    if geo_action == "remember":
+        if not all(patches.get(key) is not None for key in _GEO_SOURCE_KEYS):
+            raise HTTPException(400, "A profile switch requires all three sources.")
+        current = {key: _before.get(key, "") for key in _GEO_SOURCE_KEYS}
+        if any(url.strip() for url in current.values()):
+            await _set_setting(session, "custom_geo_sources", json.dumps(current))
+    elif geo_action == "restore":
+        if any(key in patches for key in _GEO_SOURCE_KEYS):
+            raise HTTPException(400, "Restore the custom profile without overriding its sources.")
+        saved = _custom_geo_sources(_before)
+        if saved is None:
+            raise HTTPException(409, "No custom geo profile is available.")
+        patches.update(saved)
+
+    # Take ownership only after the operator explicitly saves the WAN choice.
+    # A legacy DHCP default must not renumber the management port at boot.
+    retry_dhcp = False
+    if (patches.get("wan_mode") == "dhcp"
+            and patches.get("operating_mode", _before.get("operating_mode")) == "router"):
+        from app.core import wan as wan_mod
+        device = patches.get("wan_interface") or _before.get("wan_interface", "")
+        if device:
+            vlan = int(patches.get("wan_vlan_id") or 0) if "wan_vlan_id" in patches else int(_before.get("wan_vlan_id") or 0)
+            link = f"{device}.{vlan}" if vlan else device
+            try:
+                retry_dhcp = not await asyncio.to_thread(wan_mod.dhcp_ready, link)
+                if retry_dhcp and await asyncio.to_thread(wan_mod.detect_manager) != "networkmanager":
+                    raise HTTPException(400, "Configure DHCP on the WAN interface in the host OS or use NetworkManager.")
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise HTTPException(503, "Could not check WAN DHCP. Retry when the host network is ready.") from exc
+            await _set_setting(session, "wan_manage_dhcp", "true")
+    elif patches.get("wan_mode") in ("static", "pppoe"):
+        await _set_setting(session, "wan_manage_dhcp", "false")
+
     def _as_stored(value) -> str:
         if isinstance(value, bool):
             return str(value).lower()
@@ -1211,7 +1294,6 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
         )
         from pathlib import Path
         from app.config import settings as app_settings
-        import asyncio
 
         # Generate a candidate config under the new mode. We can't
         # simply call _regenerate_and_write because that path triggers
@@ -1327,6 +1409,8 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
         and not (k in _WRITE_ONLY_SECRETS and patches[k] == "")
         and _as_stored(patches[k]) != _before.get(k, "")
     }
+    if retry_dhcp:
+        _router_changed.add("wan_mode")
     if _router_changed:
         logger.info("Router settings changed: %s — reconciling dataplane",
                     ", ".join(sorted(_router_changed)))

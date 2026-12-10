@@ -1,5 +1,5 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CheckCircle2, Loader2, Radar, Sparkles, Trash2, XCircle } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -89,24 +89,24 @@ export function AssistantSection() {
     queryFn: () => assistantApi.settings(),
   })
   const [key, setKey] = useState('')
-  const [model, setModel] = useState('')
-  const [baseUrl, setBaseUrl] = useState('')
-  const [limit, setLimit] = useState('0')
+  const [draftModel, setModel] = useState<string>()
+  const [draftBaseUrl, setBaseUrl] = useState<string>()
+  const [draftLimit, setLimit] = useState<string>()
   const [filter, setFilter] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!s) return
-    setModel(s.model)
-    setBaseUrl(s.base_url)
-    setLimit(String(s.monthly_token_limit))
-  }, [s?.provider, s?.model, s?.base_url, s?.monthly_token_limit])  // eslint-disable-line react-hooks/exhaustive-deps
+  const model = draftModel ?? s?.model ?? ''
+  const baseUrl = draftBaseUrl ?? s?.base_url ?? ''
+  const limit = draftLimit ?? String(s?.monthly_token_limit ?? 0)
 
   const save = useMutation({
     mutationFn: (p: AssistantSettingsPatch) => assistantApi.patchSettings(p),
-    onSuccess: (data) => {
+    onSuccess: (data, patch) => {
       qc.setQueryData(['assistant', 'settings'], data)
-      setKey('')
+      if (patch.api_key !== undefined || patch.provider) setKey('')
+      if (patch.model !== undefined || patch.provider) setModel(undefined)
+      if (patch.base_url !== undefined || patch.provider) setBaseUrl(undefined)
+      if (patch.monthly_token_limit !== undefined) setLimit(undefined)
       setError(null)
       void qc.invalidateQueries({ queryKey: ['assistant', 'models'] })
     },

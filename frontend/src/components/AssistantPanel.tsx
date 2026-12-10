@@ -1,4 +1,5 @@
 import { ChoiceFilter } from '@/components/ChoiceFilter'
+import { ASK_EVENT } from '@/components/AskAssistant'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -31,6 +32,7 @@ const EXAMPLES: { en: string; ru: string }[] = [
 ]
 
 const TOOL_LABEL: Record<string, { en: string; ru: string }> = {
+  knowledge_base: { en: 'checked the manual', ru: 'поиск в базе знаний' },
   search: { en: 'searched the API', ru: 'поиск в API' },
   read: { en: 'read', ru: 'прочитал' },
   act: { en: 'prepared a plan', ru: 'подготовил план' },
@@ -274,6 +276,30 @@ export function AssistantPanel() {
   }
 
   useEffect(() => {
+    if (!settings.data?.enabled) return
+    const prepare = async (event: Event) => {
+      const request = (event as CustomEvent<string>).detail
+      if (!request || typeof request !== 'string') return
+      if (busy) {
+        setOpen(true)
+        return
+      }
+      if ((images.length || input.trim()) && !await confirm({
+        title: t('Replace the current draft?', 'Заменить текущий черновик?'),
+        body: t('This clears the unsent text and attached screenshots. Nothing will be sent.',
+          'Неотправленный текст и скриншоты будут удалены. Новый вопрос откроется для проверки.'),
+        confirmLabel: t('Replace draft', 'Заменить черновик'),
+      })) return
+      newChat()
+      setImages([])
+      setInput(request)
+      setOpen(true)
+    }
+    window.addEventListener(ASK_EVENT, prepare)
+    return () => window.removeEventListener(ASK_EVENT, prepare)
+  }, [busy, confirm, images.length, input, settings.data?.enabled, t])
+
+  useEffect(() => {
     if (open && !autoOpened.current && cid === null && convs.data && convs.data.length > 0) {
       void load(convs.data[0].id)
     }
@@ -313,6 +339,7 @@ export function AssistantPanel() {
       const next = [...prev]
       switch (e.type) {
         case 'message': next.push({ kind: 'assistant', text: e.text }); break
+        case 'sources': next.push({ kind: 'sources', articles: e.articles }); break
         case 'user_masked': {
           for (let i = next.length - 1; i >= 0; i--) {
             const it = next[i]
@@ -554,8 +581,8 @@ export function AssistantPanel() {
                     </p>
                     <p className="text-[11px] text-gray-600 whitespace-pre-line">
                       {t(
-                        'To add a VPS, paste its access on separate lines: IP, password, then optionally user (root) and port (22). The box reads it itself; the password never goes to the model.',
-                        'Чтобы добавить VPS, вставьте доступ построчно: IP, пароль, дальше по желанию пользователь (root) и порт (22). Бокс разберёт это сам, пароль модели не уходит.',
+                        'I can also explain articles from the Knowledge Base. Keep passwords, tokens and private keys out of messages and screenshots. Enter VPS credentials on the Servers page.',
+                        'Я могу объяснить статьи из базы знаний. Уберите пароли, токены и закрытые ключи из сообщений и скриншотов. Данные для входа на VPS вводите на странице «Серверы».',
                       )}
                     </p>
                     <div className="space-y-1.5">
@@ -600,6 +627,18 @@ export function AssistantPanel() {
                     {it.text && it.text !== '(screenshot)' && <div>{it.text}</div>}
                   </div>
                 )
+              }
+              if (it.kind === 'sources') {
+                return <div key={i} className="flex flex-wrap gap-1.5">
+                  {it.articles.map(a => <a key={a.id} href={`/kb#${encodeURIComponent(a.id)}`}
+                    target="_blank" rel="noopener noreferrer"
+                    className="max-w-full break-words rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-xs text-brand-400 hover:border-brand-500">
+                    {a.title} ↗
+                  </a>)}
+                  {it.articles.length === 0 && <span className="text-xs text-gray-400">
+                    {t('No matching articles', 'Подходящих статей не найдено')}
+                  </span>}
+                </div>
               }
               if (it.kind === 'assistant') {
                 return <div key={i} className="mr-4 rounded-lg bg-gray-900 px-3 py-2 text-sm text-gray-200 whitespace-pre-wrap">{it.text}</div>

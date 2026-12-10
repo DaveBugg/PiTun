@@ -1,5 +1,5 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import {
   Globe,
   Plus,
@@ -19,6 +19,7 @@ import { dnsApi, systemApi } from '@/api/client'
 import { InfoTip } from '@/components/InfoTip'
 import { HostDnsHelp } from '@/components/HostDnsHelp'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import { useNodes } from '@/hooks/useNodes'
 import { useSystemStatus } from '@/hooks/useSystem'
 import type { DnsRule, DnsRuleCreate, DnsSettings, DnsTestResult, DnsQueryLog, DnsQueryStats, SystemSettings } from '@/types'
@@ -95,18 +96,15 @@ function DnsSettingsSection({
   saving,
 }: {
   settings: DnsSettings
-  onSave: (data: Partial<DnsSettings>) => void
+  onSave: (data: Partial<DnsSettings>, done: () => void) => void
   saving: boolean
 }) {
   const t = useT()
-  const [form, setForm] = useState<DnsSettings>({ ...settings })
-
-  useEffect(() => {
-    setForm({ ...settings })
-  }, [settings])
+  const [draft, setDraft] = useState<Partial<DnsSettings>>({})
+  const form = { ...settings, ...draft }
 
   const set = <K extends keyof DnsSettings>(k: K, v: DnsSettings[K]) =>
-    setForm((prev) => ({ ...prev, [k]: v }))
+    setDraft((prev) => ({ ...prev, [k]: v }))
 
   const { data: nodes = [] } = useNodes()
   const enabledNodes = nodes.filter((n) => n.enabled)
@@ -317,7 +315,7 @@ function DnsSettingsSection({
       </div>
 
       <button
-        onClick={() => onSave(form)}
+        onClick={() => onSave(draft, () => setDraft(current => current === draft ? {} : current))}
         disabled={saving}
         className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
       >
@@ -587,6 +585,7 @@ function DnsTestSection() {
   // away (the section remounts with a blank result).
   const { data: result = null } = useQuery<DnsTestResult | null>({
     queryKey: ['dns', 'test-result'],
+    enabled: false,
     queryFn: async () => null,
     initialData: null,
     staleTime: Infinity,
@@ -603,11 +602,15 @@ function DnsTestSection() {
 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
           <Search className="h-4 w-4 text-brand-400" />
-          DNS Test Tool
+          {t('DNS Test Tool', 'Проверка DNS')}
         </h2>
+        {domain.trim() && <AskAssistant prompt={t(
+          `Check the DNS rules for ${domain.trim()}. Explain which resolver applies and how to verify the result ${viaXray ? 'through Xray' : 'directly'}.`,
+          `Проверь правила DNS для ${domain.trim()}. Объясни, какой сервер отвечает и как проверить результат ${viaXray ? 'через Xray' : 'напрямую'}.`,
+        )} />}
         <Toggle
           checked={viaXray}
           onChange={(v) => { setViaXray(v); setResult(null) }}
@@ -1087,7 +1090,7 @@ export function DNS() {
       {dnsSettings && (
         <DnsSettingsSection
           settings={dnsSettings}
-          onSave={(data) => saveSettings.mutate(data)}
+          onSave={(data, done) => saveSettings.mutate(data, { onSuccess: done })}
           saving={saveSettings.isPending}
         />
       )}

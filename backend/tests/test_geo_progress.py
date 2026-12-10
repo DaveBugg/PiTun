@@ -6,6 +6,9 @@ per-file error containment (one file failing doesn't abort the others).
 from __future__ import annotations
 
 import asyncio
+import os
+import time
+from datetime import timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -133,6 +136,92 @@ class TestGeoProgressEndpoint:
                 "queued", "downloading", "verifying", "applying", "done",
             )
 
+    def test_custom_sources_survive_preset_switches(self, client, auth_headers):
+        path = "/api/system/settings"
+
+        def save(**fields):
+            assert client.patch(path, json=fields, headers=auth_headers).status_code == 204
+
+        custom = {"geoip_url": "https://example.test/own.dat?key=private",
+                  "geosite_url": "https://example.test/sites.dat",
+                  "geoip_mmdb_url": "https://example.test/own.mmdb"}
+        preset = {key: f"https://example.test/preset/{key}" for key in custom}
+        save(**custom)
+        version = client.get(path, headers=auth_headers).json()["geo_sources_version"]
+        save(geo_profile_action="remember", expected_geo_version=version, **preset)
+        stale = client.patch(path, headers=auth_headers, json={
+            **preset, "geoip_url": "https://example.test/stale.dat",
+            "geo_profile_action": "remember", "expected_geo_version": version,
+        })
+        assert stale.status_code == 409
+        assert client.get(path, headers=auth_headers).json()["geoip_url"] == preset["geoip_url"]
+        save(geoip_url="https://example.test/next.dat")
+        response = client.get(path, headers=auth_headers)
+        assert response.json()["has_custom_geo_profile"] is True
+        assert "key=private" not in response.text
+        save(geo_profile_action="restore")
+        settings = client.get(path, headers=auth_headers).json()
+        assert {k: settings[k] for k in custom} == custom
+        save(geosite_url="https://example.test/revised.dat", geoip_mmdb_url="")
+        save(geo_profile_action="remember", **preset)
+        save(geo_profile_action="restore")
+        settings = client.get(path, headers=auth_headers).json()
+        assert settings["geosite_url"] == "https://example.test/revised.dat"
+        assert settings["geoip_mmdb_url"] is None
+
+    def test_custom_restore_rejects_missing_mixed_or_invalid_data(self, client, auth_headers, session):
+        from app.models import Settings
+        path = "/api/system/settings"
+
+        def save(**fields):
+            return client.patch(path, json=fields, headers=auth_headers).status_code
+
+        url = "https://example.test/unchanged.dat"
+        assert save(geoip_url=url) == 204
+        assert save(geo_profile_action="restore") == 409
+        assert save(geo_profile_action="restore", geosite_url=url) == 400
+        assert save(geo_profile_action="remember", geoip_url="") == 400
+        assert save(geo_profile_action="unknown") == 422
+        session.add(Settings(key="custom_geo_sources", value='{"operating_mode":"router"}'))
+        session.commit()
+        assert save(geo_profile_action="restore") == 409
+        settings = client.get(path, headers=auth_headers).json()
+        assert settings["geoip_url"] == url
+        assert settings["has_custom_geo_profile"] is False
+        assert settings["operating_mode"] == "gateway"
+
+    def test_manual_updates_use_saved_sources_and_allow_one_off_override(
+        self, client, auth_headers,
+    ):
+        saved = {
+            "geoip_url": "https://example.test/geoip.dat",
+            "geosite_url": "https://example.test/geosite.dat",
+            "geoip_mmdb_url": "https://example.test/country.mmdb",
+        }
+        override = "https://example.test/alternate.mmdb"
+        response = client.patch("/api/system/settings", json=saved, headers=auth_headers)
+        assert response.status_code == 204
+        all_sources = {
+            "geoip": saved["geoip_url"],
+            "geosite": saved["geosite_url"],
+            "mmdb": saved["geoip_mmdb_url"],
+        }
+
+        with (
+            patch("app.core.geo._download_file", new_callable=AsyncMock) as download,
+            patch("app.core.geo.refresh_tag_cache"),
+        ):
+            for payload, expected in (
+                ({}, all_sources),
+                ({"type": "mmdb", "mmdb_url": override}, {"mmdb": override}),
+                ({"type": "mmdb"}, {"mmdb": saved["geoip_mmdb_url"]}),
+            ):
+                download.reset_mock()
+                response = client.post("/api/geodata/update", json=payload, headers=auth_headers)
+                assert response.status_code == 202
+                actual = {call.kwargs["progress_name"]: call.args[0] for call in download.await_args_list}
+                assert actual == expected
+
     def test_concurrent_update_returns_409(
         self, client, admin_user, auth_headers,
     ):
@@ -177,3 +266,41 @@ class TestGeoProgressEndpoint:
         finally:
             # Clean up so we don't leak active state into other tests
             geo_progress.finish()
+
+
+@pytest.mark.parametrize("initial_download", [True, False])
+def test_scheduled_updates_use_saved_sources(initial_download, engine, session, tmp_path, monkeypatch):
+    from app.core import geo_scheduler
+    from app.models import Settings
+
+    geoip_file = tmp_path / "geoip.dat"
+    if not initial_download:
+        geoip_file.touch()
+        expired = time.time() - 3 * 86_400
+        os.utime(geoip_file, (expired, expired))
+
+    saved = {
+        "geoip_url": "https://example.test/geoip.dat",
+        "geosite_url": "https://example.test/geosite.dat",
+        "geoip_mmdb_url": "https://example.test/country.mmdb",
+        "geo_update_interval_days": "1",
+        "geo_update_window_start": "0",
+        "geo_update_window_end": "24",
+    }
+    session.add_all(Settings(key=key, value=value) for key, value in saved.items())
+    session.commit()
+    monkeypatch.setattr(geo_scheduler.settings, "xray_geoip_path", str(geoip_file))
+    monkeypatch.setattr(geo_scheduler, "get_async_engine", lambda: engine[1])
+    monkeypatch.setattr(geo_scheduler, "ZoneInfo", lambda _: timezone.utc)
+
+    with (
+        patch("app.core.geo._download_file", new_callable=AsyncMock) as download,
+        patch("app.core.events.record_event", new_callable=AsyncMock),
+    ):
+        asyncio.run(geo_scheduler.GeoScheduler()._tick())
+
+    assert {call.kwargs["progress_name"]: call.args[0] for call in download.await_args_list} == {
+        "geoip": saved["geoip_url"],
+        "geosite": saved["geosite_url"],
+        "mmdb": saved["geoip_mmdb_url"],
+    }

@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Download, Globe, RefreshCw, CheckCircle, XCircle, Layers,
   AlertTriangle, Loader2,
 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { geodataApi } from '@/api/client'
+import { useConfirm } from '@/components/ConfirmModal'
 import { useSystemSettings, useUpdateSettings } from '@/hooks/useSystem'
 import { useT } from '@/hooks/useT'
-import { GEO_PROFILES, detectActiveProfile, type GeoProfile } from '@/lib/geoProfiles'
-import type { GeoUpdateProgress, GeoUpdateFileProgress } from '@/types'
+import { GEO_PROFILES, detectActiveProfile, getProfile, type GeoProfile } from '@/lib/geoProfiles'
+import type { GeoUpdateProgress, GeoUpdateFileProgress, SystemSettings, SystemSettingsPatch } from '@/types'
 
 function formatSize(bytes?: number | null): string {
   if (!bytes) return '—'
@@ -29,7 +30,7 @@ export function GeoData() {
     refetchInterval: 10_000,
   })
 
-  const { data: sysSettings } = useSystemSettings()
+  const { data: sysSettings, isError: settingsError } = useSystemSettings()
   const updateSettings = useUpdateSettings()
 
   const updateGeo = useMutation({
@@ -53,7 +54,7 @@ export function GeoData() {
       // flips true right after the 202 — keeps the button visibly
       // disabled while the background job runs.
       qc.invalidateQueries({ queryKey: ['geodata', 'progress'] })
-      setTimeout(() => qc.invalidateQueries({ queryKey: ['geodata'] }), 3000)
+      // The final status is fetched when the progress job actually finishes.
     },
     onSettled: () => {
       // Release the local lock once the POST resolves. By this
@@ -77,6 +78,14 @@ export function GeoData() {
   // progress panel without a separate "has any job ever existed"
   // signal.
   const progress = useGeoUpdateProgress()
+  // A cached, finished job has already been processed on a previous visit.
+  const completedJob = useRef(progress?.active ? undefined : progress?.job_id)
+  useEffect(() => {
+    if (!progress?.job_id || progress.active || progress.job_id === completedJob.current) return
+    completedJob.current = progress.job_id
+    void qc.invalidateQueries({ queryKey: ['geodata', 'status'] })
+    void qc.invalidateQueries({ queryKey: ['geo', 'categories'] })
+  }, [progress, qc])
 
   const handleUpdateAll = () => {
     updateGeo.mutate({
@@ -101,7 +110,7 @@ export function GeoData() {
       <h1 className="text-xl font-bold text-gray-100">GeoData</h1>
 
       {/* Status cards */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid gap-4 sm:grid-cols-3">
         {[
           {
             label: 'geoip.dat',
@@ -142,7 +151,7 @@ export function GeoData() {
             </div>
             <button
               onClick={() => handleUpdateSingle(type)}
-              disabled={localSubmitting || updateGeo.isPending || progress?.active}
+              disabled={localSubmitting || updateGeo.isPending || progress?.active || updateSettings.isPending}
               className="mt-3 flex items-center gap-1 rounded-sm px-2 py-1 text-xs bg-gray-700 text-gray-300 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <RefreshCw className={(updateGeo.isPending || progress?.active) ? 'h-3 w-3 animate-spin' : 'h-3 w-3'} />
@@ -164,16 +173,19 @@ export function GeoData() {
       <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-4">
         <h2 className="text-sm font-medium text-gray-300 flex items-center gap-2">
           <Download className="h-4 w-4" />
-          {t('Download / Update', 'Загрузка / Обновление')}
+          {t('One-time download', 'Разовая загрузка')}
         </h2>
+        <p className="text-xs text-gray-400">
+          {t(
+            'Links entered here apply only to this download. Leave a field empty to use its saved source.',
+            'Ссылки из этого блока действуют только на текущую загрузку. Оставьте поле пустым, чтобы использовать сохранённый источник.',
+          )}
+        </p>
 
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-medium text-gray-400 mb-1">
               GeoIP URL
-              <span className="ml-2 text-gray-600 font-normal">
-                {t('(leave empty to use default)', '(пусто = по умолчанию)')}
-              </span>
             </label>
             <input
               value={customGeoipUrl}
@@ -185,9 +197,6 @@ export function GeoData() {
           <div>
             <label className="block text-xs font-medium text-gray-400 mb-1">
               GeoSite URL
-              <span className="ml-2 text-gray-600 font-normal">
-                {t('(leave empty to use default)', '(пусто = по умолчанию)')}
-              </span>
             </label>
             <input
               value={customGeositeUrl}
@@ -199,9 +208,6 @@ export function GeoData() {
           <div>
             <label className="block text-xs font-medium text-gray-400 mb-1">
               GeoLite2 MMDB URL
-              <span className="ml-2 text-gray-600 font-normal">
-                {t('(leave empty to use default)', '(пусто = по умолчанию)')}
-              </span>
             </label>
             <input
               value={customMmdbUrl}
@@ -214,7 +220,7 @@ export function GeoData() {
 
         <button
           onClick={handleUpdateAll}
-          disabled={localSubmitting || updateGeo.isPending || progress?.active}
+          disabled={localSubmitting || updateGeo.isPending || progress?.active || updateSettings.isPending}
           className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           <RefreshCw className={(localSubmitting || progress?.active) ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} />
@@ -250,148 +256,178 @@ export function GeoData() {
         )}
       </div>
 
-      {/* Profile picker — switch between curated geo lists. */}
-      <ProfilePicker sysSettings={sysSettings ?? null} />
-
-      {/* Default URL settings */}
-      <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-4">
-        <h2 className="text-sm font-medium text-gray-300 flex items-center gap-2">
-          <Globe className="h-4 w-4" />
-          {t('Default URLs', 'URL по умолчанию')}
-        </h2>
-        <div className="space-y-3">
-          {([
-            ['geoip_url', t('Default GeoIP URL', 'GeoIP URL по умолчанию')],
-            ['geosite_url', t('Default GeoSite URL', 'GeoSite URL по умолчанию')],
-            ['geoip_mmdb_url', t('Default GeoLite2 MMDB URL', 'GeoLite2 MMDB URL по умолчанию')],
-          ] as const).map(([key, label]) => (
-            <div key={key}>
-              <label className="block text-xs font-medium text-gray-400 mb-1">
-                {label}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  defaultValue={sysSettings?.[key] ?? ''}
-                  key={sysSettings?.[key]}
-                  id={`input-${key}`}
-                  className="flex-1 rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 font-mono focus:border-brand-500 focus:outline-hidden"
-                />
-                <button
-                  onClick={() => {
-                    const el = document.getElementById(`input-${key}`) as HTMLInputElement
-                    updateSettings.mutate({ [key]: el.value })
-                  }}
-                  className="rounded-sm px-3 py-1.5 text-xs bg-gray-700 text-gray-300 hover:bg-gray-600 transition-colors"
-                >
-                  {t('Save', 'Сохранить')}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      {sysSettings ? (
+        <ProfilePicker settings={sysSettings} update={updateSettings} />
+      ) : (
+        <p role="status" className="text-sm text-gray-400">
+          {settingsError ? t('Could not load saved sources.', 'Не удалось получить сохранённые источники.')
+            : t('Loading profiles…', 'Загрузка профилей…')}
+        </p>
+      )}
     </div>
   )
 }
 
 // ── Profile picker ──────────────────────────────────────────────────────────
-//
-// Switches between curated geo-data sources by bulk-updating the URL
-// settings. After switching, the user must click "Update all" in the
-// header above to actually re-download the data files. We could trigger
-// download automatically here too — but that would mean a 67 MB pull
-// without confirmation when switching to runetfreedom, which feels
-// surprising. Better to let the user opt in.
 
-function ProfilePicker({
-  sysSettings,
-}: {
-  sysSettings: { geoip_url?: string; geosite_url?: string; geoip_mmdb_url?: string } | null
+const SOURCE_FIELDS = [
+  ['geoip_url', 'GeoIP URL'],
+  ['geosite_url', 'GeoSite URL'],
+  ['geoip_mmdb_url', 'GeoLite2 MMDB URL'],
+] as const
+
+function ProfilePicker({ settings, update }: {
+  settings: SystemSettings
+  update: ReturnType<typeof useUpdateSettings>
 }) {
   const t = useT()
-  const updateSettings = useUpdateSettings()
-  const active = detectActiveProfile({
-    geoip_url: sysSettings?.geoip_url,
-    geosite_url: sysSettings?.geosite_url,
-    geoip_mmdb_url: sysSettings?.geoip_mmdb_url,
+  const confirm = useConfirm()
+  const [draft, setDraft] = useState<{ urls: GeoProfile['urls']; version?: string } | null>(null)
+  const saved = {
+    geoip_url: settings.geoip_url ?? '',
+    geosite_url: settings.geosite_url ?? '',
+    geoip_mmdb_url: settings.geoip_mmdb_url ?? '',
+  }
+  const fields = draft?.urls ?? saved
+  const next = {
+    geoip_url: fields.geoip_url.trim(),
+    geosite_url: fields.geosite_url.trim(),
+    geoip_mmdb_url: fields.geoip_mmdb_url.trim(),
+  }
+  const dirty = SOURCE_FIELDS.some(([key]) => saved[key] !== fields[key])
+  const active = Object.values(saved).some(url => url.trim()) ? detectActiveProfile(saved) : null
+  const custom = active === 'custom' || settings.has_custom_geo_profile
+  const customLabel = t('Custom', 'Кастом')
+  const name = (id: ReturnType<typeof detectActiveProfile>) => getProfile(id)?.label ?? customLabel
+  const nextId = detectActiveProfile(next)
+  const profiles: { id: GeoProfile['id'] | 'custom'; label: string; size: string;
+    description: string; urls: GeoProfile['urls'] | null }[] = GEO_PROFILES.map(p => ({
+    id: p.id, label: p.label, size: p.geositeSize, description: t(p.description, p.descriptionRu), urls: p.urls,
+  }))
+  if (custom) profiles.push({
+    id: 'custom', label: customLabel, size: '', urls: null,
+    description: active === 'custom'
+      ? t('Your sources are in use. PiTun will keep them on this box when you switch profiles.',
+          'Используются ваши ссылки. При смене профиля PiTun сохранит их на этой коробке.')
+      : t('Restore your last saved GeoIP, GeoSite and GeoLite2 links on this box.',
+          'Верните свои последние сохранённые ссылки на GeoIP, GeoSite и GeoLite2.'),
   })
 
-  const apply = (profile: GeoProfile) => {
-    updateSettings.mutate({
-      geoip_url: profile.urls.geoip_url,
-      geosite_url: profile.urls.geosite_url,
-      geoip_mmdb_url: profile.urls.geoip_mmdb_url,
-    })
+  const apply = (urls: GeoProfile['urls'] | null, version = settings.geo_sources_version) => {
+    const patch: SystemSettingsPatch = urls ? { ...urls } : { geo_profile_action: 'restore' }
+    if (active === 'custom' && urls && detectActiveProfile(urls) !== 'custom') {
+      patch.geo_profile_action = 'remember'
+    }
+    if (version) patch.expected_geo_version = version
+    update.mutate(patch, { onSuccess: () => setDraft(null) })
   }
 
-  return (
-    <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-3">
-      <h2 className="text-sm font-medium text-gray-300 flex items-center gap-2">
+  const switchTo = async ({ label, urls }: typeof profiles[number]) => {
+    if (dirty && !await confirm({
+      title: t('Discard unsaved links?', 'Сбросить несохранённые ссылки?'),
+      body: t(`Switching to “${label}” will discard your changes to the links below.`,
+        `При переходе на «${label}» изменения в ссылках ниже пропадут.`),
+      confirmLabel: t('Discard and switch', 'Сбросить и перейти'),
+      cancelLabel: t('Keep editing', 'Продолжить редактирование'),
+    })) return
+    apply(urls)
+  }
+
+  return <>
+    <section className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-3">
+      <h2 className="flex flex-wrap items-center gap-2 text-sm font-medium text-gray-300">
         <Layers className="h-4 w-4" />
         {t('Geo profile', 'Гео-профиль')}
-        <span className="ml-auto text-[11px] font-normal text-gray-500">
-          {t('Active', 'Активный')}: <span className="text-gray-300">{active}</span>
-        </span>
+        {active && <span className="ml-auto text-xs font-normal text-gray-400">
+          {t('Active', 'Активный')} · <span className="text-gray-200">{name(active)}</span>
+        </span>}
       </h2>
-      <p className="text-xs text-gray-500">
-        {t(
-          'Switching profile updates the three URLs below. After switching, use "Download All" above to download the new dataset. Quick-Add presets in the Routing page automatically switch to use category names that exist in the active profile\'s geosite.',
-          'Смена профиля обновляет три URL ниже. После смены нажмите «Загрузить всё» выше, чтобы скачать новый набор данных. Quick-Add пресеты на странице Routing автоматически используют имена категорий из geosite активного профиля.',
-        )}
+      <p className="text-xs leading-relaxed text-gray-400">
+        {t('Choosing a profile changes the saved links below. To update the files now, clear the one-time links above and click “Download All”.',
+          'При выборе профиля меняются сохранённые ссылки ниже. Чтобы обновить файлы сейчас, оставьте поля разовой загрузки пустыми и нажмите «Загрузить всё».')}
       </p>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {GEO_PROFILES.map((p) => {
-          const isActive = active === p.id
+      <div className={`grid gap-3 md:grid-cols-2 ${custom ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+        {profiles.map(p => {
+          const selected = active === p.id
           return (
-            <div
-              key={p.id}
-              className={`rounded-lg border p-3 transition-colors ${
-                isActive
-                  ? 'border-brand-400 bg-brand-50 dark:bg-brand-600/10'
-                  : 'border-gray-800 bg-gray-900/40 hover:border-gray-700'
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold text-gray-100 flex items-center gap-2">
-                    {p.label}
-                    <span className="text-[10px] uppercase tracking-wider text-gray-500">
-                      {p.geositeSize}
-                    </span>
-                    {isActive && (
-                      <span className="rounded-sm bg-brand-50 text-brand-700 dark:bg-brand-600/30 dark:text-brand-300 px-1.5 py-0.5 text-[10px] uppercase tracking-wider">
-                        {t('active', 'активный')}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-400 mt-1 leading-relaxed">
-                    {t(p.description, p.descriptionRu)}
-                  </p>
-                </div>
-              </div>
-              {!isActive && (
-                <button
-                  onClick={() => apply(p)}
-                  disabled={updateSettings.isPending}
-                  className="mt-3 w-full rounded-sm bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-medium px-3 py-1.5 disabled:opacity-50 transition-colors"
-                >
-                  {updateSettings.isPending ? t('Switching…', 'Переключение…') : t('Switch to this profile', 'Переключиться на профиль')}
+            <article key={p.id} aria-label={p.label} aria-current={selected || undefined}
+              className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 transition-colors ${selected
+                ? 'border-brand-400 bg-brand-50 dark:bg-brand-600/10'
+                : 'border-gray-800 bg-gray-900/40 hover:border-gray-700'}`}>
+              <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-gray-100">
+                {p.label}
+                {p.size && <span className="text-[10px] uppercase tracking-wider text-gray-500">{p.size}</span>}
+                {selected && (
+                  <span className="rounded-sm bg-brand-100 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-brand-700 dark:bg-brand-600/30 dark:text-brand-300">
+                    {t('Active', 'Активный')}
+                  </span>
+                )}
+              </h3>
+              <p className="flex-1 text-xs leading-relaxed text-gray-400">{p.description}</p>
+              {!selected && (
+                <button type="button" disabled={update.isPending} onClick={() => switchTo(p)}
+                  className="w-full rounded-md bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 transition-colors hover:bg-gray-700 disabled:opacity-50">
+                  {p.id === 'custom' ? t('Restore my sources', 'Вернуть мои источники')
+                    : t('Switch to this profile', 'Переключиться на профиль')}
                 </button>
               )}
-            </div>
+            </article>
           )
         })}
       </div>
-      {active === 'custom' && (
-        <p className="text-[11px] text-yellow-500/80">
-          {t(
-            '⚠ Current URLs don\'t match any registered profile. Quick-Add presets fall back to common categories (category-ru, tld-ru, cn, etc.).',
-            '⚠ Текущие URL не совпадают ни с одним профилем. Quick-Add пресеты используют общие категории (category-ru, tld-ru, cn и т.д.).',
-          )}
-        </p>
-      )}
-    </div>
-  )
+      {active === 'custom' && <p className="text-xs text-gray-400">
+        {t('Quick Add in Routing uses common categories for custom sources.',
+          'Для своих источников в быстром добавлении правил маршрутизации доступны общие категории.')}
+      </p>}
+    </section>
+
+    <form className="space-y-4 rounded-xl border border-gray-800 bg-gray-900/30 p-5"
+      onSubmit={event => {
+        event.preventDefault()
+        if (dirty && !update.isPending) apply(next, draft?.version)
+      }}>
+      <h2 className="flex items-center gap-2 text-sm font-medium text-gray-300">
+        <Globe className="h-4 w-4" /> {t('Saved sources', 'Сохранённые источники')}
+      </h2>
+      <p className="text-xs leading-relaxed text-gray-400">
+        {t('These links are used for automatic and manual updates. Change one or more links and save to create or replace your Custom profile. An exact match selects a built-in profile.',
+          'Эти ссылки используются при ручном и автоматическом обновлении. Измените одну или несколько ссылок и сохраните их, чтобы создать или заменить «Кастом». Если ссылки совпадут со встроенным профилем, выберется он.')}
+      </p>
+      {SOURCE_FIELDS.map(([key, label]) => (
+        <div key={key}>
+          <label htmlFor={`input-${key}`} className="mb-1 block text-xs font-medium text-gray-400">{label}</label>
+          <input id={`input-${key}`} value={fields[key]} disabled={update.isPending}
+            type="url" spellCheck={false} autoComplete="off"
+            onChange={event => {
+              const urls = { ...fields, [key]: event.target.value }
+              setDraft(SOURCE_FIELDS.some(([k]) => urls[k] !== saved[k])
+                ? { urls, version: draft?.version ?? settings.geo_sources_version } : null)
+              update.reset()
+            }}
+            className="w-full min-w-0 rounded-md border border-gray-700 bg-gray-800 px-3 py-1.5 font-mono text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden" />
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="submit" disabled={!dirty || !Object.values(next).some(Boolean) || update.isPending}
+          className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50">
+          {dirty ? t(`Save and activate “${name(nextId)}”`, `Сохранить и выбрать «${name(nextId)}»`)
+            : t('Save sources', 'Сохранить источники')}
+        </button>
+        {dirty && <button type="button" disabled={update.isPending} onClick={() => { setDraft(null); update.reset() }}
+          className="rounded-lg bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700">
+          {t('Cancel', 'Отмена')}
+        </button>}
+        {update.isPending && <span role="status" className="text-xs text-gray-400">{t('Saving…', 'Сохранение…')}</span>}
+        {!dirty && update.isSuccess && active && <span role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+          {t(`Saved · ${name(active)}`, `Сохранено · ${name(active)}`)}
+        </span>}
+      </div>
+      {update.isError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        {t('Could not save the sources. They may have changed on another device. Refresh the page and try again.',
+          'Не удалось сохранить источники. Возможно, их изменили на другом устройстве. Обновите страницу и попробуйте ещё раз.')}
+      </p>}
+    </form>
+  </>
 }
 
 

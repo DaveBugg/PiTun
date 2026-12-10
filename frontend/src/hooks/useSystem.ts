@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { systemApi } from '@/api/client'
-import type { ProxyMode, SystemSettings } from '@/types'
+import type { ProxyMode, SystemSettingsPatch } from '@/types'
 
 export function useSystemStatus() {
   return useQuery({
@@ -76,7 +76,7 @@ export function useSetActiveNode() {
 export function useUpdateSettings() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (data: Partial<SystemSettings>) => systemApi.updateSettings(data),
+    mutationFn: (data: SystemSettingsPatch) => systemApi.updateSettings(data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['system', 'settings'] }),
   })
 }

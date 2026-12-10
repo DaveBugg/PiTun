@@ -1,37 +1,12 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { networkApi, systemApi, type GatewayLanSettings, type HostInterface } from '@/api/client'
+import { networkApi, systemApi } from '@/api/client'
+import { gatewayLanFor } from '@/lib/networkSetup'
+import { NetworkPorts } from '@/components/NetworkPorts'
 import { useConfirm } from '@/components/ConfirmModal'
 import { useT } from '@/hooks/useT'
 import { apiErrorText } from '@/lib/apiError'
-
-function gatewayLanFor(port: HostInterface): GatewayLanSettings | null {
-  const { ipv4, cidr, name } = port
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/.test(name)) return null
-  if (!ipv4 || cidr === null || !Number.isInteger(cidr) || cidr < 0 || cidr > 32) return null
-
-  const parts = ipv4.split('.')
-  if (parts.length !== 4 || parts.some(part => !/^(0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255)) {
-    return null
-  }
-  const octets = parts.map(Number)
-  const first = octets[0]
-  if (first === 0 || first === 127 || first >= 224 || (first === 169 && octets[1] === 254)) return null
-
-  const subnet = octets.map((octet, index) => {
-    const bits = Math.max(0, Math.min(8, cidr - index * 8))
-    const blockSize = 2 ** (8 - bits)
-    return Math.floor(octet / blockSize) * blockSize
-  })
-
-  return {
-    interface: name,
-    gateway_ip: ipv4,
-    lan_cidr: `${subnet.join('.')}/${cidr}`,
-    lan_interface: name,
-  }
-}
 
 interface GatewayLanSectionProps {
   currentInterface: string
@@ -49,12 +24,13 @@ export function GatewayLanSection({ currentInterface, onSaved }: GatewayLanSecti
     queryKey: ['network-interfaces'],
     queryFn: networkApi.interfaces,
     enabled: open,
+    refetchInterval: open ? 4_000 : false,
   })
   const save = useMutation({
     mutationFn: systemApi.updateGatewayLan,
     onSuccess: async () => {
       onSaved()
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      await queryClient.invalidateQueries({ queryKey: ['system', 'settings'] })
       setOpen(false)
     },
   })
@@ -108,6 +84,7 @@ export function GatewayLanSection({ currentInterface, onSaved }: GatewayLanSecti
       <p className="text-sm text-gray-400">
         {t('Choose the interface that serves LAN clients. PiTun uses its current IPv4 address and subnet.', 'Выберите интерфейс LAN-клиентов. PiTun возьмёт его текущий IPv4 и подсеть.')}
       </p>
+      {inventory.data && <NetworkPorts ports={inventory.data.items} lan={[currentInterface]} />}
       <label className="block space-y-1 text-sm text-gray-200">
         <span>Interface</span>
         <SearchableSelect className="block w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2"

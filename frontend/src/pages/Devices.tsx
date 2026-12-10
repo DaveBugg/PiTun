@@ -12,6 +12,7 @@ import { useDevices, useUpdateDevice, useDeleteDevice, useScanDevices, useBulkPo
 import { useRoutingSets, useBulkAssignDevices } from '@/hooks/useRoutingSets'
 import { useSystemSettings, useUpdateSettings } from '@/hooks/useSystem'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import type { Device, DeviceRoutingPolicy } from '@/types'
 
 /**
@@ -724,6 +725,10 @@ export function Devices() {
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <AskAssistant compact prompt={t(
+                          `Diagnose connectivity and routing for device ${d.ip || d.mac}. Explain likely causes before suggesting changes.`,
+                          `Проверь связь и маршрутизацию устройства ${d.ip || d.mac}. Объясни возможные причины сбоя до предложения изменений.`,
+                        )} />
                         <button
                           onClick={() => startEdit(d)}
                           className="rounded-sm p-1.5 text-gray-500 hover:bg-gray-800 hover:text-gray-300 transition-colors"

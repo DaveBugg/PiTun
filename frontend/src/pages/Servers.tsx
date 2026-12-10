@@ -35,6 +35,7 @@ import {
   useDeploymentClients,
 } from '@/hooks/useServers'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import type { Server, ServerCreate, ServerUpdate, ServerDeployment, ServerDeploymentProtocol } from '@/types'
 
 /**
@@ -535,6 +536,10 @@ function ServerRow({
       </td>
       <td className="px-4 py-3">
         <div className="flex justify-end gap-1">
+          <AskAssistant compact prompt={t(
+            `Check the saved status and last connection test of server #${server.id}. Suggest what to verify without starting SSH or changing anything.`,
+            `Проверь сохранённый статус и последнюю проверку подключения сервера №${server.id}. Подскажи, что проверить, без запуска SSH и изменений.`,
+          )} />
           <IconBtn
             onClick={onTest}
             title={t('Test SSH connection', 'Проверить SSH')}
@@ -1457,6 +1462,7 @@ function ServersJsonIO() {
     try {
       const result = await serversApi.importJSON(bundle, replace)
       qc.invalidateQueries({ queryKey: ['servers'] })
+      qc.invalidateQueries({ queryKey: ['xui', 'servers'] })
       const errSuffix = result.errors?.length
         ? `\nErrors:\n${result.errors.slice(0, 5).join('\n')}`
         : ''

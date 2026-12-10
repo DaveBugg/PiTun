@@ -1,5 +1,7 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { Globe, AlertTriangle } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { networkApi } from '@/api/client'
 
 import { useT } from '@/hooks/useT'
 
@@ -27,6 +29,10 @@ export default function WanSection({
   onChange: (key: string, value: string | number) => void
 }) {
   const t = useT()
+  const { data: host } = useQuery({
+    queryKey: ['network-state'], queryFn: networkApi.getState, enabled: !!wan,
+    refetchOnMount: 'always', refetchInterval: 30_000, retry: false,
+  })
   if (!wan) return null
 
   const effective = values.mode === 'pppoe'
@@ -52,6 +58,22 @@ export default function WanSection({
         <Globe className="h-3.5 w-3.5 text-brand-400" />
         {t('Internet connection', 'Подключение к интернету')}
       </div>
+      {host && host.interface === effective && (
+        <div className="space-y-2 rounded-lg border border-gray-800 bg-gray-950/50 p-3 text-xs">
+          <div className="text-gray-300">
+            {t('Active uplink', 'Сейчас на WAN')} · {effective} · {host.ip || '—'} · {host.mode === 'dhcp' ? 'DHCP'
+              : host.mode === 'static' ? t('Static address', 'Статический адрес') : t('Unknown', 'Не определено')}
+          </div>
+          {values.mode === 'dhcp' && host.mode !== 'dhcp' && <div className="space-y-2">
+            <p className="text-amber-700 dark:text-amber-400">
+              {t('DHCP is selected but not confirmed on the host. To request a lease, prepare the change and click Save. The WAN address may change.',
+                'Выбран DHCP, но система не подтверждает его работу. Чтобы запросить адрес, подготовьте изменение и нажмите «Сохранить». Адрес WAN может измениться.')}
+            </p>
+            <button type="button" className="rounded-lg bg-gray-800 px-3 py-2 font-medium text-gray-200 hover:bg-gray-700"
+              onClick={() => onChange('wan_mode', 'dhcp')}>{t('Prepare DHCP switch', 'Подготовить переход на DHCP')}</button>
+          </div>}
+        </div>
+      )}
 
       <div className="grid sm:grid-cols-3 gap-3">
         <div>

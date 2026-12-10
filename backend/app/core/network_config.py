@@ -415,6 +415,39 @@ def _mode_nm(ifname: str) -> IfaceMode:
     return "unknown"
 
 
+def offline_lan_address(ifnames: list[str]) -> Optional[ipaddress.IPv4Interface]:
+    """Read an unambiguous static LAN profile even without Ethernet carrier."""
+    if not ifnames or detect_manager() != "networkmanager":
+        return None
+    profiles = host_run(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"], timeout=5)
+    if profiles.returncode:
+        return None
+    fields = "connection.interface-name,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway"
+    found = set()
+    for row in profiles.stdout.splitlines():
+        uid, _, kind = row.partition(":")
+        if kind != "802-3-ethernet" or not uid:
+            continue
+        profile = host_run(["nmcli", "-t", "-f", fields, "connection", "show", "uuid", uid], timeout=5)
+        if profile.returncode:
+            return None
+        data = dict(line.split(":", 1) for line in profile.stdout.splitlines() if ":" in line)
+        if data.get("connection.interface-name") not in ifnames or data.get("connection.autoconnect") != "yes":
+            continue
+        if data.get("ipv4.method") != "manual" or data.get("ipv4.gateway"):
+            return None
+        try:
+            addr = ipaddress.IPv4Interface(data.get("ipv4.addresses", ""))
+        except ValueError:
+            return None
+        if (addr.ip.is_loopback or addr.ip.is_multicast or addr.ip.is_link_local
+                or addr.ip.is_reserved or addr.ip.packed[0] == 0 or addr.network.prefixlen < 1
+                or addr.ip in (addr.network.network_address, addr.network.broadcast_address)):
+            return None
+        found.add(addr)
+    return found.pop() if len(found) == 1 else None
+
+
 def _mode_networkd(ifname: str) -> IfaceMode:
     """systemd-networkd: parse /etc/systemd/network/*.network for the
     matching .network file. networkctl status would be authoritative
@@ -678,7 +711,11 @@ def list_interfaces() -> List[dict]:
         # chipset property. Probe it here so the UI never offers "use this as
         # the LAN's WiFi" on a client-only adapter.
         wifi = wifi_capabilities(name)
+        speed = ""
+        if not wifi["wireless"] and "LOWER_UP" in (link.get("flags") or []):
+            speed = _read_sysfs(f"/sys/class/net/{name}/speed")
         out.append({
+            "speed_mbps": int(speed) if speed.isdecimal() and 0 < int(speed) < 10_000_000 else None,
             "wireless": wifi["wireless"],
             "ap_capable": wifi["ap_capable"],
             "wifi_detail": wifi["detail"],

@@ -58,7 +58,7 @@ def test_pasted_server_becomes_a_plan_and_the_password_never_reaches_the_model(
     stored = " ".join(r.content for r in session.exec(select(AssistantMessage)).all())
     assert "S3cr3t-pass" not in stored
     row = session.exec(select(AssistantPlan)).one()
-    assert json.loads(row.steps)[0]["body"]["password"] == "S3cr3t-pass"
+    assert "S3cr3t-pass" not in row.steps
 
     conv = client.get(f"/api/assistant/conversations/{cid}", headers=auth_headers).json()
     kinds = [i["kind"] for i in conv["items"]]
@@ -95,7 +95,7 @@ def test_pasted_hostname_credentials_hide_password_from_model_and_history(
     stored = " ".join(r.content for r in session.exec(select(AssistantMessage)).all())
     assert "mySecret123" not in stored
     row = session.exec(select(AssistantPlan)).one()
-    assert json.loads(row.steps)[0]["body"]["password"] == "mySecret123"
+    assert "mySecret123" not in row.steps
 
     probe = mock.AsyncMock(return_value={"server_id": 1, "ok": True, "latency_ms": 40, "error": None,
                                          "remote_info": "Linux"})

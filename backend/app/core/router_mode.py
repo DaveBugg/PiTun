@@ -12,7 +12,10 @@ always allowed to run, even from an inconsistent starting point.
 """
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import logging
+import subprocess
 from typing import Optional
 
 from sqlmodel import select
@@ -350,9 +353,23 @@ async def apply(session: AsyncSession) -> dict:
             f"cannot be both sides of the router."
         )
 
-    lan_address, lan_prefix = _lan_addressing(lan_members[0], m)
-    lan_cidr = str(__import__("ipaddress").ip_network(
-        f"{lan_address}/{lan_prefix}", strict=False))
+    wired_lan = [p for p in lan_members if not nc.is_wireless(p)]
+    offline = None
+    try:
+        lan_address, lan_prefix = _lan_addressing(lan_members[0], m)
+    except RouterModeError:
+        # NetworkManager waits for a cable. Wi-Fi clients need the bridge first.
+        if not (m.get("wifi_enabled", "false").lower() == "true"
+                and 0 < len(wired_lan) < len(lan_members)):
+            raise
+        try:
+            offline = await asyncio.to_thread(nc.offline_lan_address, wired_lan)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RouterModeError("Could not read the saved LAN address.") from exc
+        if offline is None:
+            raise
+        lan_address, lan_prefix = str(offline.ip), offline.network.prefixlen
+    lan_cidr = str(ipaddress.ip_network(f"{lan_address}/{lan_prefix}", strict=False))
 
     # More than one LAN port means they have to be one segment: same subnet,
     # one DHCP scope, clients able to see each other. That is a bridge, and
@@ -360,7 +377,6 @@ async def apply(session: AsyncSession) -> dict:
     # must name the bridge rather than any single port. A wireless member is
     # NOT enslaved here; hostapd joins it via `bridge=`, and doing it from
     # both sides races.
-    wired_lan = [p for p in lan_members if not nc.is_wireless(p)]
     bridged = len(lan_members) > 1
     if bridged and not wired_lan:
         raise RouterModeError(
@@ -434,19 +450,28 @@ async def apply(session: AsyncSession) -> dict:
 
     applied: list[str] = []
     try:
-        # Only touch the uplink when it needs building. Plain DHCP on an
-        # untagged port with no MAC clone is what the host already does, and
-        # replacing that connection would drop the line for no gain.
+        # Legacy boxes can have a static host uplink despite the old DHCP default.
+        managed_dhcp = wan_cfg.mode == "dhcp" and m.get("wan_manage_dhcp") == "true"
         needs_wan_setup = (
-            wan_cfg.mode != "dhcp" or wan_cfg.vlan_id or wan_cfg.mac_clone
+            wan_cfg.mode != "dhcp" or wan_cfg.vlan_id or wan_cfg.mac_clone or
+            (managed_dhcp and not await asyncio.to_thread(wan_mod.dhcp_ready, wan_iface))
         )
         if needs_wan_setup:
             # Take the interface apply() reports rather than the pre-computed
             # guess: for PPPoE the link only exists once the session is up, and
             # the firewall matches on the NAME, so binding to the wrong one
             # loads cleanly and protects nothing.
-            wan_iface = wan_mod.apply(wan_cfg).get("interface") or wan_iface
+            result = await asyncio.to_thread(wan_mod.apply, wan_cfg)
+            wan_iface = result.get("interface") or wan_iface
             applied.append("wan")
+
+        if managed_dhcp and not await asyncio.to_thread(wan_mod.dhcp_ready, wan_iface):
+            raise RouterModeError("WAN did not receive an IPv4 DHCP lease with a default route.")
+        if offline or managed_dhcp:
+            addr, prefix = nc.read_interface_address(wan_iface)
+            if addr and prefix is not None and ipaddress.ip_network(lan_cidr).overlaps(
+                    ipaddress.ip_interface(f"{addr}/{prefix}").network):
+                raise RouterModeError("WAN and LAN subnets overlap. Choose separate networks.")
 
         if not set_ip_forward(True):
             raise RouterModeError("Could not enable IPv4 forwarding on the host.")
@@ -544,10 +569,19 @@ async def apply(session: AsyncSession) -> dict:
 async def status(session: AsyncSession) -> dict:
     """What the dataplane is actually doing, not what settings say."""
     m = await _settings_map(session)
+    address = prefix = None
+    if m.get("operating_mode") == "router" and m.get("lan_interface"):
+        try:
+            # A working bridge can own the address instead of the primary port.
+            address, prefix = await asyncio.to_thread(_lan_addressing, m["lan_interface"], m)
+        except RouterModeError:
+            pass
     return {
         "configured_mode": m.get("operating_mode", "gateway"),
         "wan_interface": m.get("wan_interface", ""),
         "lan_interface": m.get("lan_interface", ""),
+        "lan_address": address,
+        "lan_prefix": prefix,
         "dhcp": await dhcp_mod.status(),
     }
 

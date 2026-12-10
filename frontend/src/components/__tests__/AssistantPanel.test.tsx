@@ -7,6 +7,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { ConfirmProvider } from '@/components/ConfirmModal'
 import { AssistantPanel } from '@/components/AssistantPanel'
+import { AssistantMcp } from '@/components/AssistantMcp'
+import { AskAssistant } from '@/components/AskAssistant'
 import { assistantApi } from '@/api/client'
 import type { AssistantSettings, AssistantPlan, AssistantPendingPlan } from '@/api/client'
 
@@ -102,6 +104,7 @@ function renderPanel() {
     <QueryClientProvider client={qc}>
       <ConfirmProvider>
         <AssistantPanel />
+        <AskAssistant prompt="Explain /kb#dns" />
       </ConfirmProvider>
     </QueryClientProvider>,
   )
@@ -135,6 +138,62 @@ describe('AssistantPanel', () => {
     expect(
       screen.getByText('Route the living-room TV through the fastest German node'),
     ).toBeInTheDocument()
+  })
+
+  it('opens a reviewable draft, then shows a trusted article link after sending', async () => {
+    const user = userEvent.setup()
+    vi.mocked(assistantApi.settings).mockResolvedValue(makeSettings())
+    vi.mocked(assistantApi.pendingPlans).mockResolvedValue([])
+    vi.mocked(assistantApi.conversations).mockResolvedValue([])
+    vi.mocked(assistantApi.macros).mockResolvedValue([])
+    vi.mocked(assistantApi.createConversation).mockResolvedValue({ id: 8, title: 'New chat' })
+    vi.mocked(assistantApi.send).mockImplementation(async (_id, _text, _images, onEvent) => {
+      onEvent({ type: 'sources', articles: [{ id: 'dns', title: 'DNS Management' }] })
+      onEvent({ type: 'message', text: 'Here is how to check.' })
+    })
+    renderPanel()
+    await user.click(await screen.findByLabelText('Ask the assistant'))
+    expect(await screen.findByDisplayValue('Explain /kb#dns')).toBeInTheDocument()
+    expect(assistantApi.createConversation).not.toHaveBeenCalled()
+    expect(assistantApi.send).not.toHaveBeenCalled()
+    await user.click(screen.getByLabelText('Send'))
+    expect(await screen.findByRole('link', { name: /DNS Management/ })).toHaveAttribute('href', '/kb#dns')
+  })
+
+  it('does not silently replace an unfinished message from a page action', async () => {
+    const user = userEvent.setup()
+    vi.mocked(assistantApi.settings).mockResolvedValue(makeSettings())
+    vi.mocked(assistantApi.pendingPlans).mockResolvedValue([])
+    vi.mocked(assistantApi.conversations).mockResolvedValue([])
+    vi.mocked(assistantApi.macros).mockResolvedValue([])
+    renderPanel()
+    await user.click(await screen.findByLabelText('Assistant'))
+    await user.type(await screen.findByPlaceholderText('Ask or describe a change…'), 'My draft')
+    await user.click(screen.getByLabelText('Close'))
+    await user.click(screen.getByLabelText('Ask the assistant'))
+    await user.click(await screen.findByText('Cancel'))
+    await user.click(screen.getByLabelText('Assistant'))
+    expect(await screen.findByDisplayValue('My draft')).toBeInTheDocument()
+    expect(assistantApi.send).not.toHaveBeenCalled()
+  })
+
+  it('defaults to read access and explains pending plan cancellation before revoking', async () => {
+    const user = userEvent.setup()
+    const token = { id: 8, name: 'desk', prefix: 'sample', scope: 'read' as const,
+      created_by: 'admin', created_at: '2026-01-01', last_used_at: null }
+    vi.mocked(assistantApi.mcpTokens).mockResolvedValue([token])
+    vi.mocked(assistantApi.createMcpToken).mockResolvedValue({ ...token, token: 'sample-for-test-only' })
+    const qc = new QueryClient()
+    render(<QueryClientProvider client={qc}><ConfirmProvider>
+      <AssistantMcp enabled onToggle={vi.fn()} />
+    </ConfirmProvider></QueryClientProvider>)
+    await user.type(screen.getByPlaceholderText('token name, e.g. laptop'), 'desk')
+    await user.click(screen.getByRole('button', { name: 'Create token' }))
+    await waitFor(() => expect(assistantApi.createMcpToken).toHaveBeenCalledWith('desk', 'read'))
+    await user.click(await screen.findByLabelText('Revoke'))
+    expect(await screen.findByText(/pending plans will be rejected/)).toBeInTheDocument()
+    await user.click(screen.getByText('Cancel'))
+    expect(assistantApi.revokeMcpToken).not.toHaveBeenCalled()
   })
 
   it('approving a plan still works in normal enabled mode', async () => {
@@ -194,6 +253,7 @@ describe('AssistantPanel', () => {
     )
 
     expect(screen.queryByTitle('New chat')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Ask the assistant')).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText('Ask or describe a change…')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Send')).not.toBeInTheDocument()
     expect(screen.queryByTitle('Quick actions (forms, no model needed)')).not.toBeInTheDocument()

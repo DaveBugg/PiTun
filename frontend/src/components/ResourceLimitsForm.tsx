@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { resourcesApi } from '@/api/client'
 import { apiErrorText } from '@/lib/apiError'
@@ -20,11 +20,11 @@ function toDraft(l: ResourceLimits): Draft {
 export function ResourceLimitsForm() {
   const t = useT()
   const qc = useQueryClient()
-  const { data, isLoading, isError } = useQuery({ queryKey: ['resources', 'limits'], queryFn: () => resourcesApi.limits() })
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const { data, isLoading } = useQuery({ queryKey: ['resources', 'limits'], queryFn: () => resourcesApi.limits() })
+  const [edits, setDraft] = useState<Draft | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
-  useEffect(() => { if (data && !draft) setDraft(toDraft(data.limits)) }, [data, draft])
+  const draft = edits ?? (data && toDraft(data.limits))
 
   const save = useMutation({
     mutationFn: (d: Draft) => resourcesApi.saveLimits({
@@ -44,13 +44,14 @@ export function ResourceLimitsForm() {
             : t('Applied.', 'Применено.')
               + (r.xray_restart_needed ? ' ' + t('The xray cap takes effect the next time xray restarts.', 'Лимит xray вступит в силу при следующем перезапуске xray.') : ''),
       )
-      setDraft(toDraft(r.limits))
+      qc.setQueryData(['resources', 'limits'], { ...data, limits: r.limits })
+      setDraft(null)
       qc.invalidateQueries({ queryKey: ['resources'] })
     },
   })
 
   if (isLoading) return <div className="h-24 animate-pulse rounded-lg bg-gray-900/50" />
-  if (isError || !data || !draft) return <p className="text-xs text-gray-500">{t('Limits are unavailable.', 'Лимиты недоступны.')}</p>
+  if (!data || !draft) return <p className="text-xs text-gray-500">{t('Limits are unavailable.', 'Лимиты недоступны.')}</p>
 
   const set = (k: string, f: 'mem_mb' | 'cpus', v: string) => setDraft({ ...draft, [k]: { ...draft[k], [f]: v } })
   const input = 'w-24 rounded-sm bg-gray-950 border border-gray-800 px-2 py-1 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden'

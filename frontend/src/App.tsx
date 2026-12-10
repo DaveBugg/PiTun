@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import { Layout } from '@/components/Layout'
 import { Login } from '@/pages/Login'
 import { Dashboard } from '@/pages/Dashboard'
+import { NetworkSetup, SetupEntry } from '@/pages/NetworkSetup'
 import { Nodes } from '@/pages/Nodes'
 import { Routing } from '@/pages/Routing'
 import { Subscriptions } from '@/pages/Subscriptions'
@@ -52,7 +53,8 @@ export default function App() {
           </AuthGuard>
         }
       >
-        <Route path="/"              element={<Dashboard />} />
+        <Route path="/"              element={<SetupEntry><Dashboard /></SetupEntry>} />
+        <Route path="/setup/network" element={<NetworkSetup />} />
         <Route path="/nodes"         element={<Nodes />} />
         <Route path="/servers"       element={<Servers />} />
         <Route path="/xui"           element={<XuiPage />} />

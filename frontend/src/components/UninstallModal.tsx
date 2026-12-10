@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { invalidateNodes } from '@/lib/panelQueries'
 import {
   AlertTriangle, Loader2, Terminal, CheckCircle2, Ban, ExternalLink, Trash2,
 } from 'lucide-react'
@@ -247,10 +248,9 @@ function UninstallRunning({
   // cache (was wiped server-side).
   useEffect(() => {
     if (!rowTerminal) return
-    qc.invalidateQueries({ queryKey: ['nodes'] })
+    void invalidateNodes(qc)
     qc.invalidateQueries({ queryKey: ['servers'] })
-    qc.invalidateQueries({ queryKey: ['servers', server.id, 'deployments'] })
-    qc.invalidateQueries({ queryKey: ['servers', server.id, 'wg-clients'] })
+    qc.invalidateQueries({ queryKey: ['xui', 'servers'] })
   }, [rowTerminal, qc, server.id])
 
   const result = useMemo<DeployJobResult | null>(() => {

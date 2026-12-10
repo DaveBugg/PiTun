@@ -873,7 +873,7 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
   const [pickerQuery, setPickerQuery] = useState('')
 
   const { data: circles = [] } = useQuery<NodeCircleType[]>({
-    queryKey: ['nodecircle'],
+    queryKey: ['nodecircles'],
     queryFn: () => circleApi.list(),
   })
 
@@ -881,7 +881,7 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) =>
       circleApi.update(id, { enabled }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodecircle'] })
+      qc.invalidateQueries({ queryKey: ['nodecircles'] })
       qc.invalidateQueries({ queryKey: ['system'] })
     },
   })
@@ -889,7 +889,7 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
   const rotateNow = useMutation({
     mutationFn: (id: number) => circleApi.rotate(id),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodecircle'] })
+      qc.invalidateQueries({ queryKey: ['nodecircles'] })
       qc.invalidateQueries({ queryKey: ['system'] })
     },
   })

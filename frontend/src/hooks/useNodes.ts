@@ -1,12 +1,14 @@
 import { useEffect, useRef } from 'react'
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { nodesApi, speedtestStream, autocheckApi } from '@/api/client'
+import { invalidateNodes } from '@/lib/panelQueries'
 import type { NodeCreate, NodePageParams, NodeUpdate } from '@/types'
 
-export function useNodes(params?: { enabled?: boolean; group?: string }) {
+export function useNodes(params?: { enabled?: boolean; group?: string }, { enabled = true } = {}) {
   return useQuery({
     queryKey: ['nodes', params],
     queryFn: () => nodesApi.list(params),
+    enabled,
     refetchInterval: 60_000,
   })
 }
@@ -60,7 +62,7 @@ export function useCreateNode() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (data: NodeCreate) => nodesApi.create(data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
+    onSuccess: () => invalidateNodes(qc),
   })
 }
 
@@ -68,7 +70,7 @@ export function useUpdateNode() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: NodeUpdate }) => nodesApi.update(id, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
+    onSuccess: () => invalidateNodes(qc),
   })
 }
 
@@ -76,7 +78,12 @@ export function useDeleteNode() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => nodesApi.delete(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['xui', 'inbounds'], refetchType: 'none' })
+      qc.invalidateQueries({ queryKey: ['xui', 'chains'] })
+      qc.invalidateQueries({ queryKey: ['nodecircles'] })
+      return invalidateNodes(qc)
+    },
   })
 }
 
@@ -85,7 +92,7 @@ export function useImportNodes() {
   return useMutation({
     mutationFn: ({ uris, subscriptionId, nameOverride }: { uris: string; subscriptionId?: number; nameOverride?: string }) =>
       nodesApi.import({ uris, name_override: nameOverride }, subscriptionId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
+    onSuccess: () => invalidateNodes(qc),
   })
 }
 
@@ -130,6 +137,7 @@ const SPEED_PENDING_KEY = ['speedtest', 'pending']
 export function useSpeedResults() {
   return useQuery<SpeedResults>({
     queryKey: SPEED_RESULTS_KEY,
+    enabled: false,
     queryFn: async () => ({}),
     initialData: {},
     staleTime: Infinity,
@@ -140,6 +148,7 @@ export function useSpeedResults() {
 export function useSpeedPending() {
   return useQuery<number[]>({
     queryKey: SPEED_PENDING_KEY,
+    enabled: false,
     queryFn: async () => [],
     initialData: [],
     staleTime: Infinity,

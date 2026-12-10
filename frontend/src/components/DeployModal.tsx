@@ -2,6 +2,7 @@ import { LogPanel } from '@/components/LogPanel'
 import { useEffect, useMemo, useState } from 'react'
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { invalidateNodes } from '@/lib/panelQueries'
 import { Link } from 'react-router-dom'
 import {
   Sparkles, Rocket, Loader2, Terminal, AlertTriangle, CheckCircle2,
@@ -612,10 +613,9 @@ function DeployRunning({
   // actually succeeded left the Nodes/Servers lists stale.
   useEffect(() => {
     if (!rowTerminal) return
-    qc.invalidateQueries({ queryKey: ['nodes'] })
+    void invalidateNodes(qc)
     qc.invalidateQueries({ queryKey: ['servers'] })
-    qc.invalidateQueries({ queryKey: ['servers', server.id, 'deployments'] })
-    qc.invalidateQueries({ queryKey: ['servers', server.id, 'wg-clients'] })
+    qc.invalidateQueries({ queryKey: ['xui', 'servers'] })
   }, [rowTerminal, qc, server.id])
 
   const result = useMemo<DeployJobResult | null>(() => {

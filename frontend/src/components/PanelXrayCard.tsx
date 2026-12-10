@@ -57,7 +57,7 @@ export function PanelXrayCard({ serverId, direct = false }: { serverId: number; 
       </div>
     )
   }
-  if (error || !data) {
+  if (!data) {
     return (
       <div className="text-xs text-gray-500">
         {t('Xray version unavailable', 'Версия Xray недоступна')} · {panelReadError(error, direct, t)}{' '}
@@ -72,6 +72,9 @@ export function PanelXrayCard({ serverId, direct = false }: { serverId: number; 
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900/40 px-3 py-2 space-y-2">
+      {error && <p className="text-xs text-amber-600 dark:text-amber-400">
+        {t('Refresh failed. Showing the last known version.', 'Не удалось обновить данные. Показана последняя известная версия.')}
+      </p>}
       <div className="flex items-center gap-2 flex-wrap text-xs">
         <Cpu className="h-3.5 w-3.5 text-gray-500" />
         <span className="text-gray-300">

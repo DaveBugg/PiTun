@@ -11,6 +11,7 @@ import {
 import { xuiApi, diagnosticsApi, type SniScanResult } from '@/api/client'
 import { useT } from '@/hooks/useT'
 import { panelReadError } from '@/lib/panelReadError'
+import { invalidateNodes } from '@/lib/panelQueries'
 import { XrayPolicySection } from '@/components/XrayPolicySection'
 import { XuiImportModal } from '@/components/XuiImportModal'
 import { useConfirm } from '@/components/ConfirmModal'
@@ -53,7 +54,7 @@ export default function XuiPage() {
 
   // Auto-select the first server when none picked.
   useEffect(() => {
-    if (selectedId == null && servers.length > 0) {
+    if (servers.length && !servers.some(server => server.id === selectedId)) {
       setSelectedId(servers[0].id)
     }
   }, [servers, selectedId])
@@ -290,7 +291,7 @@ function ServerDetail({ server }: { server: XuiServer }) {
     mutationFn: () => xuiApi.syncServer(server.id, direct),
     onSuccess: (summary) => {
       qc.invalidateQueries({ queryKey: ['xui', 'inbounds', server.id] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
       // ServerDetail remounts on `key={server.id}`, so switching panels
       // mid-sync used to discard the summary — including the fact that
       // orphan Nodes were cascade-deleted. Park it per panel instead.
@@ -301,6 +302,7 @@ function ServerDetail({ server }: { server: XuiServer }) {
   // Last sync summary for THIS panel, surviving a panel switch.
   const { data: syncSummary } = useQuery<Awaited<ReturnType<typeof xuiApi.syncServer>> | null>({
     queryKey: ['xui', 'sync-result', server.id],
+    enabled: false,
     queryFn: async () => null,
     initialData: null,
     staleTime: Infinity,
@@ -323,6 +325,7 @@ function ServerDetail({ server }: { server: XuiServer }) {
     mutationFn: (id: number) => xuiApi.deleteInbound(server.id, id, direct),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['xui', 'inbounds', server.id] })
+      void invalidateNodes(qc)
     },
   })
 
@@ -878,8 +881,13 @@ function InboundCard({
   const exportMut = useMutation({
     mutationFn: (clientId: string) =>
       xuiApi.exportInboundClientToNode(serverId, inbound.id, clientId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+    onSuccess: ({ node_id }, clientId) => {
+      // The export is local. Update both cached views without dialing the panel.
+      qc.setQueriesData<XuiInbound[]>({ queryKey: ['xui', 'inbounds', serverId] }, rows =>
+        rows?.map(row => row.id === inbound.id
+          ? { ...row, _pitun_exports: { ...row._pitun_exports, [clientId]: node_id } }
+          : row))
+      void invalidateNodes(qc)
     },
   })
   const delClientMut = useMutation({
@@ -887,6 +895,7 @@ function InboundCard({
       xuiApi.deleteClient(serverId, inbound.id, clientUuid, direct),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['xui', 'inbounds', serverId] })
+      void invalidateNodes(qc)
     },
   })
 

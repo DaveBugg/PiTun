@@ -43,6 +43,7 @@ export function useScanDevices() {
 export function useLastScanSummary() {
   return useQuery<Awaited<ReturnType<typeof devicesApi.scan>> | null>({
     queryKey: ['devices', 'last-scan'],
+    enabled: false,
     queryFn: async () => null,
     initialData: null,
     staleTime: Infinity,

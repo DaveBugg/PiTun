@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import { useConfirm } from '@/components/ConfirmModal'
 import { apiErrorText } from '@/lib/apiError'
 import type { SystemSettings } from '@/types'
@@ -70,7 +71,7 @@ export function Settings() {
   const assistant = useOutlet()
   const { hash, key } = useLocation()
   const { data: settings, isLoading } = useQuery({
-    queryKey: ['settings'],
+    queryKey: ['system', 'settings'],
     queryFn: systemApi.getSettings,
     staleTime: 60_000,
   })
@@ -86,7 +87,7 @@ export function Settings() {
     mutationFn: (patch: PartialSettings) =>
       systemApi.updateSettings(patch as Partial<SystemSettings>),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['settings'] })
+      qc.invalidateQueries({ queryKey: ['system', 'settings'] })
       setSaved(true)
       setError('')
       setDraft({})
@@ -222,6 +223,14 @@ export function Settings() {
   const general = (
     <div className="space-y-3">
       <UpdateSection revealKey={hash === '#update' ? key : undefined} />
+      <Link to="/setup/network" className="flex items-center gap-3 rounded-xl border border-gray-800 bg-gray-900/50 px-4 py-3 hover:border-brand-500">
+        <Network className="h-4 w-4 shrink-0 text-brand-400" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-gray-200">{t('Network setup wizard', 'Мастер настройки сети')}</span>
+          <span className="block text-xs text-gray-500">{t('Check ports, addresses and possible conflicts.', 'Проверить порты, адреса и возможные конфликты.')}</span>
+        </span>
+        <span className="text-xs text-brand-400">{t('Open', 'Открыть')} →</span>
+      </Link>
 
       {/* Restart warning */}
       {hasChanges && (
@@ -268,7 +277,7 @@ export function Settings() {
               </div>
             ))}
             {field('LAN CIDR', textInput('lan_cidr', '192.168.1.0/24', t('Local network subnet', 'Подсеть локальной сети')))}
-            {field('Router IP', textInput('router_ip', '192.168.1.1', t('Main router (auto-detected if empty)', 'Основной роутер (автоопределение если пусто)')))}
+            {field('Router IP', textInput('router_ip', '192.168.1.1', t('For reference only. Check the actual route under Default gateway below.', 'Адрес роутера для справки. Фактический шлюз коробки указан ниже в Default gateway.')))}
           </div>
 
           {settings && settings.operating_mode !== 'router' && (
@@ -508,6 +517,13 @@ export function Settings() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold text-gray-100">{t('Settings', 'Настройки')}</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <AskAssistant prompt={assistant ? t(
+            'Explain how to set up a model, privacy and approval in the PiTun manual (/kb#assistant).',
+            'Объясни выбор модели, приватность и подтверждение действий по базе знаний PiTun (/kb#assistant).',
+          ) : t(
+            'Review the saved gateway and DNS settings for possible issues. Explain what to verify locally without applying changes.',
+            'Проверь сохранённые настройки шлюза и DNS. Объясни, что стоит проверить локально, без применения изменений.',
+          )} />
           <nav aria-label={t('Settings sections', 'Подразделы настроек')}
             className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-950/50 p-1"
           >

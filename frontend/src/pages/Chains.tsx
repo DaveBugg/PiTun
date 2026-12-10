@@ -14,6 +14,7 @@ import { ClientQrModal } from '@/components/ClientQrModal'
 import { DirectToggle } from '@/components/DirectToggle'
 import { PortCheck } from '@/components/PortCheck'
 import { copyToClipboard } from '@/lib/clipboard'
+import { invalidateNodes } from '@/lib/panelQueries'
 import type {
   ChainClientRead,
   ChainCreateChannelInput,
@@ -77,7 +78,7 @@ export default function ChainsPage() {
   const [direct, setDirect] = useState(false)
 
   useEffect(() => {
-    if (selectedId == null && chains.length > 0) {
+    if (chains.length && !chains.some(chain => chain.id === selectedId)) {
       setSelectedId(chains[0].id)
     }
   }, [chains, selectedId])
@@ -166,6 +167,8 @@ export default function ChainsPage() {
           onClose={() => setShowCreate(false)}
           onCreated={(c) => {
             setShowCreate(false)
+            qc.setQueryData<ChainRead[]>(['xui', 'chains'], old =>
+              [...(old ?? []).filter(chain => chain.id !== c.id), c])
             setSelectedId(c.id)
             qc.invalidateQueries({ queryKey: ['xui', 'chains'] })
           }}
@@ -304,6 +307,7 @@ function ChainDetail({ chain, direct }: { chain: ChainRead; direct: boolean }) {
     mutationFn: () => xuiApi.deleteChain(chain.id, direct),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['xui', 'chains'] })
+      void invalidateNodes(qc)
     },
   })
 
@@ -315,8 +319,7 @@ function ChainDetail({ chain, direct }: { chain: ChainRead; direct: boolean }) {
       // branch) — invalidate both lists so the UI reflects either
       // outcome without a manual refresh.
       qc.invalidateQueries({ queryKey: ['xui', 'chains'] })
-      qc.invalidateQueries({ queryKey: ['xui', 'chains', chain.id, 'clients'] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
     },
   })
 
@@ -544,9 +547,10 @@ function ChainDetail({ chain, direct }: { chain: ChainRead; direct: boolean }) {
             chainId={chain.id}
             direct={direct}
             client={cc}
-            onChanged={() => qc.invalidateQueries({
-              queryKey: ['xui', 'chains', chain.id, 'clients'],
-            })}
+            onChanged={() => {
+              qc.invalidateQueries({ queryKey: ['xui', 'chains', chain.id, 'clients'] })
+              void invalidateNodes(qc)
+            }}
           />
         ))}
       </div>
@@ -782,9 +786,7 @@ function CreateChainModal({
     onSuccess: onCreated,
     onError: (err: unknown) => {
       // A failed create still leaves a `failed` ProxyChain row behind
-      // (deliberately — the UI must show it and offer a delete). With
-      // refetchOnMount/refetchOnWindowFocus off, nothing would fetch it,
-      // so the row stayed invisible and un-deletable.
+      // (deliberately — the UI must show it and offer a delete immediately).
       qc.invalidateQueries({ queryKey: ['xui', 'chains'] })
       let msg = 'Create failed'
       if (typeof err === 'object' && err !== null) {

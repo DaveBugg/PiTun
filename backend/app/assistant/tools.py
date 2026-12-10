@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlmodel import select
 
-from app.assistant import api_index
+from app.assistant import api_index, knowledge
 from app.assistant.executor import Executor, normalize_path, validate_step
 
 MAX_RESULT_CHARS = 9000
@@ -16,6 +16,7 @@ MAX_READ_CALLS = 8
 MAX_ACT_STEPS = 12
 
 TOOL_SPECS: List[dict] = [
+    knowledge.SPEC,
     {
         "name": "search",
         "description": (
@@ -254,6 +255,8 @@ async def run_tool(ctx: ToolContext, name: str, args: dict) -> tuple[str, bool, 
     if "_invalid_json" in args:
         return "Your tool arguments were not valid JSON. Send them again as a JSON object.", True, None
     try:
+        if name == "knowledge_base":
+            return json.dumps(knowledge.lookup(args), ensure_ascii=False), False, None
         if name == "search":
             return api_index.search(str(args.get("query") or ""), int(args.get("k") or 8)), False, None
 

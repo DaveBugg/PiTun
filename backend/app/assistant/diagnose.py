@@ -3,6 +3,7 @@ health, the active node, the device's routing state and where traffic to a
 site goes, and hands the findings to the model to explain."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import List
 
 from app.assistant.tools import find_devices
@@ -11,7 +12,8 @@ DIAGNOSE_SPEC = {
     "name": "diagnose",
     "description": (
         "Read-only checks for 'X does not work': box health (gateway, DNS, internet direct and via "
-        "the proxy, xray, nftables), the active node, the device's routing (policy, rules on its IP) "
+        "the proxy, xray, nftables), the last hour of CPU and memory measurements, the active node, "
+        "the device's routing (policy, rules on its IP) "
         "and, for a site, which DNS and routing rule match and whether it connects. Changes nothing. "
         "Explain the findings to the user and propose a fix (as a plan) if one is clear."),
     "parameters": {"type": "object", "properties": {
@@ -25,10 +27,30 @@ def _brief_check(c: dict) -> dict:
     return {k: c.get(k) for k in ("name", "status", "ok", "message", "detail", "latency_ms") if c.get(k) is not None}
 
 
+async def recent_resources(session) -> dict:
+    """Summarize existing local measurements only when the user requests diagnosis."""
+    from app.models import SystemMetric
+    from sqlmodel import col, select
+    now = datetime.now(timezone.utc)
+    samples = (await session.exec(select(SystemMetric).where(
+        SystemMetric.ts >= now - timedelta(hours=1), SystemMetric.ts <= now)
+        .order_by(col(SystemMetric.ts).desc()).limit(65))).all()
+    result: dict = {"window_minutes": 60, "samples": len(samples)}
+    if samples:
+        ram = [m.ram_used_mb / m.ram_total_mb * 100 for m in samples if m.ram_total_mb > 0]
+        result.update({
+            "latest_utc": samples[0].ts.replace(tzinfo=timezone.utc).isoformat(),
+            "cpu_peak_pct": max(m.cpu_percent for m in samples),
+            "cpu_avg_pct": round(sum(m.cpu_percent for m in samples) / len(samples), 1),
+            "ram_peak_pct": round(max(ram), 1) if ram else None,
+        })
+    return result
+
+
 async def diagnose(session, args: dict, executor) -> dict:
     from app.models import Device, Node, RoutingRule
     from sqlmodel import select
-    out: dict = {"findings": []}
+    out: dict = {"findings": [], "recent_resources": await recent_resources(session)}
     problems: List[str] = out["findings"]
 
     hc = await executor.call("GET", "/diagnostics/health-checks")

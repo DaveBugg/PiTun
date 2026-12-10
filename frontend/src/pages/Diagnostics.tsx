@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import { ProcessesCard } from '@/components/ProcessesCard'
 
 // ── Health Checks Section ───────────────────────────────────────────────────
@@ -528,9 +529,13 @@ function RouteExplainer() {
 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-4">
-      <div className="flex items-center gap-2 mb-1">
+      <div className="flex flex-wrap items-center gap-2 mb-1">
         <Search className="h-4 w-4 text-brand-400" />
         <h2 className="text-sm font-semibold text-gray-100">{t('Route Explainer', 'Разбор маршрута')}</h2>
+        {target.trim() && <AskAssistant prompt={t(
+          `Diagnose the route and DNS for ${target.trim()}${fromMac ? ' on device ' + fromMac : ''}. Explain the matching rules.`,
+          `Проверь маршрут и DNS для ${target.trim()}${fromMac ? ' на устройстве ' + fromMac : ''}. Объясни сработавшие правила.`,
+        )} />}
       </div>
       <p className="text-xs text-gray-500 mb-3">
         {t(

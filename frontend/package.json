@@ -1,7 +1,7 @@
 {
   "name": "pitun-frontend",
   "private": true,
-  "version": "1.8.1",
+  "version": "1.8.2",
   "license": "BSD-3-Clause",
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "test": "vitest",
     "test:ci": "vitest --run",
+    "kb:sync": "vitest run --mode kb-sync src/pages/KnowledgeBase.test.tsx",
     "coverage": "vitest --run --coverage"
   },
   "dependencies": {

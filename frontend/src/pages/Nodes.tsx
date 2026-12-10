@@ -1,4 +1,5 @@
 import { useT } from '@/hooks/useT'
+import { AskAssistant } from '@/components/AskAssistant'
 import * as React from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, Activity, Search, GripVertical, FileDown, FileUp, Pin, ArrowDownNarrowWide, ArrowUpNarrowWide, Timer } from 'lucide-react'
@@ -156,10 +157,10 @@ export function Nodes() {
   // un-reorderable even when the user had narrowed the view to 20 of
   // them via filters.
   const canDrag = nodes.length >= 2 && nodes.length <= 100
-  // Keep the unbounded list around for the chain-via dropdown in
-  // NodeForm — that needs to reference Nodes on other pages. The
-  // reorder handler no longer relies on it (uses visible subset).
-  const { data: allNodesForReorder = [] } = useNodes()
+  // Only the editors need nodes outside the visible page.
+  const { data: editorNodes = [] } = useNodes(undefined, {
+    enabled: modal === 'add' || modal === 'edit' || showAutocheck,
+  })
 
   const { data: status } = useSystemStatus()
   // Active node — fetched independently so it survives pagination
@@ -301,6 +302,10 @@ export function Nodes() {
       <div className="flex items-start justify-between flex-wrap gap-3">
         <h1 className="text-xl font-bold text-gray-100">{t('Nodes', 'Ноды')}</h1>
         <div className="flex items-center gap-2 flex-wrap">
+          <AskAssistant prompt={t(
+            'Compare reachable nodes using the latest available latency and speed measurements. Explain any missing data. Do not switch nodes.',
+            'Сравни доступные ноды по последним замерам задержки и скорости. Укажи, каких данных не хватает. Не переключай ноду.',
+          )} />
           <button
             onClick={runTestAll}
             disabled={checkAll.isPending}
@@ -578,7 +583,7 @@ export function Nodes() {
             // Pass the unbounded list so the chain-via dropdown can
             // reference Nodes on other pages. The 1k-row query is
             // cached at the page level (refetched once per minute).
-            nodes={allNodesForReorder}
+            nodes={editorNodes}
           />
         </Modal>
       )}
@@ -597,7 +602,7 @@ export function Nodes() {
 
       {/* Auto-checks config */}
       {showAutocheck && (
-        <AutoCheckModal nodes={allNodesForReorder} onClose={() => setShowAutocheck(false)} />
+        <AutoCheckModal nodes={editorNodes} onClose={() => setShowAutocheck(false)} />
       )}
     </div>
   )

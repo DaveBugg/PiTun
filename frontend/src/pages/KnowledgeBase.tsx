@@ -1,7 +1,8 @@
-import { useState, useRef, useCallback } from 'react'
-import { BookOpen, ChevronDown } from 'lucide-react'
+import { Children, isValidElement, useState, useRef, useCallback, useEffect, useMemo } from 'react'
+import { BookOpen, ChevronDown, Search } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAppStore } from '@/store'
+import { AskAssistant } from '@/components/AskAssistant'
 
 type Lang = 'en' | 'ru'
 
@@ -23,8 +24,9 @@ function Section({
   onToggle: () => void
 }) {
   return (
-    <div id={id} className="rounded-xl border border-gray-800 bg-gray-900">
+    <div id={id} className="scroll-mt-4 rounded-xl border border-gray-800 bg-gray-900">
       <button
+        aria-expanded={open}
         onClick={onToggle}
         className="w-full flex items-center justify-between p-4 text-left"
       >
@@ -37,7 +39,7 @@ function Section({
         />
       </button>
       {open && (
-        <div className="px-4 pb-4 text-sm text-gray-300 leading-relaxed space-y-3">
+        <div className="overflow-x-auto break-words px-4 pb-4 text-sm text-gray-300 leading-relaxed space-y-3">
           {children}
         </div>
       )}
@@ -75,77 +77,245 @@ function Ul({ children }: { children: React.ReactNode }) {
 
 interface SectionDef {
   id: string
+  keywords?: string
   title: Record<Lang, string>
   content: Record<Lang, React.ReactNode>
 }
 
-const SECTIONS: SectionDef[] = [
-  /* 1. Getting Started */
+export const SECTIONS: SectionDef[] = [
   {
     id: 'getting-started',
-    title: { en: 'Getting Started', ru: 'Начало работы' },
+    title: { en: 'Getting started', ru: 'Начало работы' },
+    keywords: 'первоначальная настройка мастер настройки сети пропустить первый запуск PiTun IP LAN CIDR Router IP сеть адрес маска first setup wizard subnet',
     content: {
-      en: (
-        <>
-          <P>
-            <B>PiTun</B> is a self-hosted transparent proxy manager for Raspberry Pi 4/5.
-            It sits on your LAN alongside the router, intercepts traffic from devices that set
-            their gateway to the RPi, and routes it through VPN nodes (xray-core) based on
-            configurable rules.
-          </P>
-          <Code>{`Devices (gateway=192.168.1.100)
-  |
-RPi4 (192.168.1.100)
-  |
-nftables TPROXY -> xray-core -> routing rules
-  |                               |
-  |- geoip:ru, bypass -> direct -> router -> internet
-  |- geosite:ads      -> block
-  '- everything else  -> VLESS/VMess/Trojan -> VPN server -> internet`}</Code>
-          <Ul>
-            <li>No client-side configuration needed — devices just change their gateway IP</li>
-            <li>IoT, phones, consoles, PCs — everything works transparently</li>
-            <li>Three simultaneous proxy endpoints: TPROXY, SOCKS5, HTTP</li>
-            <li>Default credentials: <code className="text-gray-200">admin / password</code> — change after first login</li>
-          </Ul>
-        </>
-      ),
-      ru: (
-        <>
-          <P>
-            <B>PiTun</B> — self-hosted менеджер прозрачного прокси для Raspberry Pi 4/5.
-            Устанавливается в локальную сеть рядом с роутером, перехватывает трафик устройств,
-            у которых шлюз указан на RPi, и маршрутизирует его через VPN-ноды (xray-core)
-            по настраиваемым правилам.
-          </P>
-          <Code>{`Устройства (шлюз=192.168.1.100)
-  |
-RPi4 (192.168.1.100)
-  |
-nftables TPROXY -> xray-core -> правила маршрутизации
-  |                               |
-  |- geoip:ru, bypass -> напрямую -> роутер -> интернет
-  |- geosite:ads      -> блок
-  '- всё остальное    -> VLESS/VMess/Trojan -> VPN сервер -> интернет`}</Code>
-          <Ul>
-            <li>Не нужно настраивать клиенты — устройства просто меняют шлюз</li>
-            <li>IoT, телефоны, консоли, ПК — всё работает прозрачно</li>
-            <li>Три одновременных прокси-эндпоинта: TPROXY, SOCKS5, HTTP</li>
-            <li>Логин по умолчанию: <code className="text-gray-200">admin / password</code> — смените после первого входа</li>
-          </Ul>
-        </>
-      ),
+      en: <>
+        <P>Connect from your local network. Find the box in your router’s client list, open its LAN address and change the initial password. Save your current network settings before changing anything.</P>
+        <P><B>Network setup wizard.</B> Open Settings → General → Network setup wizard. Choose a mode, check the detected ports and review any warnings before saving. “Skip setup” dismisses the automatic prompt in this browser. You can reopen it from Settings. For an existing bridge or Wi-Fi configuration use Router.</P>
+        <P><B>Who will manage the network?</B> Choose the guide that fits your wiring.</P>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#router-setup">
+            <P><B>Keep my existing router</B></P>
+            <P>One port is enough. Select which devices use PiTun as their gateway.</P>
+            <span className="text-brand-400">Set up Gateway →</span>
+          </a>
+          <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#gateway-router">
+            <P><B>Use PiTun as my router</B></P>
+            <P>PiTun manages the internet connection and the LAN. You need at least two ports.</P>
+            <span className="text-brand-400">Set up Router mode →</span>
+          </a>
+        </div>
+        <P><B>Check Settings → General → Network.</B> These examples assume an existing home router. Use the actual addresses from your network.</P>
+        <Ul>
+          <li><B>PiTun IP</B> (192.168.50.10) is the box’s LAN address. It is read-only. Check the selected interface if the address looks wrong.</li>
+          <li><B>LAN CIDR</B> (192.168.50.0/24) describes the whole network. Here the mask is 255.255.255.0. Use the network address with its prefix.</li>
+          <li><B>Router IP</B> (192.168.50.1) identifies the existing router for reference. Check the actual route under <B>Default gateway</B> below. Editing Router IP does not change it. In Router mode configure the uplink under WAN.</li>
+        </Ul>
+        <P>To use a proxy, add a node or subscription, select a working node and check Diagnostics. For a single app, you can configure its SOCKS5 or HTTP proxy and leave the network unchanged.</P>
+      </>,
+      ru: <>
+        <P>Подключитесь к домашней сети. Найдите коробку в списке клиентов роутера, откройте её локальный адрес в браузере и смените начальный пароль. Сохраните текущие настройки сети, чтобы их можно было вернуть.</P>
+        <P><B>Мастер настройки сети.</B> Откройте «Настройки» → «Основные» → «Мастер настройки сети». Выберите схему и проверьте найденные порты и предупреждения до сохранения. Кнопка «Пропустить мастер» отключит автозапуск в этом браузере. Вручную мастер можно открыть снова. Для действующего моста и Wi-Fi используйте страницу «Роутер».</P>
+        <P><B>Кто будет управлять сетью?</B> Откройте инструкцию для вашей схемы.</P>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#router-setup">
+            <P><B>Оставляю основной роутер</B></P>
+            <P>Достаточно одного порта. Вы выбираете устройства, которые пойдут через PiTun.</P>
+            <span className="text-brand-400">Настроить шлюз →</span>
+          </a>
+          <a className="rounded-lg border border-gray-700 p-3 hover:border-brand-500" href="#gateway-router">
+            <P><B>PiTun станет основным роутером</B></P>
+            <P>Коробка управляет подключением к интернету и домашней сетью. Нужно минимум два порта.</P>
+            <span className="text-brand-400">Настроить режим роутера →</span>
+          </a>
+        </div>
+        <P><B>Проверьте «Настройки» → «Основные» → «Сеть».</B> Ниже пример для сети с домашним роутером. Подставьте свои адреса.</P>
+        <Ul>
+          <li><B>PiTun IP</B> (192.168.50.10) — адрес коробки в локальной сети. Поле только для чтения. Если адрес неожиданный, проверьте выбранный интерфейс.</li>
+          <li><B>LAN CIDR</B> (192.168.50.0/24) — адрес всей сети с длиной префикса. Здесь маска 255.255.255.0. Для коробки с адресом 192.168.50.10 и такой маской сеть начинается с 192.168.50.0.</li>
+          <li><B>Router IP</B> (192.168.50.1) — справочный адрес основного роутера. Фактический шлюз коробки виден ниже в <B>Default gateway</B>. Изменение Router IP его не меняет. В режиме роутера подключение к провайдеру настраивается в WAN.</li>
+        </Ul>
+        <P>Для работы через прокси добавьте ноду или подписку, выберите рабочую ноду и откройте «Диагностику». Если прокси нужен только одному приложению, можно указать в нём SOCKS5 или HTTP и оставить настройки сети как есть.</P>
+      </>,
     },
   },
-
-  /* 2. Network Modes */
+  {
+    id: 'router-setup',
+    title: { en: 'Gateway mode with an existing router', ru: 'Режим шлюза — что настроить на основном роутере' },
+    keywords: 'прокси с роутером основной роутер DHCP опция 3 опция 6 шлюз клиент gateway reservation main router',
+    content: {
+      en: <>
+        <P>Your router keeps providing DHCP and NAT. Connect PiTun to a LAN port on that router. Leave the router’s internet (WAN) settings in place.</P>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li><B>Keep the address stable.</B> Reserve the box’s IPv4 address by MAC in the router’s LAN/DHCP settings, or assign a free static address outside the dynamic pool. In this example the box is 192.168.50.10 and the router is 192.168.50.1.</li>
+          <li><B>Check the box.</B> Select Gateway on the Router page. In Settings → General → Network → Configure Gateway LAN, choose the port facing your devices. Verify PiTun IP and LAN CIDR (192.168.50.0/24) and save. This reads the port’s current address. It does not assign a new one.</li>
+          <li><B>Test one phone or PC.</B> Record its original settings. Use 192.168.50.10 as both IPv4 gateway and DNS. If manual setup requires an address, give the client its own unique address and the correct mask. Reconnect and check the panel, name resolution and a site that should use the proxy.</li>
+          <li><B>Avoid a loop.</B> The box’s own Default gateway must remain 192.168.50.1. A DHCP reservation fixes its IP only. Before changing the whole pool, exclude PiTun from the new gateway option or configure its network statically with the original gateway.</li>
+          <li><B>For more devices</B>, set the router’s LAN DHCP options for those clients. Set gateway (option 3) and DNS (option 6) to 192.168.50.10. Renew the leases or reconnect. Verify the values on a client. DNS alone does not route traffic. If the router cannot supply a different gateway, keep per-device settings.</li>
+        </ol>
+        <P><B>To undo</B>, restore the previous gateway and DNS on the router or the test device and renew the lease. Verify the internet works before disconnecting PiTun.</P>
+      </>,
+      ru: <>
+        <P>Домашний роутер продолжает выдавать адреса по DHCP и выполнять NAT. Подключите PiTun к его LAN-порту. Настройки интернета (WAN) на основном роутере оставьте как есть.</P>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li><B>Закрепите адрес.</B> В разделе LAN или DHCP роутера зарезервируйте IPv4 коробки по её MAC-адресу либо назначьте коробке свободный постоянный адрес вне диапазона выдачи. В примере PiTun — 192.168.50.10, роутер — 192.168.50.1.</li>
+          <li><B>Проверьте коробку.</B> На странице «Роутер» выберите «Шлюз». Откройте «Настройки» → «Основные» → «Сеть» → «Настроить LAN шлюза». Выберите порт со стороны клиентов, сверьте PiTun IP и LAN CIDR (192.168.50.0/24), сохраните. Эта кнопка берёт уже назначенный порту адрес.</li>
+          <li><B>Начните с одного телефона или ПК.</B> Запишите исходные настройки. Укажите 192.168.50.10 как шлюз IPv4 и DNS. Если нужен ручной ввод IP, выделите устройству собственный свободный адрес и укажите маску сети. Переподключитесь, проверьте доступ к панели и открытие по имени сайта, который должен идти через прокси.</li>
+          <li><B>Как избежать петли.</B> У самой коробки в Default gateway должен остаться 192.168.50.1. Резервирование по MAC закрепляет только IP. До изменения DHCP для всей сети сделайте исключение для коробки по шлюзу или настройте её сеть статически с исходным шлюзом.</li>
+          <li><B>Чтобы подключить другие устройства</B>, в настройках DHCP локальной сети роутера задайте для них шлюз (опция 3) и DNS (опция 6) равными 192.168.50.10. Обновите аренду DHCP или переподключитесь к сети. Проверьте полученные значения на клиенте. Одной смены DNS недостаточно. Если роутер не позволяет менять шлюз, оставьте ручную настройку на устройствах.</li>
+        </ol>
+        <P><B>Как вернуть всё обратно.</B> Восстановите прежние шлюз и DNS на роутере или тестовом устройстве, обновите аренду. Убедитесь, что интернет работает, прежде чем отключать PiTun.</P>
+      </>,
+    },
+  },
+  {
+    id: 'gateway-router',
+    title: { en: 'Router mode — PiTun as the main router', ru: 'Режим роутера — PiTun управляет сетью' },
+    keywords: 'WAN LAN DHCP PPPoE VLAN маршрутизатор провайдер два порта NAT роутера откат',
+    content: {
+      en: <>
+        <P>PiTun can connect to your provider, route traffic, perform NAT and supply LAN addresses. Make the change on site with a wired computer and a way to restore your original wiring.</P>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li><B>Prepare two separate ports.</B> WAN faces your provider, modem or upstream router. LAN faces your computer, switch or access point. If keeping an upstream router, use different subnets on WAN and LAN. Keep its DHCP server on the WAN side only.</li>
+          <li><B>Give the LAN port a stable IPv4 address</B> in the host operating system, for example 192.168.60.1/24. This is the panel address and client gateway. LAN CIDR does not assign an IP. To serve only wireless clients, add the radio to the LAN and enable Wi-Fi. With no Ethernet cable PiTun can start the bridge from a single static NetworkManager profile bound to the LAN port, with autoconnect enabled and no gateway.</li>
+          <li><B>Identify the sockets.</B> In Router, plug a powered device into a spare socket. The matching port card will briefly light up. Link speed is the negotiated Ethernet rate. Keep your management connection plugged in.</li>
+          <li><B>Check the active uplink.</B> If DHCP is selected but the host still has a static WAN profile, use “Prepare DHCP switch” and save from LAN. NetworkManager will request an address and PiTun will check the lease and route. Your old WAN address can stop working.</li>
+          <li><B>Open Router → Operating mode → Router.</B> Assign WAN and LAN. Under Uplink (WAN), select DHCP, static IP or PPPoE as specified by your provider. Set a VLAN tag only if required. For static WAN enter the assigned address, gateway and DNS.</li>
+          <li><B>Choose one DHCP server on the LAN.</B> Enable PiTun DHCP to give clients the box as gateway and DNS. Leave the range blank for automatic selection or choose free addresses in the LAN subnet. If reusing a Wi-Fi router on the LAN, put it in access point mode and turn off its DHCP server.</li>
+          <li><B>Save locally.</B> The change takes effect immediately. Reconnect the computer to LAN, renew its address and open the panel at the LAN IP. Check its gateway and DNS, WAN status and access to a website by name. Then click “Everything works — keep it” in the banner before time runs out.</li>
+        </ol>
+        <P><B>If access is lost</B>, leave the change unconfirmed. By default PiTun returns to Gateway mode after 180 seconds. This does not restore your previous router’s settings or cables. Reconnect the previous router and restore DHCP there if needed.</P>
+      </>,
+      ru: <>
+        <P>PiTun может сам подключаться к провайдеру, маршрутизировать трафик, выполнять NAT и выдавать адреса в домашней сети. Переключайте режим рядом с коробкой. Подготовьте компьютер с кабелем и запишите, как восстановить прежнее подключение.</P>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li><B>Разделите два порта.</B> К WAN подключите линию провайдера, модем или вышестоящий роутер. К LAN — компьютер, коммутатор или точку доступа. Если перед PiTun остаётся роутер, у WAN и LAN должны быть разные подсети. DHCP этого роутера должен оставаться со стороны WAN.</li>
+          <li><B>Задайте LAN-порту постоянный IPv4</B> в системе коробки, например 192.168.60.1/24. Это адрес панели и шлюз клиентов. Поле LAN CIDR не назначает IP. Если клиенты только беспроводные, добавьте адаптер Wi-Fi в LAN и включите точку доступа. Для запуска моста без кабеля нужен один статический профиль NetworkManager, привязанный к LAN-порту, с автоподключением и без шлюза.</li>
+          <li><B>Как найти разъём на корпусе.</B> Откройте «Роутер» и подключите включённое устройство к свободному разъёму. Карточка порта ненадолго подсветится. Скорость показывает соединение Ethernet с соседним устройством. Оставьте кабель управления подключённым.</li>
+          <li><B>Проверьте, что сейчас на WAN.</B> Если выбран DHCP, но система использует статический профиль, нажмите «Подготовить переход на DHCP» и сохраните настройки со стороны LAN. NetworkManager запросит адрес, PiTun проверит аренду и маршрут. Старый адрес WAN может перестать работать.</li>
+          <li><B>Откройте «Роутер» → «Режим работы» → «Роутер».</B> Назначьте WAN и LAN. В разделе «Аплинк (WAN)» выберите DHCP, статический IP или PPPoE по данным провайдера. Укажите VLAN, только если он требуется. Для статического WAN заполните выданные адрес, шлюз и DNS.</li>
+          <li><B>Оставьте в LAN один DHCP-сервер.</B> Включите «Раздавать адреса в LAN (DHCP)», чтобы клиенты получили PiTun как шлюз и DNS. Можно оставить диапазон пустым для автоматического выбора или задать свободные адреса своей подсети. Если старый роутер раздаёт Wi-Fi в LAN, переведите его в режим точки доступа и отключите на нём DHCP.</li>
+          <li><B>Сохраните изменения.</B> Сеть перестроится сразу. Переподключите компьютер к LAN, обновите его адрес, откройте панель по LAN-адресу PiTun. Проверьте шлюз и DNS клиента, состояние WAN и открытие сайта по имени. Если всё в порядке, нажмите «Всё работает — оставить» до конца отсчёта.</li>
+        </ol>
+        <P><B>Если пропал доступ</B>, оставьте изменение без подтверждения. По умолчанию через 180 секунд PiTun вернётся в режим шлюза. Настройки старого роутера и подключение кабелей придётся восстановить самостоятельно. При необходимости снова включите на нём DHCP.</P>
+      </>,
+    },
+  },
+  {
+    id: 'assistant',
+    title: { en: 'AI assistant and change plans', ru: 'AI-помощник и планы изменений' },
+    keywords: 'ИИ чат модель OpenAI OpenRouter Anthropic голос скриншот отмена откат',
+    content: {
+      en: <>
+        <P>Open <B>Settings → AI assistant</B>. Choose a provider or a local compatible server, select a model, check its connection and enable the assistant. Set a monthly token budget and decide whether requests should use the active node or go direct.</P>
+        <P>Ask about a setting or attach a cropped screenshot. The assistant can consult this manual, check connectivity and suggest a plan. Web search is optional. Screenshots and voice may be sent to your selected provider. Remove secrets before sharing anything.</P>
+        <P>Read the proposed actions and targets, then approve or reject. Watch the results and verify connectivity. Undo covers only the steps listed as reversible. Enter credentials in the appropriate settings form.</P>
+      </>,
+      ru: <>
+        <P>Откройте <B>Настройки → AI-помощник</B>. Выберите провайдера или совместимый локальный сервер, укажите модель, проверьте подключение и включите помощника. Задайте месячный лимит токенов и выберите выход через активную ноду или напрямую.</P>
+        <P>Спросите о настройке или приложите фрагмент экрана. Помощник может читать эту справку, проводить диагностику и предлагать план. Поиск в интернете можно отключить. Скриншоты и голос могут передаваться выбранному провайдеру. Уберите секреты до отправки.</P>
+        <P>Проверьте действия и список затронутых объектов. Подтвердите или отклоните план. После выполнения проверьте связь. Отмена доступна только для обратимых шагов. Пароли вводите в соответствующих формах настроек.</P>
+      </>,
+    },
+  },
+  {
+    id: 'mcp',
+    title: { en: 'MCP server and access tokens', ru: 'Сервер MCP и токены доступа' },
+    keywords: 'внешний агент read plan token отозвать подключение api mcp',
+    content: {
+      en: <>
+        <P>In Settings → AI assistant → MCP enable the server and create a separate token for each client. The internal model can stay off. Start with <B>Read</B> for documentation, state and diagnostics. <B>Plan</B> also allows proposals for approval in PiTun.</P>
+        <P>Use Streamable HTTP at <code>https://box.example.test/api/mcp</code> with your trusted panel address. Set the token as a Bearer credential in the client. Copy it once to secure storage. Never paste it into chat or a URL.</P>
+        <P>Revoke a lost token immediately. Its pending plans are rejected. Revoking a token does not undo actions already started. Do not expose the panel to the internet to connect a client.</P>
+      </>,
+      ru: <>
+        <P>В разделе «Настройки → AI-помощник → MCP» включите сервер и создайте отдельный токен для каждого клиента. Встроенную модель можно оставить выключенной. Для справки, чтения состояния и диагностики достаточно <B>Read</B>. С правом <B>Plan</B> клиент также предлагает изменения на подтверждение в PiTun.</P>
+        <P>Выберите Streamable HTTP. В адресе <code>https://box.example.test/api/mcp</code> замените имя на доверенный адрес панели. Укажите токен в поле авторизации Bearer клиента. Сохраните его при выдаче в безопасном месте. Не вставляйте токен в чат или URL.</P>
+        <P>При потере токена сразу отзовите его. Планы в ожидании будут отклонены. Уже начатые операции отзыв не отменяет. Для подключения клиента не публикуйте панель в интернете.</P>
+      </>,
+    },
+  },
+  {
+    id: 'group',
+    title: { en: "PiTun's Group · setup and invitations", ru: "PiTun's Group · создание группы и приглашения" },
+    keywords: 'VPS контроллер коробки приглашение присоединиться администратор WireGuard WG WSS',
+    content: {
+      en: <>
+        <P>Under Devices open <B>PiTun's Group</B>. To create a group, add or select a Debian or Ubuntu VPS, verify its SSH host key with a trusted source and run the server check. An existing installation cannot be overwritten.</P>
+        <P>Enter the controller host, a unique zone such as <code>panels.home.arpa</code>, a box name and an unused tunnel subnet. Allow the chosen ports at the hosting provider. Defaults are TCP 9443 for the controller and WSS, UDP 51820 for WireGuard and TCP 19443 for panel TLS. Keep SSH access.</P>
+        <P>Once deployed, an administrator creates a single-use invitation. Transfer it securely and import it on the next box. The boxes connect outbound, normally via WireGuard with WSS as fallback. Each group has separate roles and must retain an administrator.</P>
+      </>,
+      ru: <>
+        <P>Под пунктом «Устройства» откройте <B>PiTun's Group</B>. Для новой группы добавьте или выберите VPS с Debian или Ubuntu. Сверьте отпечаток ключа SSH с доверенным источником и проверьте сервер. Поверх установленной группы развёртывание заблокировано.</P>
+        <P>Укажите адрес контроллера, уникальную зону, например <code>panels.home.arpa</code>, имя коробки и свободную подсеть туннеля. Откройте у хостера выбранные порты. По умолчанию TCP 9443 обслуживает контроллер и WSS, UDP 51820 — WireGuard, TCP 19443 — TLS панели. Сохраните доступ по SSH.</P>
+        <P>После развёртывания администратор создаёт одноразовое приглашение. Передайте файл безопасно и импортируйте на следующей коробке. Коробки сами подключаются по WireGuard, резервный канал работает по WSS. У каждой группы свои роли. Последнего администратора понизить нельзя.</P>
+      </>,
+    },
+  },
+  {
+    id: 'browser-access',
+    title: { en: 'Group · open a panel in a browser', ru: 'Группа · доступ браузера и сертификаты панелей' },
+    keywords: 'p12 pfx CA TLS сертификат браузер телефон открыть панель NET ERR CERT AUTHORITY INVALID DNS',
+    content: {
+      en: <>
+        <P><B>1. Grant access.</B> In the group, select Browser access, name the client device and select the allowed boxes. Download the password-protected .p12 file once and import it as a personal certificate on that device. One credential covers the selected boxes.</P>
+        <P><B>2. Trust the destination.</B> For each box, obtain its public panel CA over a trusted connection and verify it before installing as a trusted root. A CA alone grants no access. Never share a private key with the relay.</P>
+        <P><B>3. Open the panel.</B> Use PiTun DNS. The box adds the group zone at setup and enrollment. Overlapping zones are rejected. If using another resolver, forward just this zone to PiTun. Check any private DNS override on the phone.</P>
+        <P>Open the panel, select the client certificate if prompted and sign in as usual. If trust fails, verify the hostname and CA. Do not bypass warnings. Revoke a lost device to close its affected connections.</P>
+      </>,
+      ru: <>
+        <P><B>1. Выдайте доступ.</B> В группе откройте «Доступ браузера». Назовите устройство и отметьте разрешённые коробки. Скачайте защищённый паролем файл .p12 и установите его в личные сертификаты на этом устройстве. Один файл подходит для выбранных коробок.</P>
+        <P><B>2. Подтвердите подлинность панели.</B> Для каждой коробки отдельно получите её публичный CA по доверенному каналу, проверьте его и установите в доверенные корневые. Сам CA не даёт прав доступа. Закрытые ключи на VPS передавать не нужно.</P>
+        <P><B>3. Откройте панель.</B> Используйте DNS PiTun. При создании группы и вступлении коробка настраивает зону автоматически. Пересекающиеся зоны запрещены. Если DNS обслуживает другая коробка, направьте запросы этой зоны на PiTun группы. На телефоне проверьте частный DNS.</P>
+        <P>Нажмите «Открыть панель», при запросе выберите личный сертификат и войдите обычным способом. При предупреждении проверьте имя и CA. Не обходите предупреждение. При потере устройства отзовите доступ, чтобы закрыть его соединения.</P>
+      </>,
+    },
+  },
+  {
+    id: 'diagnostics',
+    title: { en: 'Diagnostics · why a site will not load', ru: 'Диагностика · почему сайт не открывается' },
+    keywords: 'интернет ошибка диагностика ошибки логи трафик DNS маршрут диагностику сайт troubleshooting internet logs',
+    content: {
+      en: <>
+        <P>Check the gateway, DNS, direct and proxy connectivity in Diagnostics. If only one device fails, check its IP, routing policy and rule set. If one site fails, explain the route for the domain and device. Check the matched DNS and routing rules, then the selected node.</P>
+        <P>Compare the time of the error with recent resource readings and logs. A missing measurement is not a successful check. Ask the assistant to diagnose the device and site together before changing rules.</P>
+      </>,
+      ru: <>
+        <P>В «Диагностике» проверьте шлюз, DNS и выход в интернет напрямую и через прокси. Если проблема у одного устройства, проверьте его IP, политику и набор правил. Если не работает один сайт, проверьте маршрут домена для этого устройства. Посмотрите, какое правило DNS и маршрутизации сработало и какая нода выбрана.</P>
+        <P>Сопоставьте время сбоя с графиками ресурсов и журналом ошибок. Отсутствие замера не означает, что проверка прошла успешно. Перед изменением правил попросите помощника проверить устройство и сайт вместе.</P>
+      </>,
+    },
+  },
+  {
+    id: 'proxy-endpoints',
+    title: { en: 'Additional SOCKS5 endpoints', ru: 'Дополнительные порты SOCKS5' },
+    keywords: 'proxy endpoints dashboard порт прокси балансировщик',
+    content: {
+      en: <P>Open Proxy Endpoints on the dashboard for an application that needs its own route. Add a listener, choose a node or balancer, check the port and select global or routing-set mode. Enter the box LAN address and this port in the application. Up to nine additional listeners run independently. Keep them private to the LAN.</P>,
+      ru: <P>Если приложению нужен отдельный маршрут, откройте блок прокси на главной странице. Добавьте порт, выберите ноду или балансировщик, проверьте номер порта и выберите глобальный режим или набор правил. Укажите в приложении LAN-адрес коробки и этот порт. Поддерживается до девяти дополнительных независимых портов. Ограничьте доступ локальной сетью.</P>,
+    },
+  },
+  {
+    id: 'nodes',
+    title: { en: 'Add a node and check it', ru: 'Как добавить и проверить ноду' },
+    keywords: 'ноды импорт node import uri подписку активная выбор',
+    content: {
+      en: <>
+        <P>Go to Nodes. Add a single connection manually, use Import for a link or file, or add a provider feed under Subscriptions. Keep the source link private. A subscription may refresh or replace its nodes later.</P>
+        <P>Check availability and latency. If a node is missing, clear the search and “Hide unreachable” filter. Select a reachable active node and test a site through the proxy. In Rules mode a device policy, routing set or site rule can select another path. Check Diagnostics → Route Explainer before changing a rule.</P>
+      </>,
+      ru: <>
+        <P>Откройте «Ноды». Добавьте одно подключение вручную, нажмите «Импорт» для ссылки или файла либо добавьте источник на странице «Подписки». Не публикуйте ссылку. При обновлении подписка может заменить свои ноды.</P>
+        <P>Проверьте доступность и задержку. Если нода пропала, сбросьте поиск и фильтр недоступных нод. Выберите рабочую ноду как активную и проверьте сайт через прокси. В режиме правил для устройства или сайта может действовать другой маршрут. Сначала откройте «Диагностика → Разбор маршрута».</P>
+      </>,
+    },
+  },
   {
     id: 'network-modes',
-    title: { en: 'Network Modes', ru: 'Сетевые режимы' },
+    title: { en: 'Traffic interception modes', ru: 'Режимы перехвата трафика' },
     content: {
       en: (
         <>
-          <P>PiTun supports three inbound (network) modes for intercepting traffic:</P>
+          <P>Gateway and Router determine who manages the network. TPROXY, TUN and Both determine how PiTun intercepts traffic that reaches the box.</P>
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-gray-800 text-left text-gray-500">
@@ -155,14 +325,14 @@ nftables TPROXY -> xray-core -> правила маршрутизации
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800/50">
-              <tr><td className="py-2 pr-4 text-gray-200">TPROXY</td><td className="py-2 pr-4">nftables + dokodemo-door. Kernel-level transparent proxy.</td><td className="py-2">Default, recommended. Devices set gateway=RPi.</td></tr>
-              <tr><td className="py-2 pr-4 text-gray-200">TUN</td><td className="py-2 pr-4">Virtual tun0 interface. xray routes traffic internally.</td><td className="py-2">When TPROXY unavailable. Requires xray-core &ge; 1.8.</td></tr>
+              <tr><td className="py-2 pr-4 text-gray-200">TPROXY</td><td className="py-2 pr-4">nftables + dokodemo-door. Kernel-level transparent proxy.</td><td className="py-2">Default for transparent proxying.</td></tr>
+              <tr><td className="py-2 pr-4 text-gray-200">TUN</td><td className="py-2 pr-4">Virtual tun0 interface. xray routes traffic internally.</td><td className="py-2">Check TUN support in the installed core first.</td></tr>
               <tr><td className="py-2 pr-4 text-gray-200">Both</td><td className="py-2 pr-4">TPROXY + TUN simultaneously.</td><td className="py-2">Rarely needed, specific compatibility scenarios.</td></tr>
             </tbody>
           </table>
-          <P>Additionally, two explicit proxy inbounds run on the LAN:</P>
+          <P>For individual apps, use the PiTun LAN address. Check the current ports in Settings. The defaults are shown below.</P>
           <Ul>
-            <li><B>SOCKS5 :1080</B> — configure in browser/app proxy settings, host = RPi IP</li>
+            <li><B>SOCKS5 :1080</B> — configure in browser/app proxy settings, host = PiTun IP</li>
             <li><B>HTTP :8080</B> — for apps that only support HTTP proxy</li>
           </Ul>
           <P>All three inbounds (TPROXY/TUN + SOCKS5 + HTTP) share the same outbound nodes and routing rules.</P>
@@ -170,7 +340,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ),
       ru: (
         <>
-          <P>PiTun поддерживает три входящих (сетевых) режима перехвата трафика:</P>
+          <P>«Шлюз» и «Роутер» определяют, кто управляет сетью. TPROXY, TUN и Both определяют, как PiTun перехватывает поступивший на коробку трафик.</P>
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-gray-800 text-left text-gray-500">
@@ -180,14 +350,14 @@ nftables TPROXY -> xray-core -> правила маршрутизации
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800/50">
-              <tr><td className="py-2 pr-4 text-gray-200">TPROXY</td><td className="py-2 pr-4">nftables + dokodemo-door. Прозрачный прокси на уровне ядра.</td><td className="py-2">По умолчанию. Устройства ставят шлюз=RPi.</td></tr>
-              <tr><td className="py-2 pr-4 text-gray-200">TUN</td><td className="py-2 pr-4">Виртуальный интерфейс tun0. xray маршрутизирует трафик.</td><td className="py-2">Когда TPROXY недоступен. Требуется xray &ge; 1.8.</td></tr>
+              <tr><td className="py-2 pr-4 text-gray-200">TPROXY</td><td className="py-2 pr-4">nftables + dokodemo-door. Прозрачный прокси на уровне ядра.</td><td className="py-2">По умолчанию для прозрачного прокси.</td></tr>
+              <tr><td className="py-2 pr-4 text-gray-200">TUN</td><td className="py-2 pr-4">Виртуальный интерфейс tun0. xray маршрутизирует трафик.</td><td className="py-2">Сначала проверьте поддержку TUN в установленном ядре.</td></tr>
               <tr><td className="py-2 pr-4 text-gray-200">Both</td><td className="py-2 pr-4">TPROXY + TUN одновременно.</td><td className="py-2">Редко нужно, для специфических сценариев.</td></tr>
             </tbody>
           </table>
-          <P>Дополнительно на LAN работают два явных прокси:</P>
+          <P>Для отдельных приложений укажите LAN-адрес PiTun. Сверьте порты в настройках. Ниже приведены значения по умолчанию.</P>
           <Ul>
-            <li><B>SOCKS5 :1080</B> — настройте в браузере/приложении, хост = IP RPi</li>
+            <li><B>SOCKS5 :1080</B> — настройте в браузере/приложении, хост = PiTun IP</li>
             <li><B>HTTP :8080</B> — для приложений без поддержки SOCKS5</li>
           </Ul>
           <P>Все три входа (TPROXY/TUN + SOCKS5 + HTTP) используют общие исходящие ноды и правила маршрутизации.</P>
@@ -539,7 +709,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
           <P>PiTun manages DNS through xray's built-in DNS module. DNS queries from LAN devices flow through xray, which resolves them using configurable servers and per-domain rules.</P>
           <P><B>Server types:</B></P>
           <Ul>
-            <li><B>Plain</B> — standard UDP DNS (e.g. <code className="text-gray-400">8.8.8.8</code>)</li>
+            <li><B>Plain</B> — ordinary UDP DNS. Enter the resolver address supplied by your network administrator.</li>
             <li><B>DoH</B> — DNS over HTTPS (e.g. <code className="text-gray-400">https://dns.google/dns-query</code>)</li>
             <li><B>DoT</B> — labelled "DNS-over-TCP (not encrypted)" in the UI. xray-core doesn't support native DoT (see <a href="https://github.com/XTLS/Xray-core/issues/786" className="text-brand-400 underline">issue #786</a>), so this mode falls back to plaintext DNS-over-TCP on port 53 (<code className="text-gray-400">tcp://host:53</code>). Use DoH if you need encryption.</li>
           </Ul>
@@ -549,7 +719,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
             <li><code className="text-gray-400">domain:ru</code> — the .ru TLD and all subdomains (note: <code className="text-gray-400">domain:.ru</code> with a leading dot is invalid in xray)</li>
             <li><code className="text-gray-400">geosite:category-ads</code> — a geo category</li>
           </Ul>
-          <P><B>Disable DNS fallback (recommended ON):</B> When ON, each DNS server is used strictly for its configured domains — rule-specific servers are never queried for unmatched domains. When OFF, all servers are queried simultaneously for every domain, so rule-specific servers (e.g. 94.140.14.14 for a YouTube rule) will appear in the query log for unrelated domains too.</P>
+          <P><B>Disable DNS fallback</B> to keep rule-specific resolvers limited to matching domains. Otherwise unrelated lookups can reach them. For private group domains, use the local PiTun DNS server and check whether the client overrides it.</P>
           <P><B>Bypass CN/RU DNS:</B> Routes .cn/.ru TLD domains through the plain Primary/Secondary servers, bypassing DoH/DoT, to reduce latency for local domains. Internally uses <code className="text-gray-400">domain:cn</code> / <code className="text-gray-400">domain:ru</code> matching.</P>
           <P><B>FakeDNS:</B> Returns synthetic IPs to capture the real domain name before routing. Required for accurate domain-based routing when traffic arrives as raw IP addresses.</P>
           <P><B>DNS sniffing:</B> Extracts the real domain from TLS SNI / HTTP Host headers to improve routing accuracy without FakeDNS.</P>
@@ -562,7 +732,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
           <P>PiTun управляет DNS через встроенный DNS-модуль xray. DNS-запросы устройств в LAN идут через xray, который резолвит их через настраиваемые серверы и правила per-domain.</P>
           <P><B>Типы серверов:</B></P>
           <Ul>
-            <li><B>Plain</B> — обычный UDP DNS (напр. <code className="text-gray-400">8.8.8.8</code>)</li>
+            <li><B>Plain</B> — обычный DNS по UDP. Введите адрес DNS-сервера вашей сети.</li>
             <li><B>DoH</B> — DNS over HTTPS (напр. <code className="text-gray-400">https://dns.google/dns-query</code>)</li>
             <li><B>DoT</B> — в UI помечен как «DNS-over-TCP (not encrypted)». xray-core не поддерживает нативный DoT (см. <a href="https://github.com/XTLS/Xray-core/issues/786" className="text-brand-400 underline">issue #786</a>), поэтому режим падает до plaintext DNS-over-TCP на порту 53 (<code className="text-gray-400">tcp://host:53</code>). Для шифрования используй DoH.</li>
           </Ul>
@@ -572,7 +742,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
             <li><code className="text-gray-400">domain:ru</code> — домены .ru и все поддомены (важно: <code className="text-gray-400">domain:.ru</code> с точкой — неверный синтаксис в xray)</li>
             <li><code className="text-gray-400">geosite:category-ads</code> — geo-категория</li>
           </Ul>
-          <P><B>Отключить DNS fallback (рекомендуется включить):</B> При включении каждый DNS-сервер используется строго для своих доменов — rule-specific серверы не запрашиваются для остальных доменов. При выключении все серверы опрашиваются одновременно для каждого домена, и специфические серверы (напр. 94.140.14.14 для YouTube) будут появляться в логе для несвязанных доменов.</P>
+          <P><B>Отключить DNS fallback</B> ограничивает использование специальных DNS-серверов доменами из их правил. Иначе сервер может получить запросы для других доменов. Для внутренних имён группы используйте локальный DNS PiTun и проверьте, не переопределяет ли его клиент.</P>
           <P><B>Bypass CN/RU DNS:</B> Домены .cn/.ru резолвятся через Plain-серверы (Primary/Secondary), минуя DoH/DoT, для снижения задержки. Внутри используется синтаксис <code className="text-gray-400">domain:cn</code> / <code className="text-gray-400">domain:ru</code>.</P>
           <P><B>FakeDNS:</B> Возвращает синтетические IP для захвата реального доменного имени до маршрутизации. Необходим для точной маршрутизации по домену когда трафик поступает как «голые» IP-адреса.</P>
           <P><B>DNS sniffing:</B> Извлекает домен из TLS SNI / HTTP Host заголовков для улучшения точности маршрутизации без FakeDNS.</P>
@@ -585,12 +755,27 @@ nftables TPROXY -> xray-core -> правила маршрутизации
 
   /* 6b. Host Network (gateway / DNS / self-loop) */
   {
+    id: 'domain-stats',
+    title: { en: 'Domain statistics and privacy', ru: 'Статистика доменов и приватность' },
+    keywords: 'история запросов посещений domains lookup history',
+    content: {
+      en: <>
+        <P>Domain collection is optional. Enable it on the Domains page and set limits for retention and the number of records. The table shows query counts and the most recent lookup. A DNS request does not prove that a page was visited.</P>
+        <P>If the table stays empty, check whether clients use PiTun DNS. Xray records DNS queries at info or debug level. Detailed logs can reveal browsing activity. Limit collection to the time needed and remove records you no longer need.</P>
+      </>,
+      ru: <>
+        <P>Сбор статистики необязателен. На странице «Домены» включите сбор, задайте срок хранения и лимит записей. Таблица показывает количество запросов и время последнего обращения. Сам запрос DNS не доказывает посещение страницы.</P>
+        <P>Если таблица пуста, проверьте, используют ли клиенты DNS PiTun. Xray записывает запросы DNS при уровне логов info или debug. Подробные логи раскрывают сетевую активность. Ограничьте период сбора и удалите ненужные записи.</P>
+      </>,
+    },
+  },
+  {
     id: 'host-network',
     title: { en: 'Host Network (gateway / DNS)', ru: 'Host-сеть (gateway / DNS)' },
     content: {
       en: (
         <>
-          <P><B>Settings &rarr; Network</B> changes the PiTun box's OWN gateway and DNS — the host's default route and <code className="text-gray-400">/etc/resolv.conf</code> — without SSHing in. This is distinct from the routing rules, which decide where <em>LAN clients'</em> traffic exits.</P>
+          <P><B>Settings → General → Network</B> controls the box's own gateway and DNS. Check the detected LAN address before applying changes. Routing rules separately control which path LAN clients use.</P>
           <P><B>Auto-backup + rollback.</B> Every apply snapshots the current config first; a one-click rollback (last 10 kept) restores both the persistent manager config (so it survives a reboot) and the live route via <code className="text-gray-400">ip route replace</code>.</P>
           <P><B>Self-loop guard.</B> A fresh box left on DHCP in "gateway mode" can receive its OWN IP as the default gateway — every off-LAN packet is handed back to itself and dies. The page flags this in red ("gateway is THIS PiTun's own IP — a routing self-loop") and refuses to apply a gateway equal to the box's own address. Set it to your ISP router (usually <code className="text-gray-400">192.168.x.1</code>); if the box was on DHCP, give it a static IP too.</P>
           <P><B>Double-hop warning.</B> If the upstream gateway is <em>another</em> PiTun (it matches PiTun's <code className="text-gray-400">/health</code> fingerprint), the page warns — your traffic would go you &rarr; this PiTun &rarr; other PiTun &rarr; router.</P>
@@ -600,7 +785,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ),
       ru: (
         <>
-          <P><B>Settings &rarr; Network</B> меняет СОБСТВЕННЫЙ gateway и DNS бокса PiTun — default route хоста и <code className="text-gray-400">/etc/resolv.conf</code> — без захода по SSH. Это отдельно от правил маршрутизации, которые решают, куда выходит трафик <em>LAN-клиентов</em>.</P>
+          <P><B>Настройки → Основные → Сеть</B> управляют шлюзом и DNS самой коробки. Перед применением проверьте определённый адрес LAN. Маршрут трафика клиентов определяется правилами отдельно.</P>
           <P><B>Авто-бэкап + откат.</B> Каждый apply сначала снимает снэпшот текущей конфигурации; откат в один клик (хранятся последние 10) восстанавливает и постоянный конфиг менеджера (переживает ребут), и живой маршрут через <code className="text-gray-400">ip route replace</code>.</P>
           <P><B>Защита от self-loop.</B> Свежий бокс, оставленный на DHCP в «gateway mode», может получить СВОЙ IP как default gateway — каждый пакет за пределы LAN возвращается ему самому и умирает. Страница помечает это красным («gateway is THIS PiTun's own IP — routing self-loop») и отказывается применять gateway, равный собственному адресу бокса. Укажи ISP-роутер (обычно <code className="text-gray-400">192.168.x.1</code>); если бокс был на DHCP, дай ему и статический IP.</P>
           <P><B>Предупреждение о double-hop.</B> Если upstream-gateway — это <em>другой</em> PiTun (совпадает fingerprint <code className="text-gray-400">/health</code>), страница предупреждает — трафик пошёл бы ты &rarr; этот PiTun &rarr; другой PiTun &rarr; роутер.</P>
@@ -660,7 +845,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
     content: {
       en: (
         <>
-          <P>Node Circles automatically rotate the active proxy node on a schedule — without restarting xray or dropping active connections.</P>
+          <P>Node Circles rotate the active proxy node on a schedule. Switching normally uses the running Xray instance. A fallback restart can interrupt active connections.</P>
           <P><B>How it works:</B></P>
           <Ul>
             <li>Create a circle with a list of nodes and a rotation interval</li>
@@ -692,7 +877,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ),
       ru: (
         <>
-          <P>Node Circles автоматически ротируют активную прокси-ноду по расписанию — без перезапуска xray и без обрыва активных соединений.</P>
+          <P>Круги нод переключают активную ноду по расписанию. Обычно Xray продолжает работать. При резервном перезапуске текущие соединения могут прерваться.</P>
           <P><B>Как работает:</B></P>
           <Ul>
             <li>Создайте circle со списком нод и интервалом ротации</li>
@@ -769,7 +954,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
   -> VLESS+Reality (outer, to CDN/edge server)
     -> WireGuard (inner, to final VPN server)
       -> internet`}</Code>
-          <P><B>What the network sees:</B> only VLESS+Reality traffic to the outer server. The WireGuard tunnel is invisible.</P>
+          <P>The outer connection carries WireGuard traffic. Verify both hops and the resulting exit address before relying on the route.</P>
           <P><B>How to configure:</B></P>
           <Ul>
             <li>Create both nodes (outer VLESS and inner WireGuard)</li>
@@ -788,7 +973,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
   -> VLESS+Reality (внешний, до CDN/edge-сервера)
     -> WireGuard (внутренний, до финального VPN)
       -> интернет`}</Code>
-          <P><B>Что видит сеть:</B> только VLESS+Reality трафик до внешнего сервера. WireGuard-туннель невидим.</P>
+          <P>Трафик WireGuard идёт через внешнее подключение. Проверьте оба участка цепочки и итоговый адрес выхода.</P>
           <P><B>Как настроить:</B></P>
           <Ul>
             <li>Создайте обе ноды (внешний VLESS и внутренний WireGuard)</li>
@@ -808,7 +993,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
     content: {
       en: (
         <>
-          <P>Since <B>v1.3.0-beta.7</B> PiTun can orchestrate a two-hop VLESS+Reality chain across two x-ui panels — the <B>relay</B> (what the client connects to) and the <B>exit</B> (what reaches the internet). Each chain can carry multiple independent <B>channels</B> with their own SNI cover and Reality keys; one client gets one URL per channel.</P>
+          <P>A chain uses a <B>relay</B> that accepts client connections and an <B>exit</B> that reaches the internet. Each channel has its own connection link. Multiple boxes can share a panel. PiTun merges chain routes, so check which box owns a channel before removing it.</P>
           <P><B>Pre-requisites:</B></P>
           <Ul>
             <li>Two x-ui panels registered on the <em>Servers</em> tab (deploy via "Install x-ui" or import via <code className="text-gray-400">xui://</code> URI).</li>
@@ -840,7 +1025,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ),
       ru: (
         <>
-          <P>С <B>v1.3.0-beta.7</B> PiTun умеет собирать двухзвенную VLESS+Reality цепочку из двух x-ui панелей: <B>relay</B> (куда подключается клиент) и <B>exit</B> (что выходит в интернет). Каждая цепочка может содержать несколько независимых <B>каналов</B> со своими SNI-обложками и Reality-ключами; один клиент получает по одной ссылке на канал.</P>
+          <P>В цепочке <B>relay</B> принимает подключение клиента, а <B>exit</B> выходит в интернет. У каждого канала своя ссылка. Несколько коробок могут использовать одну панель. PiTun объединяет маршруты цепочек. Перед удалением проверьте, какой коробке принадлежит канал.</P>
           <P><B>Что нужно:</B></P>
           <Ul>
             <li>Две x-ui панели зарегистрированы на вкладке <em>Servers</em> (через «Install x-ui» или импорт по <code className="text-gray-400">xui://</code>).</li>
@@ -1232,6 +1417,21 @@ nftables TPROXY -> xray-core -> правила маршрутизации
 
   /* 11b-3. X-ui Panels (manage VLESS / Trojan / SOCKS inbounds, since v1.3.0-beta.7) */
   {
+    id: 'wireguard-server',
+    title: { en: 'WireGuard server and peer traffic', ru: 'Сервер WireGuard и трафик клиентов' },
+    keywords: 'WG peers UDP клиенты пиры конфигурация SOCKS5',
+    content: {
+      en: <>
+        <P>For a VPN client, choose a saved VPS under Servers, deploy WireGuard and create a peer in the client list. Transfer its configuration securely. It contains a private key. Use separate peers so one device can be removed independently.</P>
+        <P>The optional upstream SOCKS5 setting routes peer traffic through a proxy. The server and SSH keep their regular routes. Check DNS and UDP support before enabling this mode. For remote PiTun panels use PiTun's Group and a browser credential.</P>
+      </>,
+      ru: <>
+        <P>Для подключения VPN-клиента выберите сохранённый VPS в разделе «Серверы», разверните WireGuard и добавьте клиента. Передайте конфигурацию защищённым способом. Внутри находится закрытый ключ. Создавайте отдельного клиента для каждого устройства, чтобы отключать их независимо.</P>
+        <P>Дополнительная настройка SOCKS5 направляет трафик клиентов через прокси. Сам сервер и SSH сохраняют свой маршрут. Проверьте DNS и поддержку UDP перед включением. Для удалённого входа в панели PiTun используйте PiTun's Group и сертификат браузера.</P>
+      </>,
+    },
+  },
+  {
     id: 'xui-panels',
     title: { en: 'X-ui Panels', ru: 'Панели X-ui' },
     content: {
@@ -1378,7 +1578,8 @@ nftables TPROXY -> xray-core -> правила маршрутизации
               <tr><td className="py-2 pr-4 text-gray-200">v2fly</td><td className="py-2 pr-4">github.com/v2fly/domain-list-community + geoip.dat</td><td className="py-2">Upstream "vanilla" v2fly data — neutral, broadest coverage, recommended baseline.</td></tr>
             </tbody>
           </table>
-          <P><B>How it works:</B> the GeoData page lets you select a profile and click <em>Update</em>. PiTun fetches the new <code className="text-gray-400">.dat</code> files into the xray asset directory and triggers an xray reload. Update history (last fetched, file sizes, source URL) is shown on the page.</P>
+          <P>To set up <B>Custom</B>, change one or more links in <em>Saved sources</em> and save the set. PiTun keeps one custom set on the box. After trying a built-in profile, click <em>Restore my sources</em> on the Custom card to bring back all three links. Saving a new custom set replaces the previous one.</P>
+          <P>Switching profiles changes the sources for future updates. To download the files now, leave the <em>One-time download</em> fields empty and click <em>Download All</em>. One-time links apply only to that download.</P>
           <P><B>Mixing rule sources:</B> you can only have one active profile at a time — the loaded <code className="text-gray-400">.dat</code> files define the namespace for <em>all</em> <code className="text-gray-400">geosite:*</code> tags in your routing rules. Switching profiles may invalidate tags that don't exist in the new source.</P>
         </>
       ),
@@ -1399,7 +1600,8 @@ nftables TPROXY -> xray-core -> правила маршрутизации
               <tr><td className="py-2 pr-4 text-gray-200">v2fly</td><td className="py-2 pr-4">github.com/v2fly/domain-list-community + geoip.dat</td><td className="py-2">Upstream «vanilla» v2fly — нейтральный, максимально широкий, разумный базовый выбор.</td></tr>
             </tbody>
           </table>
-          <P><B>Как работает:</B> на странице GeoData выберите профиль и нажмите <em>Update</em>. PiTun скачает новые <code className="text-gray-400">.dat</code> файлы в asset-директорию xray и перезагрузит xray. История обновлений (когда забиралось, размеры, источник) отображается на странице.</P>
+          <P>Чтобы создать профиль <B>«Кастом»</B>, измените одну или несколько ссылок в блоке «Сохранённые источники» и сохраните набор. PiTun помнит один такой набор на коробке. После перехода на встроенный профиль нажмите «Вернуть мои источники» на карточке «Кастом», чтобы восстановить все три ссылки. Новый набор своих ссылок заменит предыдущий.</P>
+          <P>Смена профиля меняет источники для следующих обновлений. Чтобы сразу скачать файлы, оставьте поля в блоке «Разовая загрузка» пустыми и нажмите «Загрузить всё». Ссылки из этого блока действуют только на одну загрузку.</P>
           <P><B>Смешивание источников:</B> активным может быть только один профиль — загруженные <code className="text-gray-400">.dat</code> определяют пространство имён для <em>всех</em> тегов <code className="text-gray-400">geosite:*</code> в правилах. При смене профиля теги, которых нет в новом источнике, перестанут срабатывать.</P>
         </>
       ),
@@ -1455,7 +1657,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
     content: {
       en: (
         <>
-          <P><B>Settings &rarr; Updates</B> checks GitHub, shows what's new and applies it with live progress.</P>
+          <P>Open <B>Settings → General → Updates</B> to check GitHub, review release notes and watch update progress. Back up your settings first.</P>
           <P><B>How it works:</B> the backend deliberately can't update itself — doing so restarts the very container serving the request — so it writes a request file on the shared volume and a host-side systemd path unit (<code className="text-gray-400">pitun-update.sh --agent</code>) does the work. Progress travels back the same way, which is why the panel keeps reporting correctly straight through the backend restart. Endpoints: <code className="text-gray-400">/api/system/update/check|status|start</code>.</P>
           <P><B>Fetched through the active node</B> — a throttled direct route to GitHub isn't a blocker. The reply names the route that answered (active node / direct / unreachable), so "couldn't reach GitHub" never renders as "you're up to date".</P>
           <P><B>Safety:</B> a downgrade below 1.4.8 removes the Updates panel and is called out first (with the shell command to come back). After a verified-healthy update, superseded Docker images are dropped and only the 3 most recent DB snapshots are kept — neither runs on failure, which is exactly when the old artefacts are worth having.</P>
@@ -1465,7 +1667,7 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ),
       ru: (
         <>
-          <P><B>Settings &rarr; Updates</B> проверяет GitHub, показывает что нового и применяет с живым прогрессом.</P>
+          <P>Откройте <B>Настройки → Основные → Обновления</B>, чтобы проверить версию, прочитать список изменений и увидеть ход установки. Перед обновлением сделайте резервную копию.</P>
           <P><B>Как это работает:</B> бэкенд намеренно не может обновить сам себя — это перезапустило бы тот самый контейнер, что обслуживает запрос — поэтому он пишет файл-запрос на общий том, а host-side systemd path-unit (<code className="text-gray-400">pitun-update.sh --agent</code>) делает работу. Прогресс возвращается тем же путём, поэтому панель продолжает корректно отчитываться прямо через рестарт бэкенда. Эндпоинты: <code className="text-gray-400">/api/system/update/check|status|start</code>.</P>
           <P><B>Тянется через активную ноду</B> — урезанный прямой маршрут к GitHub не помеха. Ответ называет маршрут, который ответил (active node / direct / unreachable), так что «не достучались до GitHub» никогда не отрисуется как «у вас всё актуально».</P>
           <P><B>Безопасность:</B> откат ниже 1.4.8 убирает панель Updates и предупреждает об этом заранее (с shell-командой, чтобы вернуться). После проверенно-здорового обновления удаляются устаревшие Docker-образы и хранятся только 3 последних снэпшота БД — ни то, ни другое не запускается при неудаче, когда старые артефакты как раз и нужны.</P>
@@ -1479,13 +1681,14 @@ nftables TPROXY -> xray-core -> правила маршрутизации
   /* 12. Security */
   {
     id: 'security',
+    keywords: 'пароль сменить пароль сбросить блокировка password login security',
     title: { en: 'Security', ru: 'Безопасность' },
     content: {
       en: (
         <>
           <Ul>
-            <li><B>JWT authentication</B> — HS256, 24h token lifetime. All API endpoints protected except <code className="text-gray-400">/health</code> and <code className="text-gray-400">/auth/login</code></li>
-            <li><B>Login lockout</B> — after 5 consecutive failed logins the account is locked for 15 minutes (HTTP 429 + <code className="text-gray-400">Retry-After</code>); a successful login resets the counter. PiTun is LAN-only with no captcha, so this is the primary brute-force guard.</li>
+            <li><B>Panel login</B> uses a session token. MCP requires a separate token. A group browser certificate grants a connection to a selected panel, which still requires its own login.</li>
+            <li><B>Login lockout</B> lasts 15 minutes after five consecutive failures. A successful login resets the counter. Avoid repeated automated retries.</li>
             <li><B>WebSocket auth</B> — log stream requires JWT token via <code className="text-gray-400">?token=</code> query param</li>
             <li><B>Password</B> — bcrypt hashing, minimum 8 characters, changeable via UI (sidebar key icon)</li>
             <li><B>CLI reset</B> — <code className="text-gray-400">docker exec pitun-backend bash /app/scripts/reset-password.sh newpassword</code></li>
@@ -1499,8 +1702,8 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       ru: (
         <>
           <Ul>
-            <li><B>JWT-аутентификация</B> — HS256, время жизни токена 24ч. Все API-эндпоинты защищены кроме <code className="text-gray-400">/health</code> и <code className="text-gray-400">/auth/login</code></li>
-            <li><B>Блокировка входа</B> — после 5 подряд неудачных логинов аккаунт блокируется на 15 минут (HTTP 429 + <code className="text-gray-400">Retry-After</code>); успешный вход сбрасывает счётчик. PiTun работает только в LAN и без капчи, так что это основной защитник от перебора.</li>
+            <li><B>Вход в панель</B> создаёт сеанс. Для MCP нужен отдельный токен. Сертификат браузера в группе разрешает подключение к выбранной панели, после чего нужно войти в неё.</li>
+            <li><B>Блокировка входа</B> действует 15 минут после пяти неудачных попыток подряд. Успешный вход сбрасывает счётчик. Остановите автоматические повторы при ошибке пароля.</li>
             <li><B>WebSocket-авторизация</B> — поток логов требует JWT через параметр <code className="text-gray-400">?token=</code></li>
             <li><B>Пароль</B> — bcrypt-хеширование, минимум 8 символов, можно сменить через UI (иконка ключа)</li>
             <li><B>CLI-сброс</B> — <code className="text-gray-400">docker exec pitun-backend bash /app/scripts/reset-password.sh newpassword</code></li>
@@ -1522,30 +1725,28 @@ nftables TPROXY -> xray-core -> правила маршрутизации
       en: (
         <>
           <P>
-            The panel is served on both plain HTTP (port 80) and HTTPS (port 443). The HTTPS
-            certificate is signed by a per-install local <B>PiTun CA</B> — every box generates its
-            own CA at install time, so no public CA is involved and nothing leaves the LAN.
+            Use HTTPS for the local panel (normally port 443). Every box issues its LAN
+            certificate using its own <B>PiTun CA</B>. Group addresses use separate certificates.
           </P>
           <Ul>
-            <li><B>Stop the browser warning</B> — download the root CA from <code className="text-gray-400">http(s)://&lt;box&gt;/pitun-ca.crt</code> (or Settings → HTTPS) and install it into your OS/browser trust store. Step-by-step for Windows/macOS/Firefox/mobile is in Settings → HTTPS.</li>
+            <li><B>Trust the LAN panel</B> — obtain the public root certificate through a verified connection. Find the installation guide for your device under Settings → General → HTTPS.</li>
             <li><B>IP change</B> — browsers match the certificate's SAN to the box IP. The installer re-issues the leaf automatically when the LAN IP changes; you can re-issue manually via Settings → HTTPS → <B>Re-issue certificate</B>.</li>
-            <li><B>No lockout risk</B> — plain HTTP on port 80 keeps working even if the certificate is broken or untrusted. HTTPS is an addition, not a gate.</li>
-            <li><B>Root CA safety</B> — the CA private key stays on the box (<code className="text-gray-400">/etc/pitun/certs/</code>, mode 600). It can only sign this panel's certificate, but uninstall the CA from your trust store if you decommission the box.</li>
+            <li><B>Trust</B> — verify the CA through a trusted channel before installation. HTTP does not protect passwords. Never install an unverified root or share its private key. Remove the root when retiring the box.</li>
+            <li>For remote group access see “Group · open a panel in a browser”. The client credential and the panel CA serve different purposes.</li>
           </Ul>
         </>
       ),
       ru: (
         <>
           <P>
-            Панель отдаётся и по обычному HTTP (порт 80), и по HTTPS (порт 443). HTTPS-сертификат
-            подписан локальным <B>PiTun CA</B> этой установки — каждый бокс генерирует свой CA при
-            установке, публичный CA не нужен, ничего не покидает LAN.
+            Для локальной панели используйте HTTPS (обычно порт 443). Каждая коробка выпускает
+            сертификат для локальной сети своим <B>PiTun CA</B>. Для имён в группе действуют отдельные сертификаты.
           </P>
           <Ul>
-            <li><B>Убрать предупреждение браузера</B> — скачайте root-CA с <code className="text-gray-400">http(s)://&lt;бокс&gt;/pitun-ca.crt</code> (или Settings → HTTPS) и добавьте его в доверенные корневые сертификаты ОС/браузера. Пошагово для Windows/macOS/Firefox/мобильных — в Settings → HTTPS.</li>
+            <li><B>Доверие к локальной панели.</B> Получите публичный корневой сертификат по проверенному соединению. Инструкция для вашего устройства доступна в разделе «Настройки → Основные → HTTPS».</li>
             <li><B>Смена IP</B> — браузер сверяет SAN сертификата с IP бокса. Установщик перевыпускает сертификат сам при смене LAN IP; вручную — Settings → HTTPS → <B>Перевыпустить сертификат</B>.</li>
-            <li><B>Без риска блокировки</B> — обычный HTTP на порту 80 работает всегда, даже если сертификат сломан или не доверен. HTTPS — дополнение, а не барьер.</li>
-            <li><B>Безопасность root CA</B> — приватный ключ CA остаётся на боксе (<code className="text-gray-400">/etc/pitun/certs/</code>, права 600). Он может подписывать только сертификат этой панели, но при выводе бокса из эксплуатации удалите CA из доверенных.</li>
+            <li><B>Доверие</B> — перед установкой проверьте CA по доверенному каналу. HTTP не защищает пароли. Не устанавливайте непроверенный корневой сертификат и не передавайте закрытый ключ. При выводе коробки из эксплуатации удалите корневой сертификат.</li>
+            <li>Для удалённого доступа см. раздел «Группа · доступ браузера и сертификаты панелей». Личный сертификат и CA панели выполняют разные задачи.</li>
           </Ul>
         </>
       ),
@@ -1668,103 +1869,6 @@ nftables TPROXY -> xray-core -> правила маршрутизации
     },
   },
 
-  /* 16. Router Setup Guide */
-  {
-    id: 'router-setup',
-    title: { en: 'Router Setup Guide', ru: 'Настройка роутера' },
-    content: {
-      en: (
-        <>
-          <P>How to route your entire network through PiTun:</P>
-          <P><B>Option 1: Change DHCP Gateway (all devices)</B></P>
-          <P>In your router's admin panel, change the DHCP settings so the default gateway points to RPi4's IP address. This routes ALL devices on the network through PiTun automatically.</P>
-          <Ul>
-            <li>Xiaomi/Redmi: Settings &rarr; LAN &rarr; DHCP Server &rarr; Gateway = 192.168.1.109</li>
-            <li>TP-Link: Advanced &rarr; Network &rarr; DHCP Server &rarr; Default Gateway = 192.168.1.109</li>
-            <li>ASUS: LAN &rarr; DHCP Server &rarr; Default Gateway = 192.168.1.109</li>
-            <li>Keenetic: Home Network &rarr; DHCP &rarr; Gateway = 192.168.1.109</li>
-            <li>OpenWrt: Network &rarr; Interfaces &rarr; LAN &rarr; DHCP &rarr; Advanced &rarr; Gateway = 192.168.1.109</li>
-            <li>MikroTik: IP &rarr; DHCP Server &rarr; Networks &rarr; Gateway = 192.168.1.109</li>
-          </Ul>
-          <P>After changing, all devices that renew their DHCP lease will route through RPi4.</P>
-          <P><B>Option 2: Static route on specific device</B></P>
-          <P>On a phone/PC, set the gateway manually:</P>
-          <Ul>
-            <li>Windows: Network Settings &rarr; IPv4 &rarr; Gateway = 192.168.1.109</li>
-            <li>macOS: System Settings &rarr; Network &rarr; Wi-Fi &rarr; Details &rarr; TCP/IP &rarr; Router = 192.168.1.109</li>
-            <li>iOS: Wi-Fi &rarr; (i) &rarr; Configure IP &rarr; Manual &rarr; Router = 192.168.1.109</li>
-            <li>Android: Wi-Fi &rarr; Long press &rarr; Modify &rarr; Advanced &rarr; Gateway = 192.168.1.109</li>
-          </Ul>
-          <P><B>Option 3: SOCKS5/HTTP Proxy (apps only)</B></P>
-          <P>Configure in browser or app settings:</P>
-          <Ul>
-            <li>SOCKS5: <code className="text-gray-200">192.168.1.109:1080</code></li>
-            <li>HTTP: <code className="text-gray-200">192.168.1.109:8080</code></li>
-          </Ul>
-          <P>No gateway change needed — only the configured app uses PiTun.</P>
-          <P><B>Important:</B></P>
-          <Ul>
-            <li>RPi4 must have a static IP (use DHCP reservation in router)</li>
-            <li>RPi4's own gateway must point to the real router (192.168.1.1)</li>
-            <li>Enable IP forwarding on RPi4 (done by setup script)</li>
-          </Ul>
-          <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700/40 px-3 py-2 text-xs text-red-700 dark:text-red-300 mt-2">
-            <B>Warning: RPi4 must NOT use itself as gateway!</B> If RPi4 gets its gateway via DHCP (like other devices), and you set DHCP gateway=192.168.1.109, RPi4 will route its own traffic to itself — infinite loop, network dies. RPi4 must have a <B>static configuration</B> with gateway=192.168.1.1 (your real router). The setup script does this automatically. nftables also marks RPi4's own traffic with mark=255 to skip TPROXY interception.
-          </div>
-          <Code>{`# RPi4 static config (done by setup script):
-nmcli con mod "Wired connection 1" \\
-  ipv4.addresses 192.168.1.109/24 \\
-  ipv4.gateway 192.168.1.1 \\
-  ipv4.method manual`}</Code>
-        </>
-      ),
-      ru: (
-        <>
-          <P>Как направить всю домашнюю сеть через PiTun:</P>
-          <P><B>Вариант 1: Изменить шлюз в DHCP (все устройства)</B></P>
-          <P>В панели администрирования роутера измените настройки DHCP так, чтобы шлюз по умолчанию указывал на IP-адрес RPi4. Это автоматически направит ВСЕ устройства в сети через PiTun.</P>
-          <Ul>
-            <li>Xiaomi/Redmi: Настройки &rarr; LAN &rarr; DHCP-сервер &rarr; Шлюз = 192.168.1.109</li>
-            <li>TP-Link: Дополнительно &rarr; Сеть &rarr; DHCP-сервер &rarr; Шлюз по умолчанию = 192.168.1.109</li>
-            <li>ASUS: LAN &rarr; DHCP-сервер &rarr; Шлюз по умолчанию = 192.168.1.109</li>
-            <li>Keenetic: Домашняя сеть &rarr; DHCP &rarr; Шлюз = 192.168.1.109</li>
-            <li>OpenWrt: Network &rarr; Interfaces &rarr; LAN &rarr; DHCP &rarr; Advanced &rarr; Gateway = 192.168.1.109</li>
-            <li>MikroTik: IP &rarr; DHCP Server &rarr; Networks &rarr; Gateway = 192.168.1.109</li>
-          </Ul>
-          <P>После изменения все устройства, обновившие DHCP-аренду, будут маршрутизироваться через RPi4.</P>
-          <P><B>Вариант 2: Статический маршрут на конкретном устройстве</B></P>
-          <P>На телефоне/ПК задайте шлюз вручную:</P>
-          <Ul>
-            <li>Windows: Настройки сети &rarr; IPv4 &rarr; Шлюз = 192.168.1.109</li>
-            <li>macOS: Системные настройки &rarr; Сеть &rarr; Wi-Fi &rarr; Подробнее &rarr; TCP/IP &rarr; Маршрутизатор = 192.168.1.109</li>
-            <li>iOS: Wi-Fi &rarr; (i) &rarr; Настройка IP &rarr; Вручную &rarr; Маршрутизатор = 192.168.1.109</li>
-            <li>Android: Wi-Fi &rarr; Долгое нажатие &rarr; Изменить &rarr; Дополнительно &rarr; Шлюз = 192.168.1.109</li>
-          </Ul>
-          <P><B>Вариант 3: SOCKS5/HTTP прокси (только приложения)</B></P>
-          <P>Настройте в браузере или приложении:</P>
-          <Ul>
-            <li>SOCKS5: <code className="text-gray-200">192.168.1.109:1080</code></li>
-            <li>HTTP: <code className="text-gray-200">192.168.1.109:8080</code></li>
-          </Ul>
-          <P>Менять шлюз не нужно — через PiTun пойдёт только настроенное приложение.</P>
-          <P><B>Важно:</B></P>
-          <Ul>
-            <li>RPi4 должен иметь статический IP (используйте резервирование DHCP в роутере)</li>
-            <li>Шлюз самого RPi4 должен указывать на реальный роутер (192.168.1.1)</li>
-            <li>IP-форвардинг на RPi4 должен быть включён (делается скриптом установки)</li>
-          </Ul>
-          <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700/40 px-3 py-2 text-xs text-red-700 dark:text-red-300 mt-2">
-            <B>Внимание: RPi4 НЕ должен использовать себя как шлюз!</B> Если RPi4 получает шлюз через DHCP (как остальные устройства), и вы поставите DHCP gateway=192.168.1.109, RPi4 будет маршрутизировать свой трафик на себя — бесконечная петля, сеть ляжет. RPi4 должен иметь <B>статическую конфигурацию</B> с gateway=192.168.1.1 (ваш реальный роутер). Скрипт установки делает это автоматически. nftables также помечает собственный трафик RPi4 меткой mark=255 чтобы пропускать его мимо TPROXY.
-          </div>
-          <Code>{`# Статическая конфигурация RPi4 (делается скриптом установки):
-nmcli con mod "Wired connection 1" \\
-  ipv4.addresses 192.168.1.109/24 \\
-  ipv4.gateway 192.168.1.1 \\
-  ipv4.method manual`}</Code>
-        </>
-      ),
-    },
-  },
 
   /* 17. TPROXY vs TUN Comparison */
   {
@@ -1878,101 +1982,23 @@ nmcli con mod "Wired connection 1" \\
     },
   },
 
-  /* 18. Network Architecture */
   {
     id: 'network-architecture',
-    title: { en: 'Network Architecture', ru: 'Сетевая архитектура' },
+    title: { en: 'How traffic reaches the internet', ru: 'Как трафик попадает в интернет' },
+    keywords: 'network architecture сетевая архитектура NAT TPROXY маршрут',
     content: {
-      en: (
-        <>
-          <P><B>Typical home network with PiTun:</B></P>
-          <Code>{`Internet
-  |
-Router (192.168.1.1)
-  |
-LAN Switch
-  |-------- RPi4 (192.168.1.109) — PiTun
-  |-------- PC (gateway=192.168.1.109)
-  |-------- Phone (gateway=192.168.1.109)
-  |-------- Smart TV (gateway=192.168.1.1 — direct)`}</Code>
-          <P><B>Traffic flow:</B></P>
-          <Ul>
-            <li>1. Device sends packet (dst=youtube.com)</li>
-            <li>2. Packet arrives at RPi4 (device's gateway)</li>
-            <li>3. nftables TPROXY intercepts &rarr; sends to xray</li>
-            <li>4. xray sniffs TLS SNI &rarr; sees "youtube.com"</li>
-            <li>5. Routing rule: youtube.com &rarr; proxy</li>
-            <li>6. xray encrypts and sends through VPN to server</li>
-            <li>7. VPN server forwards to youtube.com</li>
-            <li>8. Response comes back through VPN &rarr; xray &rarr; device</li>
-          </Ul>
-          <P><B>Direct traffic (bypassed):</B></P>
-          <Ul>
-            <li>1. Device sends packet (dst=local-service.ru)</li>
-            <li>2. RPi4 &rarr; xray &rarr; routing rule: geoip:ru &rarr; direct</li>
-            <li>3. xray sends through "freedom" outbound &rarr; router &rarr; internet</li>
-            <li>4. No VPN, no extra latency</li>
-          </Ul>
-          <P><B>Three proxy endpoints (all share same rules):</B></P>
-          <Ul>
-            <li>TPROXY :7893 — transparent (change gateway)</li>
-            <li>SOCKS5 :1080 — explicit proxy (configure in app)</li>
-            <li>HTTP :8080 — for apps without SOCKS5</li>
-          </Ul>
-          <P><B>RPi4 requirements:</B></P>
-          <Ul>
-            <li>Static IP (DHCP reservation recommended)</li>
-            <li>IP forwarding enabled (<code className="text-gray-400">net.ipv4.ip_forward=1</code>)</li>
-            <li>Docker running (containers: backend, frontend, nginx)</li>
-            <li>xray-core installed (<code className="text-gray-400">/usr/local/bin/xray</code>)</li>
-          </Ul>
-        </>
-      ),
-      ru: (
-        <>
-          <P><B>Типичная домашняя сеть с PiTun:</B></P>
-          <Code>{`Интернет
-  |
-Роутер (192.168.1.1)
-  |
-LAN-коммутатор
-  |-------- RPi4 (192.168.1.109) — PiTun
-  |-------- ПК (шлюз=192.168.1.109)
-  |-------- Телефон (шлюз=192.168.1.109)
-  |-------- Smart TV (шлюз=192.168.1.1 — напрямую)`}</Code>
-          <P><B>Путь трафика:</B></P>
-          <Ul>
-            <li>1. Устройство отправляет пакет (dst=youtube.com)</li>
-            <li>2. Пакет приходит на RPi4 (шлюз устройства)</li>
-            <li>3. nftables TPROXY перехватывает &rarr; передаёт в xray</li>
-            <li>4. xray анализирует TLS SNI &rarr; видит "youtube.com"</li>
-            <li>5. Правило маршрутизации: youtube.com &rarr; proxy</li>
-            <li>6. xray шифрует и отправляет через VPN на сервер</li>
-            <li>7. VPN-сервер пересылает на youtube.com</li>
-            <li>8. Ответ возвращается через VPN &rarr; xray &rarr; устройство</li>
-          </Ul>
-          <P><B>Прямой трафик (обход):</B></P>
-          <Ul>
-            <li>1. Устройство отправляет пакет (dst=local-service.ru)</li>
-            <li>2. RPi4 &rarr; xray &rarr; правило: geoip:ru &rarr; direct</li>
-            <li>3. xray отправляет через "freedom" outbound &rarr; роутер &rarr; интернет</li>
-            <li>4. Без VPN, без дополнительной задержки</li>
-          </Ul>
-          <P><B>Три прокси-эндпоинта (общие правила):</B></P>
-          <Ul>
-            <li>TPROXY :7893 — прозрачный (смена шлюза)</li>
-            <li>SOCKS5 :1080 — явный прокси (настройка в приложении)</li>
-            <li>HTTP :8080 — для приложений без поддержки SOCKS5</li>
-          </Ul>
-          <P><B>Требования к RPi4:</B></P>
-          <Ul>
-            <li>Статический IP (рекомендуется резервирование DHCP)</li>
-            <li>IP-форвардинг включён (<code className="text-gray-400">net.ipv4.ip_forward=1</code>)</li>
-            <li>Docker запущен (контейнеры: backend, frontend, nginx)</li>
-            <li>xray-core установлен (<code className="text-gray-400">/usr/local/bin/xray</code>)</li>
-          </Ul>
-        </>
-      ),
+      en: <>
+        <P><B>Gateway.</B> A phone and PiTun share the existing LAN. The phone sends off-network IPv4 traffic to PiTun (192.168.50.10). PiTun sends outbound traffic to the home router (192.168.50.1). A TV using the home router as its gateway skips PiTun unless an explicit proxy or a separate rule sends it there.</P>
+        <P><B>Router.</B> The phone connects to the PiTun LAN. PiTun routes traffic out via WAN and handles NAT. A Wi-Fi access point on the LAN simply connects wireless clients to that network.</P>
+        <P><B>Which traffic uses a proxy?</B> For intercepted traffic, device policies and routing rules determine whether PiTun connects directly, sends the request to a node or blocks it. A direct route still uses the uplink. An unchanged public IP alone does not prove that the device skipped PiTun.</P>
+        <P>Check the route for the specific device and domain in Diagnostics. DNS resolves names. Setting the DNS server alone does not change the default gateway.</P>
+      </>,
+      ru: <>
+        <P><B>Шлюз.</B> Телефон и PiTun находятся в одной домашней сети. Телефон отправляет IPv4-трафик за пределы сети через PiTun (192.168.50.10). Сама коробка выходит в интернет через домашний роутер (192.168.50.1). Телевизор со шлюзом 192.168.50.1 обходит PiTun, если трафик не направлен на коробку отдельным правилом или явным прокси.</P>
+        <P><B>Роутер.</B> Телефон подключён к локальной сети PiTun. Коробка отправляет трафик через WAN и выполняет NAT. Точка доступа Wi-Fi в LAN просто подключает беспроводные устройства к этой сети.</P>
+        <P><B>Что пойдёт через прокси?</B> Для перехваченных соединений политики устройств и правила маршрутизации определяют, куда пойдёт запрос — напрямую, через ноду или в блокировку. При прямом выходе внешний IP может остаться прежним, даже если трафик идёт через PiTun.</P>
+        <P>Проверьте маршрут конкретного устройства и домена в «Диагностике». DNS отвечает за поиск адресов по имени. Смена DNS сама по себе не меняет шлюз.</P>
+      </>,
     },
   },
 
@@ -2049,8 +2075,26 @@ docker compose exec backend ps aux | grep xray`}</Code>
 /*  Main component                                                     */
 /* ------------------------------------------------------------------ */
 
+// Walk the same React content for browser search and the packaged assistant index.
+export function articleText(node: React.ReactNode): string {
+  return Children.toArray(node).map(child => {
+    if (!isValidElement<{ children?: React.ReactNode }>(child)) return String(child)
+    const text = articleText(child.props.children)
+    if (child.type === 'td' || child.type === 'th') return text + ' | '
+    if (child.type === P || child.type === Code || child.type === 'li' || child.type === 'tr' || child.type === 'div' || child.type === 'a') return text + '\n'
+    return text
+  }).join('')
+}
+
 export function KnowledgeBase() {
   const lang = useAppStore((s) => s.lang)
+  const [query, setQuery] = useState('')
+  const index = useMemo(() => SECTIONS.map(s => ({
+    section: s,
+    text: [s.id, s.title.ru, s.title.en, s.keywords, articleText(s.content[lang])].join(' ').toLowerCase().replace(/ё/g, 'е'),
+  })), [lang])
+  const words = query.toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean)
+  const visible = index.filter(row => words.every(w => row.text.includes(w))).map(row => row.section)
   const [openSections, setOpenSections] = useState<Set<string>>(
     () => new Set(['getting-started']),
   )
@@ -2077,15 +2121,26 @@ export function KnowledgeBase() {
       // scroll after state update
       requestAnimationFrame(() => {
         const el = document.getElementById(id)
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
       })
     },
     [],
   )
 
-  const expandAll = useCallback(() => {
-    setOpenSections(new Set(SECTIONS.map((s) => s.id)))
-  }, [])
+  useEffect(() => {
+    function openHash() {
+      const id = window.location.hash.slice(1)
+      if (SECTIONS.some(s => s.id === id)) {
+        setQuery('')
+        scrollTo(id)
+      }
+    }
+    openHash()
+    window.addEventListener('hashchange', openHash)
+    return () => window.removeEventListener('hashchange', openHash)
+  }, [scrollTo])
+
+  const expandAll = () => setOpenSections(new Set(visible.map(s => s.id)))
 
   const collapseAll = useCallback(() => {
     setOpenSections(new Set())
@@ -2102,12 +2157,12 @@ export function KnowledgeBase() {
           </div>
         </div>
         <nav className="flex-1 px-2 py-2 space-y-0.5 overflow-y-auto">
-          {SECTIONS.map((s) => (
+          {visible.map((s) => (
             <button
               key={s.id}
               onClick={() => scrollTo(s.id)}
               className={clsx(
-                'w-full text-left rounded-lg px-3 py-1.5 text-xs transition-colors truncate',
+                'w-full text-left rounded-lg px-3 py-1.5 text-xs transition-colors break-words',
                 openSections.has(s.id)
                   ? 'text-brand-400 bg-brand-50 dark:bg-brand-500/12'
                   : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800',
@@ -2134,8 +2189,8 @@ export function KnowledgeBase() {
       </aside>
 
       {/* Main content */}
-      <div ref={mainRef} className="flex-1 overflow-y-auto">
-        <div className="p-6 space-y-4">
+      <div ref={mainRef} className="min-w-0 flex-1 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4">
           {/* Header */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -2149,12 +2204,21 @@ export function KnowledgeBase() {
 
           <p className="text-sm text-gray-500">
             {lang === 'en'
-              ? 'Reference documentation for PiTun transparent proxy manager.'
-              : 'Справочная документация по менеджеру прозрачного прокси PiTun.'}
+              ? 'Set up your network, connect devices and troubleshoot PiTun.'
+              : 'Настройка сети, подключение устройств и решение проблем в PiTun.'}
           </p>
 
-          {/* Sections */}
-          {SECTIONS.map((s) => (
+          <label className="relative block">
+            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-gray-500" />
+            <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+              aria-label={lang === 'en' ? 'Search the manual' : 'Поиск по базе знаний'}
+              placeholder={lang === 'en' ? 'Search articles, e.g. DNS or MCP' : 'Поиск по статьям, например DNS или MCP'}
+              className="w-full rounded-lg border border-gray-700 bg-gray-900 py-2 pl-9 pr-3 text-sm text-gray-100 focus:border-brand-500" />
+          </label>
+          {words.length > 0 && <p role="status" className="text-xs text-gray-400">
+            {lang === 'en' ? 'Matching sections' : 'Найдено разделов'} · {visible.length}
+          </p>}
+          {visible.map((s) => (
             <Section
               key={s.id}
               id={s.id}
@@ -2163,6 +2227,9 @@ export function KnowledgeBase() {
               onToggle={() => toggle(s.id)}
             >
               {s.content[lang]}
+              <AskAssistant prompt={lang === 'ru'
+                ? `Объясни простыми словами раздел «${s.title.ru}» из базы знаний PiTun (/kb#${s.id}).`
+                : `Explain “${s.title.en}” from the PiTun manual (/kb#${s.id}) in simple terms.`} />
             </Section>
           ))}
         </div>

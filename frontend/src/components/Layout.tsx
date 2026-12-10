@@ -9,7 +9,6 @@ import {
   ScrollText,
   ChevronLeft,
   ChevronRight,
-  Shield,
   Network,
   Layers,
   Scale,
@@ -41,6 +40,7 @@ import { VersionPopover } from '@/components/VersionPopover'
 import PanelUnreachableBanner from '@/components/PanelUnreachableBanner'
 import RouterConfirmBanner from '@/components/RouterConfirmBanner'
 import { AssistantPanel } from '@/components/AssistantPanel'
+import { SubscriptionRefreshTracker } from '@/components/SubscriptionRefreshTracker'
 
 function getUsername(): string {
   try {
@@ -265,9 +265,7 @@ export function Layout() {
       >
         {/* Logo */}
         <div className="flex items-center gap-2 px-4 py-4 border-b border-gray-800">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-600 shrink-0">
-            <Shield className="h-5 w-5 text-white" />
-          </div>
+          <img src="/favicon.svg" alt="" className="h-8 w-8 shrink-0" />
           {/* `text-gray-100` instead of `text-white` so the logo flips
               to dark on the light theme (white would stay invisible on
               the soft-gray sidebar in light mode). */}
@@ -641,6 +639,7 @@ export function Layout() {
           </form>
         </div>
       )}
+      <SubscriptionRefreshTracker />
       <AssistantPanel />
     </div>
   )

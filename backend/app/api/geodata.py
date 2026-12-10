@@ -1,6 +1,10 @@
 """GeoIP/GeoSite management endpoints."""
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.database import get_session
+from app.models import Settings as DBSettings
 from app.schemas import (
     GeoDataStatus,
     GeoDataUpdateRequest,
@@ -53,6 +57,7 @@ async def get_geodata_status():
 async def update_geodata(
     background_tasks: BackgroundTasks,
     body: GeoDataUpdateRequest = GeoDataUpdateRequest(),
+    session: AsyncSession = Depends(get_session),
 ):
     """Trigger background download of geoip.dat and/or geosite.dat and/or GeoLite2.mmdb.
 
@@ -76,6 +81,10 @@ async def update_geodata(
     of defence; this 409 is the first.
     """
     from app.core import geo_progress
+
+    url_keys = ("geoip_url", "geosite_url", "geoip_mmdb_url")
+    rows = (await session.exec(select(DBSettings).where(col(DBSettings.key).in_(url_keys)))).all()
+    saved_urls = {row.key: row.value for row in rows}
 
     if geo_progress.get_state().active:
         existing = geo_progress.get_state()
@@ -110,9 +119,9 @@ async def update_geodata(
 
     background_tasks.add_task(
         _do_update,
-        body.geoip_url if do_geoip else None,
-        body.geosite_url if do_geosite else None,
-        body.mmdb_url if do_mmdb else None,
+        body.geoip_url or saved_urls.get("geoip_url"),
+        body.geosite_url or saved_urls.get("geosite_url"),
+        body.mmdb_url or saved_urls.get("geoip_mmdb_url"),
         do_geoip,
         do_geosite,
         do_mmdb,

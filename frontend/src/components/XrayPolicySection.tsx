@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, Loader2, RotateCcw, Save, Send } from 'lucide-react'
 
@@ -54,7 +54,7 @@ const BOUNDS: Record<PolicyKey, [number, number]> = {
 export function XrayPolicySection({ servers }: { servers: XuiServer[] }) {
   const t = useT()
   const qc = useQueryClient()
-  const [form, setForm] = useState<Record<PolicyKey, string> | null>(null)
+  const [draft, setForm] = useState<Partial<Record<PolicyKey, string>>>({})
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
 
@@ -125,16 +125,6 @@ export function XrayPolicySection({ servers }: { servers: XuiServer[] }) {
     queryFn: () => systemApi.getSettings(),
   })
 
-  useEffect(() => {
-    if (!settings || form) return
-    const next = {} as Record<PolicyKey, string>
-    for (const key of Object.keys(DEFAULTS) as PolicyKey[]) {
-      const value = (settings as unknown as Record<string, unknown>)[key]
-      next[key] = String(value ?? DEFAULTS[key])
-    }
-    setForm(next)
-  }, [settings, form])
-
   const save = useMutation({
     mutationFn: (patch: Record<string, number>) =>
       systemApi.updateSettings(patch as never),
@@ -144,8 +134,8 @@ export function XrayPolicySection({ servers }: { servers: XuiServer[] }) {
         'Saved. Restart the proxy (or reload config) to apply locally, and push to panels below.',
         'Сохранено. Перезапустите прокси (или перезагрузите конфиг), чтобы применить локально, и отправьте на панели ниже.',
       ))
-      qc.invalidateQueries({ queryKey: ['system', 'settings'] })
-      qc.invalidateQueries({ queryKey: ['settings'] })
+      void qc.invalidateQueries({ queryKey: ['system', 'settings'] }).then(() =>
+        setForm(current => current === draft ? {} : current))
     },
     onError: (err) => setError(apiErrorText(err, 'Save failed')),
   })
@@ -171,7 +161,11 @@ export function XrayPolicySection({ servers }: { servers: XuiServer[] }) {
     onError: (err) => setError(apiErrorText(err, 'Push failed')),
   })
 
-  if (!form) return null
+  if (!settings) return null
+  const form = {} as Record<PolicyKey, string>
+  for (const key of Object.keys(DEFAULTS) as PolicyKey[]) {
+    form[key] = draft[key] ?? String(settings[key] ?? DEFAULTS[key])
+  }
 
   const invalid = (Object.keys(BOUNDS) as PolicyKey[]).filter((key) => {
     const n = Number(form[key])
@@ -216,7 +210,7 @@ export function XrayPolicySection({ servers }: { servers: XuiServer[] }) {
                   id={f.key}
                   type="number"
                   value={form[f.key]}
-                  onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                  onChange={(e) => setForm({ ...draft, [f.key]: e.target.value })}
                   className={`w-full rounded-lg bg-gray-900 border px-2.5 py-1.5 text-sm text-gray-100 focus:outline-none ${
                     bad ? 'border-red-700 focus:border-red-500'
                        : 'border-gray-800 focus:border-brand-500'

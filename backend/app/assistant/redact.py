@@ -51,6 +51,38 @@ _URL_TOKEN = re.compile(r"\bhttps?://\S*?[A-Za-z0-9_\-]{20,}\S*", re.I)
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _WG_KEY = re.compile(r"(?i)((?:PrivateKey|PresharedKey)\s*=\s*)(\S+)")
 _PLACEHOLDER = re.compile(r"‹s\d+›")
+# Free-text credentials are never usable as tool arguments. Discard rather
+# than making a reversible placeholder the model could copy into a request.
+_INLINE_SECRET = re.compile(
+    r"(?i)(?<![\w-])(?:ptmcp_[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{12,}|"
+    r"(?:bearer|basic)[ \t]+[A-Za-z0-9._~+/\-=]{8,})")
+_ASSIGNMENT = re.compile(
+    r"""(?ix)(?<![^\W_])(?:password|passwd|passphrase|пароль|токен|(?:mcp[ _-]?)?token|"""
+    r"""api[ _-]?key|access[ _-]?token|secret(?:[ _-]?key)?|ключ[ ]api|pwd|pass)["']?"""
+    r"""(?:[ \t]*(?:(?:(?:от|для|for|к)[ \t]+)?[\w.-]+[ \t]*)?(?:[:=]|[ ]is\b)"""
+    r"""[ \t]*(?:\r?\n)?[^\r\n]+|"""
+    r"""[ \t]+(?!(?:has|reset|for|to|is|hidden|для|от|к|не|в|на|или|доступа|администратора|mcp)\b)"""
+    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]]+))""")
+_PRIVATE_BLOCK = re.compile(
+    r"-----BEGIN (?:[\w ]+ )?PRIVATE KEY-----.*?(?:-----END (?:[\w ]+ )?PRIVATE KEY-----|\Z)", re.S)
+
+
+def scrub_credentials(text: str) -> str:
+    """Redact explicit credentials even in a first message or a legacy chat."""
+    text = _PRIVATE_BLOCK.sub("[hidden]", text)
+    text = _ASSIGNMENT.sub("[hidden]", text)
+    return _INLINE_SECRET.sub("[hidden]", text)
+
+
+def mask_fields(value: Any) -> Any:
+    """Keep the plan readable without retaining executable credentials."""
+    if isinstance(value, dict):
+        return {k: ("••••••" if _secret_key(k) and isinstance(v, str) and v else mask_fields(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_fields(v) for v in value]
+    return value
+
 _LAN_NETS = [ipaddress.ip_network(n) for n in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
     "100.64.0.0/10", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32",
@@ -125,6 +157,7 @@ class Redactor:
         s = _WG_KEY.sub(lambda m: m.group(1) + self._ph(m.group(2)), s)
         s = _IPV4.sub(ip, s)
         s = _IPV6.sub(ip, s)
+        s = scrub_credentials(s)
         # Any value already known as secret, wherever it shows up again
         # (e.g. echoed back inside an error or a question).
         for value, ph in sorted(self._rev.items(), key=lambda kv: -len(kv[0])):

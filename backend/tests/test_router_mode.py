@@ -10,6 +10,23 @@ from unittest import mock
 from app.core import network_config as nc
 
 
+def test_router_setup_reads_bridge_address_and_reports_missing_lan():
+    import asyncio
+    from app.core import router_mode as rm
+
+    cfg = {"operating_mode": "router", "lan_interface": "lan0", "lan_extra_interfaces": "lan1"}
+    with mock.patch.object(rm, "_settings_map", return_value=cfg), \
+            mock.patch.object(rm.dhcp_mod, "status", return_value={"running": False}), \
+            mock.patch.object(rm.wifi_mod, "bridge_exists", return_value=True), \
+            mock.patch.object(nc, "read_interface_address") as read:
+        read.side_effect = lambda name: ("192.0.2.1", 25) if name == rm.wifi_mod.BRIDGE_NAME else (None, None)
+        result = asyncio.run(rm.status(None))
+        assert (result["lan_address"], result["lan_prefix"]) == ("192.0.2.1", 25)
+        read.side_effect = lambda _: (None, None)
+        result = asyncio.run(rm.status(None))
+        assert result["lan_address"] is None and result["lan_prefix"] is None
+
+
 def _async_value(value):
     """An awaitable returning `value` — for stubbing async helpers."""
     async def _coro(*_a, **_kw):
@@ -605,6 +622,60 @@ class TestOrchestration:
                 rows = [type("R", (), {"key": k, "value": v})()
                         for k, v in self._m.items()]
             return type("Res", (), {"all": lambda self: rows})()
+
+    def test_wifi_starts_from_saved_lan_profile_without_ethernet_carrier(self, monkeypatch):
+        import ipaddress
+        import subprocess
+        import pytest
+        rm, calls, aio = self._mod(monkeypatch)
+        monkeypatch.setattr(nc, "list_interfaces", lambda: [
+            {"name": n, "carrier": n == "eth0"} for n in ("eth0", "eth1", "wlan0")])
+        monkeypatch.setattr(nc, "is_wireless", lambda n: n == "wlan0")
+        monkeypatch.setattr(nc, "read_interface_address",
+                            lambda n: ("198.51.100.22", 24) if n == "eth0" else (None, None))
+        saved = mock.Mock(return_value=ipaddress.IPv4Interface("192.0.2.1/24"))
+        monkeypatch.setattr(nc, "offline_lan_address", saved)
+        monkeypatch.setattr(rm.wifi_mod, "bridge_exists", lambda: False)
+        bridge = mock.Mock()
+        monkeypatch.setattr(rm.wifi_mod, "create_lan_bridge", bridge)
+        start = mock.AsyncMock()
+        monkeypatch.setattr(rm.wifi_mod, "start", start)
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": "eth1", "lan_extra_interfaces": "wlan0",
+                                 "wifi_enabled": "true", "dhcp_enabled": "true"})
+        result = aio.run(rm.apply(session))
+        saved.assert_called_once_with(["eth1"])
+        bridge.assert_called_once_with(["eth1"], "192.0.2.1/24", also_flush=["wlan0"])
+        assert ("dhcp_start", rm.wifi_mod.BRIDGE_NAME) in calls
+        assert start.await_args.args[0].bridge == rm.wifi_mod.BRIDGE_NAME
+        assert result["lan_address"] == "192.0.2.1"
+        saved.side_effect = subprocess.TimeoutExpired("nmcli", 5)
+        with pytest.raises(rm.RouterModeError, match="saved LAN address"):
+            aio.run(rm.apply(session))
+        bridge.assert_called_once()
+
+    def test_managed_dhcp_switches_static_uplink_and_checks_lease(self, monkeypatch):
+        rm, calls, aio = self._mod(monkeypatch)
+        monkeypatch.setattr(nc, "read_interface_address",
+                            lambda n: ("198.51.100.22", 24) if n == "eth0" else ("192.0.2.1", 24))
+        lease = mock.Mock(side_effect=[False, True])
+        activate = mock.Mock(return_value={"interface": "eth0"})
+        monkeypatch.setattr(rm.wan_mod, "dhcp_ready", lease)
+        monkeypatch.setattr(rm.wan_mod, "apply", activate)
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": "eth1", "wan_mode": "dhcp", "wan_manage_dhcp": "true"})
+        aio.run(rm.apply(session))
+        assert activate.call_args.args[0].mode == "dhcp"
+        assert lease.call_count == 2
+        lease.side_effect = [True, True]
+        aio.run(rm.apply(session))
+        assert activate.call_count == 1
+        lease.side_effect = [False, False]
+        monkeypatch.setattr(rm, "teardown", mock.AsyncMock())
+        import pytest
+        with pytest.raises(rm.RouterModeError, match="DHCP lease"):
+            aio.run(rm.apply(session))
+        rm.teardown.assert_awaited_once()
 
     def test_gateway_mode_tears_everything_down(self, monkeypatch):
         rm, calls, aio = self._mod(monkeypatch)

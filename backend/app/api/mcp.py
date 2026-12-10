@@ -53,7 +53,13 @@ async def mcp_post(request: Request, session: AsyncSession = Depends(get_session
     token = snap
 
     if isinstance(body, list):  # batch (older protocol versions)
-        out = [r for r in [await mcp_server.handle(session, token, m) for m in body] if r is not None]
+        out = []
+        for m in body:
+            if await mcp_server.token_row(session, auth[7:].strip()) is None:
+                return JSONResponse({"error": "MCP token revoked"}, status_code=401)
+            reply = await mcp_server.handle(session, token, m)
+            if reply is not None:
+                out.append(reply)
         return JSONResponse(out) if out else Response(status_code=202)
     res = await mcp_server.handle(session, token, body)
     if res is None:

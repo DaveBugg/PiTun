@@ -9,7 +9,7 @@ already misses Telegram CDN ranges, new geosite categories, etc.
 Design — same shape as `sub_scheduler` and `circle_scheduler`:
 - Singleton task started from `app.main.lifespan`
 - Wakes once per `_CHECK_INTERVAL` seconds (1 hour by default — cheap)
-- Reads two settings on each tick (so toggles take effect without
+- Reads update settings and source URLs on each tick (so changes take effect without
   restarting the scheduler):
     geo_auto_update          on/off              default "true"
     geo_update_interval_days   N days             default 7
@@ -121,7 +121,7 @@ class GeoScheduler:
             # presumably wants the proxy usable on first launch, not the
             # next morning at 4 AM.
             logger.info("Geo scheduler: %s missing — initial download (bypassing window)", settings.xray_geoip_path)
-            await self._update_all()
+            await self._update_all(settings_map)
             return
 
         age_days = (time.time() - os.path.getmtime(settings.xray_geoip_path)) / 86_400
@@ -149,15 +149,15 @@ class GeoScheduler:
             "Geo scheduler: geoip.dat is %.1fd old (>=%dd), in window %02d:00-%02d:00 %s — updating",
             age_days, interval_days, window_start, window_end, tz_name,
         )
-        await self._update_all()
+        await self._update_all(settings_map)
 
-    async def _update_all(self) -> None:
+    async def _update_all(self, settings_map: dict[str, str]) -> None:
         from app.core.geo import update_geoip, update_geosite, update_mmdb
         # Run them in parallel; if one fails, the others still try.
         results = await asyncio.gather(
-            update_geoip(),
-            update_geosite(),
-            update_mmdb(),
+            update_geoip(settings_map.get("geoip_url")),
+            update_geosite(settings_map.get("geosite_url")),
+            update_mmdb(settings_map.get("geoip_mmdb_url")),
             return_exceptions=True,
         )
         names = ("geoip", "geosite", "mmdb")

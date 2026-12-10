@@ -36,7 +36,7 @@ export function AssistantMcp({ enabled, onToggle }: {
   const qc = useQueryClient()
   const confirm = useConfirm()
   const [name, setName] = useState('')
-  const [scope, setScope] = useState<'read' | 'plan'>('plan')
+  const [scope, setScope] = useState<'read' | 'plan'>('read')
   const [fresh, setFresh] = useState<string | null>(null)
   const url = `${window.location.origin}/api/mcp`
   const tokens = useQuery({ queryKey: ['assistant', 'mcp-tokens'], queryFn: () => assistantApi.mcpTokens(), enabled })
@@ -45,7 +45,14 @@ export function AssistantMcp({ enabled, onToggle }: {
     mutationFn: () => assistantApi.createMcpToken(name.trim(), scope),
     onSuccess: (r) => { setFresh(r.token); setName(''); refresh() },
   })
-  const revoke = useMutation({ mutationFn: (id: number) => assistantApi.revokeMcpToken(id), onSuccess: refresh })
+  const revoke = useMutation({
+    mutationFn: (id: number) => assistantApi.revokeMcpToken(id),
+    onSuccess: (_, id) => {
+      if (tokens.data?.some(row => row.id === id && fresh?.startsWith(row.prefix))) setFresh(null)
+      refresh()
+      void qc.invalidateQueries({ queryKey: ['assistant', 'pending'] })
+    },
+  })
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-800 p-3">
@@ -67,7 +74,7 @@ export function AssistantMcp({ enabled, onToggle }: {
               <div className="px-3 py-2 text-xs text-gray-600">{t('No tokens yet.', 'Токенов пока нет.')}</div>
             )}
             {(tokens.data ?? []).map((tk) => (
-              <div key={tk.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+              <div key={tk.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs break-all">
                 <KeyRound className="h-3.5 w-3.5 text-gray-500" />
                 <span className="text-gray-200">{tk.name}</span>
                 <span className="font-mono text-gray-600">{tk.prefix}…</span>
@@ -77,13 +84,25 @@ export function AssistantMcp({ enabled, onToggle }: {
                 </span>
                 <button type="button" aria-label={t('Revoke', 'Отозвать')} className="text-gray-600 hover:text-red-400"
                         onClick={async () => {
-                          if (await confirm({ title: t('Revoke this token?', 'Отозвать этот токен?'), danger: true })) revoke.mutate(tk.id)
+                          if (await confirm({
+                            title: t('Revoke this token?', 'Отозвать этот токен?'),
+                            body: t(
+                              `Access for “${tk.name}” will stop and its pending plans will be rejected. Started actions will continue.`,
+                              `Клиент «${tk.name}» потеряет доступ. Его ожидающие планы будут отклонены. Уже запущенные операции продолжатся.`,
+                            ),
+                            danger: true,
+                          })) revoke.mutate(tk.id)
                         }}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
             ))}
           </div>
+          {revoke.error && <div role="alert" className="text-xs text-red-400">{apiErrorText(revoke.error, t('Could not revoke access', 'Не удалось отозвать доступ'))}</div>}
+          <p className="text-xs text-gray-400">
+            {t('Read is enough for the manual and diagnostics. Allow plans only if this client should propose changes.',
+              'Для базы знаний и диагностики достаточно чтения. Разрешайте планы только клиентам, которые должны предлагать изменения.')}
+          </p>
           <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate() }}>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60}
                    placeholder={t('token name, e.g. laptop', 'имя токена, например ноутбук')} className={`${INPUT} flex-1 min-w-40`} />

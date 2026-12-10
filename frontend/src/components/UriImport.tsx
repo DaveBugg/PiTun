@@ -3,6 +3,7 @@ import { Upload, Link } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useQueryClient } from '@tanstack/react-query'
 import { useImportNodes } from '@/hooks/useNodes'
+import { invalidateNodes } from '@/lib/panelQueries'
 import { nodesApi } from '@/api/client'
 
 interface Props {
@@ -85,7 +86,7 @@ export function UriImport({ onDone, onCancel }: Props) {
       try {
         const bundle = JSON.parse(uris)
         const data = await nodesApi.importJSON(bundle, false)
-        qc.invalidateQueries({ queryKey: ['nodes'] })
+        void invalidateNodes(qc)
         setResult({ imported: data.imported, skipped: data.skipped, errors: data.errors })
         onDone?.(data.imported)
       } catch (err) {

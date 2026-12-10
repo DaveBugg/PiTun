@@ -20,6 +20,7 @@ import { networkApi } from '@/api/client'
 import { rememberLanPanel } from '@/lib/panelReachability'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { useConfirm } from '@/components/ConfirmModal'
 import { useT } from '@/hooks/useT'
 
 /**
@@ -37,6 +38,7 @@ import { useT } from '@/hooks/useT'
  */
 export default function RouterPage() {
   const t = useT()
+  const confirm = useConfirm()
   const {
     isLoading, draft, val, isChecked, set,
     hasChanges, save, saving, saved, error,
@@ -56,6 +58,19 @@ export default function RouterPage() {
 
   const mode = String(val('operating_mode') || 'gateway')
   const isRouter = mode === 'router'
+  const saveNetwork = async () => {
+    const requestDhcp = isRouter && val('wan_mode') === 'dhcp' &&
+      ['operating_mode', 'wan_mode', 'wan_interface', 'wan_vlan_id', 'wan_mac_clone'].some(k => k in draft)
+    if (requestDhcp && !await confirm({
+      title: t('Use DHCP on the uplink?', 'Получать адрес WAN по DHCP?'),
+      body: t(
+        'The WAN address can change and this session may disconnect. Connect locally from LAN, verify internet access and confirm the change in the banner.',
+        'Адрес WAN может измениться, а текущая сессия прерваться. Подключитесь со стороны LAN, проверьте интернет и подтвердите изменение в верхней панели.',
+      ),
+      confirmLabel: t('Apply DHCP', 'Применить DHCP'), cancelLabel: t('Cancel', 'Отмена'), danger: true,
+    })) return
+    save(requestDhcp ? { wan_mode: 'dhcp' } : {})
+  }
 
   if (isLoading) return (
     <div className="p-6">
@@ -104,7 +119,7 @@ export default function RouterPage() {
             </span>
           )}
           <button
-            onClick={save}
+            onClick={saveNetwork}
             disabled={!hasChanges || saving}
             className={clsx(
               'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors',

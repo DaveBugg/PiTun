@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { serversApi } from '@/api/client'
+import { invalidateNodes } from '@/lib/panelQueries'
 import type {
   ServerCreate, ServerUpdate,
   ServerDeploymentProtocol, ServerDeploymentUpsert,
@@ -39,7 +40,10 @@ export function useUpdateServer() {
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: ServerUpdate }) =>
       serversApi.update(id, data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['servers'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['xui', 'servers'] })
+      qc.invalidateQueries({ queryKey: ['servers'] })
+    },
   })
 }
 
@@ -47,7 +51,11 @@ export function useDeleteServer() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => serversApi.delete(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['servers'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['xui', 'servers'] })
+      qc.invalidateQueries({ queryKey: ['servers'] })
+      void invalidateNodes(qc)
+    },
   })
 }
 
@@ -114,7 +122,7 @@ export function useCreateNodeFromDeployment() {
     onSuccess: (_data, vars) => {
       // Invalidate both: nodes list got a new entry, and the deployment
       // status flipped to "deployed" + got a last_node_id.
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
       qc.invalidateQueries({ queryKey: ['servers', vars.serverId, 'deployments'] })
     },
   })
@@ -157,7 +165,7 @@ export function useRemoveClient() {
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['servers', vars.serverId, 'wg-clients'] })
       // Linked Nodes may have flipped to client_orphan — refresh nodes.
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
     },
   })
 }
@@ -170,7 +178,7 @@ export function useSyncClients() {
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['servers', vars.serverId, 'wg-clients'] })
       // Sync may have orphaned Nodes that map to server-side-deleted peers.
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
     },
   })
 }
@@ -184,7 +192,7 @@ export function useExportClientToNode() {
       serversApi.exportClientToNode(serverId, name, body ?? {}, direct),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['servers', vars.serverId, 'wg-clients'] })
-      qc.invalidateQueries({ queryKey: ['nodes'] })
+      void invalidateNodes(qc)
     },
   })
 }

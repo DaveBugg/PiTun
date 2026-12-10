@@ -8,10 +8,11 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.assistant import settings as asettings
+from app.assistant.storage import ProtectedStateError, unpack
 from app.core.auth import get_current_user
 from app.database import get_session
 from app.models import AssistantConversation, AssistantFact, AssistantMessage, AssistantPlan, McpToken, User
@@ -246,12 +247,12 @@ async def get_conversation(cid: int, session: AsyncSession = Depends(get_session
     conv = await session.get(AssistantConversation, cid)
     if conv is None:
         raise HTTPException(404, "Conversation not found")
-    red = Redactor(json.loads(conv.redaction_map or "{}"))
+    red = Redactor(unpack(conv.redaction_map or "{}", fallback={}))
     rows = (await session.exec(select(AssistantMessage).where(AssistantMessage.conversation_id == cid)
                                .order_by(AssistantMessage.id))).all()
     plans = {p.id: plan_view(p) for p in (await session.exec(
         select(AssistantPlan).where(AssistantPlan.conversation_id == cid))).all()}
-    from app.assistant.agent import _short_args
+    from app.assistant.agent import _short_args, knowledge_sources
     items = []
     for r in rows:
         m = json.loads(r.content)
@@ -270,6 +271,8 @@ async def get_conversation(cid: int, session: AsyncSession = Depends(get_session
             for tc in m.get("tool_calls") or []:
                 items.append({"kind": "tool", "name": tc.get("name"),
                               "summary": red.reveal(_short_args(tc.get("name") or "", tc.get("arguments") or {}))})
+        elif m["role"] == "tool" and m.get("name") == "knowledge_base" and not m.get("is_error"):
+            items.append({"kind": "sources", "articles": knowledge_sources(m["content"])["articles"]})
         elif m["role"] == "tool" and m.get("plan_id") in plans:
             items.append({"kind": "plan", "plan": plans[m["plan_id"]]})
     return {"id": conv.id, "title": conv.title, "items": items}
@@ -414,12 +417,21 @@ async def create_mcp_token(body: McpTokenIn, session: AsyncSession = Depends(get
 
 
 @router.delete("/mcp/tokens/{tid}", status_code=204)
-async def revoke_mcp_token(tid: int, session: AsyncSession = Depends(get_session)):
+async def revoke_mcp_token(tid: int, session: AsyncSession = Depends(get_session),
+                           user: User = Depends(get_current_user)):
+    from datetime import datetime, timezone
+    from sqlalchemy import update
     row = await session.get(McpToken, tid)
     if row is None:
         raise HTTPException(404, "Token not found")
     row.revoked = True
     session.add(row)
+    conversations = select(AssistantConversation.id).where(
+        AssistantConversation.source == "mcp", AssistantConversation.mcp_token_id == tid)
+    await session.execute(update(AssistantPlan).where(
+        col(AssistantPlan.conversation_id).in_(conversations), AssistantPlan.status == "pending")
+        .values(status="rejected", decided_at=datetime.now(timezone.utc), decided_by=user.username,
+                steps="[]", before="[]").execution_options(synchronize_session=False))
     await session.commit()
 
 
@@ -458,12 +470,17 @@ async def decide_plan(plan_id: int, decision: str, session: AsyncSession = Depen
     if plan is None:
         raise HTTPException(404, "Plan not found")
     owner = await session.get(AssistantConversation, plan.conversation_id)
-    if not (owner is not None and owner.source == "mcp" and (await asettings.load(session)).mcp_enabled):
+    if owner is not None and owner.source == "mcp":
+        if decision == "approve" and not (await asettings.load(session)).mcp_enabled:
+            raise HTTPException(409, "MCP is disabled")
+    else:
         await _require_enabled(session)
     if decision == "undo":
         if plan.status not in ("executed", "failed"):
             raise HTTPException(409, f"Only an executed plan can be undone (this one is {plan.status})")
         view = await undo_plan(plan_id, user.username)
+        if view is None:
+            raise HTTPException(404, "Plan not found")
         if "undo_ok" not in view:
             raise HTTPException(409, "Nothing in this plan can be undone")
         return view
@@ -472,8 +489,15 @@ async def decide_plan(plan_id: int, decision: str, session: AsyncSession = Depen
     cid = plan.conversation_id
     conv = await session.get(AssistantConversation, cid)
     from_mcp = conv is not None and conv.source == "mcp"
-    view = await execute_plan(plan_id, user.username, approve=(decision == "approve"))
+    try:
+        view = await execute_plan(plan_id, user.username, approve=(decision == "approve"))
+    except ProtectedStateError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if view is None:
+        raise HTTPException(404, "Plan not found")
     if view.get("claimed") is False:
+        if view["status"] == "pending":
+            raise HTTPException(409, "The originating MCP token is no longer authorized")
         raise HTTPException(409, f"Plan is already {view['status']}")
     ran = decision == "approve" and view["status"] in ("executed", "failed")
     if ran and not from_mcp:
@@ -493,7 +517,7 @@ async def decide_plan(plan_id: int, decision: str, session: AsyncSession = Depen
             return
         if view.get("jobs"):
             c = await session.get(AssistantConversation, cid)
-            await store_plan_note(cid, view, jobs_note(view, Redactor(json.loads(c.redaction_map or "{}"))))
+            await store_plan_note(cid, view, jobs_note(view, Redactor(unpack(c.redaction_map or "{}"))))
         async for ev in run_turn(cid, user.username):
             yield ev
     return _stream(gen())

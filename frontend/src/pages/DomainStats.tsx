@@ -2,7 +2,8 @@ import { SearchableSelect } from '@/components/SearchableSelect'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowDown, ArrowUp, Eraser, ListPlus, Loader2, Search, Trash2 } from 'lucide-react'
-import { balancersApi, domainStatsApi, nodesApi, routingApi } from '@/api/client'
+import { balancersApi, domainStatsApi, routingApi } from '@/api/client'
+import { useNodes } from '@/hooks/useNodes'
 import { useConfirm } from '@/components/ConfirmModal'
 import { ModalShell } from '@/components/ModalShell'
 import { useRoutingSets } from '@/hooks/useRoutingSets'
@@ -339,7 +340,10 @@ export function DomainStats() {
             ? { query: q, min_hits: minHits > 1 ? minHits : undefined, since_days: sinceDays > 0 ? sinceDays : undefined }
             : { domains: [...picked] }}
           onClose={() => setRuleOpen(false)}
-          onDone={(msg) => { setRuleOpen(false); setNotice(msg); setPicked(new Set()); setAllMatching(false) }}
+          onDone={(msg) => {
+            qc.invalidateQueries({ queryKey: ['routing'] })
+            setRuleOpen(false); setNotice(msg); setPicked(new Set()); setAllMatching(false)
+          }}
         />
       )}
       {cleanOpen && data && (
@@ -372,7 +376,7 @@ function RuleModal({ count, body, onClose, onDone }: {
   const [ruleId, setRuleId] = useState('')
 
   const { data: rules = [] } = useQuery({ queryKey: ['routing', 'rules'], queryFn: () => routingApi.listRules() })
-  const { data: nodes = [] } = useQuery({ queryKey: ['nodes', 'all-for-rule'], queryFn: () => nodesApi.list() })
+  const { data: nodes = [] } = useNodes()
   const { data: balancers = [] } = useQuery({ queryKey: ['balancers'], queryFn: () => balancersApi.list() })
   const { data: sets = [] } = useRoutingSets()
 
