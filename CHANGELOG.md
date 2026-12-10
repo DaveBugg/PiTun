@@ -26,6 +26,7 @@ PiTun 1.8.2 adds a skippable **network setup wizard**, connects the **AI assista
 - Background updates preserve local edits in settings forms. Opening a list does not trigger a new SSH connectivity test.
 - The **Custom** geo profile remembers your own source URLs when you switch to a preset. Select it to restore those sources. The panel updates file status when the download finishes.
 - Updated the sidebar logo and browser icon.
+- Improved light-theme contrast for the mobile menu, experimental balancer badges and DNS logging warning.
 
 ### ⚠️ Upgrading
 

@@ -232,15 +232,12 @@ export function Layout() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-30 bg-black/70 dark:bg-black/60 backdrop-blur-xs md:hidden"
           aria-hidden="true"
         />
       )}
 
-      {/* Sidebar — solid saturated gradient (dark navy → near-black in
-          dark theme; soft-slate in light).
-
-          Responsive layout (since v1.3.0-beta.6):
+      {/* Responsive layout:
           - **Mobile (< md):** completely hidden by default; slides in as
             a full-height off-canvas drawer when `mobileMenuOpen=true`
             (entry point: floating home button bottom-right). Always
@@ -253,7 +250,7 @@ export function Layout() {
       <aside
         className={clsx(
           // Base — flex column, themed panel surface + right border.
-          'flex flex-col border-r border-gray-800/70 transition-all duration-200',
+          'panel-sidebar flex flex-col border-r border-gray-800/70 transition-all duration-200',
           // Mobile (< md): fixed overlay, animated slide-in/out via
           // translate-x. Width fixed at w-72 for legibility.
           'fixed inset-y-0 left-0 z-40 w-72',
@@ -266,9 +263,6 @@ export function Layout() {
         {/* Logo */}
         <div className="flex items-center gap-2 px-4 py-4 border-b border-gray-800">
           <img src="/favicon.svg" alt="" className="h-8 w-8 shrink-0" />
-          {/* `text-gray-100` instead of `text-white` so the logo flips
-              to dark on the light theme (white would stay invisible on
-              the soft-gray sidebar in light mode). */}
           {/* Logo label — hidden only when desktop sidebar is in
               icon-only collapsed state. On mobile the drawer is
               always expanded width, so the label always shows. */}
@@ -319,7 +313,7 @@ export function Layout() {
               {experimental && (
                 <span
                   className={clsx(
-                    'rounded-sm border border-amber-700/50 bg-amber-950/30 px-1 text-[9px] uppercase tracking-wide text-amber-400',
+                    'experimental-badge px-1 text-[9px]',
                     sidebarCollapsed && 'md:hidden',
                   )}
                   title="Experimental"
@@ -543,8 +537,8 @@ export function Layout() {
           'fixed bottom-4 right-4 z-30 md:hidden',
           'flex items-center justify-center',
           'h-12 w-12 rounded-full',
-          'bg-brand-50 dark:bg-brand-600/85 text-white shadow-lg backdrop-blur-sm',
-          'hover:bg-brand-500 active:scale-95 transition-all',
+          'bg-brand-50 text-brand-700 dark:bg-brand-600/85 dark:text-white shadow-lg backdrop-blur-sm',
+          'hover:bg-brand-100 dark:hover:bg-brand-500 active:scale-95 transition-all',
           'border border-brand-400/40',
           mobileMenuOpen && 'opacity-0 pointer-events-none',
         )}

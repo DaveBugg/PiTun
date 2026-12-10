@@ -143,7 +143,7 @@ export function DomainStats() {
       </div>
 
       {data && !data.log_level_ok && (
-        <div className="rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2 text-xs text-amber-300 flex items-start gap-2">
+        <div className="rounded-lg border border-orange-200 bg-orange-100 px-3 py-2 text-xs text-orange-900 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-300 flex items-start gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
             {t(

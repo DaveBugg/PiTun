@@ -280,6 +280,26 @@
   }
 }
 @layer components {
+  /* The mobile drawer needs its own opaque surface over the dimmed page. */
+  @media (width < 48rem) {
+    [data-theme='light'] .panel-sidebar {
+      background-color: rgb(16 24 40);
+      --color-gray-100: white;
+      --color-gray-200: white;
+      --color-gray-300: white;
+      --color-gray-400: white;
+      --color-gray-500: rgb(228 231 236);
+      --color-gray-600: rgb(228 231 236);
+      --color-gray-800: rgb(52 64 84);
+      --color-brand-50: var(--color-brand-600);
+      --color-brand-700: white;
+    }
+  }
+
+  .experimental-badge {
+    @apply rounded-sm border border-orange-200 bg-orange-100 text-orange-700 uppercase tracking-wide dark:border-amber-700/50 dark:bg-amber-950/30 dark:text-amber-400;
+  }
+
   .fleet-button { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-200 hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50; }
   .fleet-button.fleet-accent { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500; }
   .group-form { @apply space-y-4 rounded-xl border border-gray-800 bg-surface-raised p-4 sm:p-5 text-sm text-gray-300; }

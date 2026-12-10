@@ -202,7 +202,7 @@ export function Balancers() {
         <div className="flex items-center gap-2">
           <Layers className="h-5 w-5 text-brand-400" />
           <h1 className="text-xl font-bold text-gray-100">{t('Balancer Groups', 'Группы балансировки')}</h1>
-          <span className="rounded-sm border border-amber-700/50 bg-amber-950/30 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-amber-400">
+          <span className="experimental-badge px-1.5 py-0.5 text-[10px]">
             {t('experimental', 'экспериментально')}
           </span>
         </div>
@@ -220,9 +220,9 @@ export function Balancers() {
         {t('Use', 'Используйте')} <span className="font-mono text-gray-400">balancer:&lt;id&gt;</span> {t('as the action in routing rules.', 'как действие в правилах маршрутизации.')}
       </p>
 
-      <div className="rounded-lg border border-amber-800/40 bg-amber-950/20 px-3 py-2.5 text-xs text-amber-200/90 space-y-1.5">
+      <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2.5 text-xs text-orange-900 dark:border-amber-800/40 dark:bg-amber-950/20 dark:text-amber-200/90 space-y-1.5">
         <p className="font-medium">{t('How this differs from NodeCircle', 'Чем это отличается от NodeCircle')}</p>
-        <ul className="list-disc list-inside space-y-1 text-amber-200/80">
+        <ul className="list-disc list-inside space-y-1 dark:text-amber-200/80">
           <li>{t(
             'NodeCircle keeps ONE active node and switches it on a timer, choosing by measured ping and speed (with a speed target, health checks, subscription sync and country exclusions). It serves the general "proxy" action. For "give me the best node", use it.',
             'NodeCircle держит ОДНУ активную ноду и меняет её по таймеру, выбирая по измеренному пингу и скорости (с целевой скоростью, проверкой живости, синхронизацией с подпиской и исключением стран). Он обслуживает общее действие «proxy». Если нужна «лучшая нода», берите его.',
