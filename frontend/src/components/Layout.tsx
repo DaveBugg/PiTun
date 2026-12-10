@@ -232,7 +232,7 @@ export function Layout() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-black/70 dark:bg-black/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-y-0 right-0 left-72 dark:left-0 z-30 bg-black/70 dark:bg-black/60 backdrop-blur-xs md:hidden"
           aria-hidden="true"
         />
       )}

@@ -280,19 +280,14 @@
   }
 }
 @layer components {
-  /* The mobile drawer needs its own opaque surface over the dimmed page. */
+  /* Blur the page under the light drawer, with the dimmer outside it. */
   @media (width < 48rem) {
     [data-theme='light'] .panel-sidebar {
-      background-color: rgb(16 24 40);
-      --color-gray-100: white;
-      --color-gray-200: white;
-      --color-gray-300: white;
-      --color-gray-400: white;
-      --color-gray-500: rgb(228 231 236);
-      --color-gray-600: rgb(228 231 236);
-      --color-gray-800: rgb(52 64 84);
-      --color-brand-50: var(--color-brand-600);
-      --color-brand-700: white;
+      background-color: rgb(248 250 255 / 72%);
+      backdrop-filter: blur(8px);
+      --color-gray-400: var(--color-gray-200);
+      --color-gray-500: var(--color-gray-300);
+      --color-gray-600: var(--color-gray-300);
     }
   }
 
