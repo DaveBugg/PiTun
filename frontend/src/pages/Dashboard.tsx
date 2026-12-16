@@ -1,4 +1,5 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
+import { formatBytes, formatUptime } from '@/lib/trafficFormat'
 import { useState, useRef, useEffect } from 'react'
 import {
   Play, Square, RotateCw,
@@ -49,23 +50,6 @@ const INBOUND_MODES_BASE: { value: InboundMode; label: string; disabled?: boolea
   { value: 'tun',    label: 'TUN',  disabled: true },
   { value: 'both',   label: 'Both', disabled: true },
 ]
-
-function formatUptime(seconds?: number | null): string {
-  if (!seconds) return '—'
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}h ${m}m`
-  if (m > 0) return `${m}m ${s}s`
-  return `${s}s`
-}
-
-function formatBytes(bytes?: number | null): string {
-  if (!bytes) return '—'
-  if (bytes > 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
-  if (bytes > 1e6) return `${(bytes / 1e6).toFixed(1)} MB`
-  return `${(bytes / 1e3).toFixed(0)} KB`
-}
 
 // ── Service status tile — used in the Glance-inspired top-of-dashboard
 // "what's the system actually doing right now" row. Status semantics:

@@ -28,6 +28,20 @@ class DomainStat(SQLModel, table=True):
     ips: str = "[]"                    # JSON: up to 4 recent public IPs
 
 
+class DestinationBucket(SQLModel, table=True):
+    """Optional source dimension. No request bodies or Xray session IDs."""
+    hour: int = Field(primary_key=True)
+    host: str = Field(primary_key=True)
+    scope: str = Field(primary_key=True)
+    route: str = Field(primary_key=True)
+    network: str = Field(primary_key=True)
+    port: int = Field(primary_key=True)
+    client: str = Field(default="off", primary_key=True)
+    attempts: int = 0
+    errors: int = 0
+    last_seen: int = Field(index=True)
+
+
 class Node(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str

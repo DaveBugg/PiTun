@@ -70,7 +70,8 @@ export default function App() {
         <Route path="/devices"       element={<Devices />} />
         <Route path="/group"         element={<Group />} />
         <Route path="/dns"           element={<DNS />} />
-        <Route path="/domains"       element={<DomainStats />} />
+        <Route path="/statistics"    element={<DomainStats />} />
+        <Route path="/domains"       element={<Navigate to="/statistics" replace />} />
         <Route path="/geodata"       element={<GeoData />} />
         <Route path="/logs"          element={<Logs />} />
         <Route path="/diagnostics"   element={<Diagnostics />} />

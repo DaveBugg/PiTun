@@ -1,9 +1,10 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Wifi, WifiOff, Radar, Search, RotateCcw, Pencil, Trash2,
   ShieldCheck, ShieldBan, ShieldMinus, Check, X,
-  Activity, Clock, ListFilter, Tag,
+  Activity, Clock, ListFilter, Tag, ChartNoAxesCombined,
 } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import { useConfirm, useNotice } from '@/components/ConfirmModal'
@@ -598,6 +599,12 @@ export function Devices() {
                           {d.name && d.hostname && (
                             <div className="text-xs text-gray-500">{d.hostname}</div>
                           )}
+                          <Link to={`/statistics?device=${d.id}`}
+                            className="inline-flex items-center gap-1 mt-1 text-xs font-medium text-brand-700 dark:text-brand-300 hover:underline"
+                            aria-label={t(`Destinations for ${d.name || d.hostname || d.ip || d.mac}`,
+                              `Назначения для ${d.name || d.hostname || d.ip || d.mac}`)}>
+                            <ChartNoAxesCombined size={13} />{t('Destinations', 'Назначения')}
+                          </Link>
                         </div>
                       )}
                     </td>

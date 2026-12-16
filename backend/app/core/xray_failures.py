@@ -26,6 +26,11 @@ _FAILURES = (
 )
 
 
+def is_dial_failure(line: str, start: int) -> bool:
+    detail = line[start:start + 1536].lower()
+    return "context canceled" not in detail and any(reason in detail for reason in _FAILURES)
+
+
 @dataclass(frozen=True)
 class FailureBurst:
     node_id: int
@@ -68,8 +73,7 @@ class XrayConnectionObserver:
         if not request or now - request[0] > self.MAX_AGE:
             return None
         _, node_id, host_key = request
-        detail = line[error.end():error.end() + 1536].lower()
-        if "context canceled" in detail or not any(reason in detail for reason in _FAILURES):
+        if not is_dial_failure(line, error.end()):
             return None
         # Cooldown limits accelerated checks, never the displayed error count.
         if self._observe:

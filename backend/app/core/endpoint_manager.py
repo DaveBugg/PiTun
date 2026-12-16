@@ -266,6 +266,8 @@ class EndpointProcess:
             self._observer = None
             return
         clock = asyncio.get_running_loop().time
+        from app.core.destination_stats import DestinationObserver
+        destinations = DestinationObserver(self.key) if self.key else None
         try:
             async for line in process.stdout:
                 if self._process is not process:
@@ -277,6 +279,8 @@ class EndpointProcess:
                     except Exception as exc:
                         self._observer = None
                         logger.warning("Endpoint %d monitor paused (%s)", self.endpoint_id, type(exc).__name__)
+                if destinations is not None and self._observer is not None:
+                    destinations.feed(text, clock())
                 level = self.log_level
                 if level == "none" or (level == "error" and "[Error]" not in text[:40]):
                     continue

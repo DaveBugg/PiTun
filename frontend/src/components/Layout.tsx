@@ -23,7 +23,7 @@ import {
   Activity,
   Router as RouterIcon,
   Settings2,
-  ListChecks,
+  ChartNoAxesCombined,
   Sun,
   Moon,
   Cloud,
@@ -64,7 +64,7 @@ const NAV: { to: string; icon: typeof Scale; label: string; experimental?: boole
   { to: '/xui',          icon: Layers,          label: 'X-ui'          },
   { to: '/chains',       icon: GitBranch,       label: 'Chains'        },
   { to: '/dns',          icon: Network,         label: 'DNS'           },
-  { to: '/domains',      icon: ListChecks,      label: 'Domains'       },
+  { to: '/statistics',   icon: ChartNoAxesCombined, label: 'Statistics' },
   { to: '/geodata',      icon: Globe,           label: 'GeoData'       },
   { to: '/devices',      icon: Monitor,         label: 'Devices'       },
   { to: '/group',        icon: Users,           label: "PiTun's Group" },
@@ -309,7 +309,7 @@ export function Layout() {
               {/* Same rule as the logo: label disappears only when
                   desktop sidebar is collapsed; mobile drawer always
                   shows labels. */}
-              <span className={clsx(sidebarCollapsed && 'md:hidden')}>{label}</span>
+              <span className={clsx(sidebarCollapsed && 'md:hidden')}>{to === '/statistics' ? t(label, 'Статистика') : label}</span>
               {experimental && (
                 <span
                   className={clsx(

@@ -39,6 +39,10 @@ import type {
   XuiPanelUpdateInfo,
   XuiPanelUpdateResult,
   DomainStatsPage,
+  DestinationPage,
+  DestinationQuery,
+  DomainFilter,
+  TrafficSnapshot,
   ProcessesResponse,
   ResourceLimitsResponse,
   ResourceLimitsSaved,
@@ -585,9 +589,17 @@ export const resourcesApi = {
 }
 
 export const domainStatsApi = {
+  destinations: (params: DestinationQuery) =>
+    http.get<DestinationPage>('/domain-stats/destinations', { params }).then(r => r.data),
+  collectDestinations: (enabled: boolean, by_device?: boolean) =>
+    http.put<{ enabled: boolean }>('/domain-stats/destinations', { enabled, by_device }).then(r => r.data),
+  clearDestinations: () => http.delete('/domain-stats/destinations').then(r => r.data),
+  traffic: () => http.get<TrafficSnapshot>('/domain-stats/traffic').then(r => r.data),
+  filter: (data: DomainFilter) =>
+    http.put<DomainStatsConfig>('/domain-stats/filter', data).then(r => r.data),
   list: (params: DomainStatsQuery) =>
     http.get<DomainStatsPage>('/domain-stats', { params }).then(r => r.data),
-  updateConfig: (data: Partial<DomainStatsConfig>) =>
+  updateConfig: (data: Partial<Omit<DomainStatsConfig, 'overrides'>>) =>
     http.put<DomainStatsConfig>('/domain-stats/config', data).then(r => r.data),
   prune: (data: {
     everything?: boolean

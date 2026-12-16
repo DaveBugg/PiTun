@@ -4,6 +4,32 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.7 — 2026-12-17
+
+PiTun 1.8.7 replaces **Domains** with **Statistics**. See which destinations a device tried to reach, which route Xray selected and where connection errors occurred.
+
+### ✨ What's new
+
+- **Destinations** opens first. Filter the last 24 hours or 7 days by traffic source, device, route or destination. Expand a domain or IP to compare attempts and errors by device, node and port. Create or extend a routing rule from an observed destination.
+- **Devices** links directly to the selected client's report. You can also search by name, IP or MAC in Statistics. The box's own connections appear separately. If the source is ambiguous, PiTun leaves it unidentified.
+- **Overview** shows traffic by outbound route alongside DNS counts. **Connections** lists active public TCP peers of the main Xray process and shows possible node matches.
+- **DNS filters** exclude exact node addresses by default, including nodes from subscriptions. Other names in the same zone remain visible. You can hide individual names or stop counting them.
+
+### 🛠️ Install / UX polish
+
+- Existing `/domains` bookmarks redirect to `/statistics`. The built-in guide explains how to read each report and how to enable collection.
+
+### 🔧 Under the hood
+
+- The main Xray process and each Proxy Endpoint have separate counters. The report counts routing attempts and recognized connection errors. A routing attempt alone cannot confirm that a site responded.
+- PiTun retains up to 7 days or 50,000 hourly destination records on the box. Records contain the host or IP, port, transport and route. Device attribution adds a device identifier or source IP. Page paths and query strings are excluded.
+
+### ⚠️ Notes on upgrading
+
+- Database migrations `042` and `043` run on startup. Existing DNS history is preserved. Earlier destination records stay anonymous.
+- Destination collection and device attribution start **off**. To see new activity by device, enable **Collect destinations** and then **By device**. Turning collection off preserves stored history. Use the clear action to remove it.
+- Devices behind another router using NAT may appear as a single source. The bundled Xray version remains `26.11.9`.
+
 ## v1.8.6 — 2026-12-16
 
 PiTun 1.8.6 keeps your selected **GeoData** files during upgrades, prevents repeated **NaiveProxy** restarts and shows when **Xray** has recovered after an update timeout.

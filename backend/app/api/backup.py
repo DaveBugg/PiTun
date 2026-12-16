@@ -32,6 +32,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import APP_VERSION
+from app.core.domain_stats import KEY_OVERRIDES
+from app.core.destination_sources import DEVICE_SETTING
 from app.database import get_session
 from app.models import (
     BalancerGroup,
@@ -84,6 +86,7 @@ _SECTIONS: List[tuple[str, Any, Any]] = [
 # in the bundle the UI calls safe to share, even though the settings endpoint
 # itself never returns them.
 _SECRET_SETTING_KEYS = frozenset({
+    KEY_OVERRIDES,  # Names chosen from the private DNS report.
     "wifi_passphrase",
     "wan_pppoe_password",
     "lan_proxy_auth_pass",
@@ -115,7 +118,9 @@ async def export_backup(
     sections: Dict[str, List[Dict[str, Any]]] = {}
     for name, model, order_col in _SECTIONS:
         rows = (await session.exec(select(model).order_by(order_col))).all()
-        sections[name] = [_row_to_dict(r, name, include_secrets) for r in rows]
+        # Recording activity by device requires consent on the destination box.
+        sections[name] = [_row_to_dict(r, name, include_secrets) for r in rows
+                          if name != "settings" or r.key != DEVICE_SETTING]
 
     payload = {
         "kind": BUNDLE_KIND,
@@ -177,6 +182,10 @@ def _validate_envelope(bundle: Dict[str, Any]) -> Dict[str, Any]:
     sections = bundle.get("sections")
     if not isinstance(sections, dict):
         raise HTTPException(400, "Backup has no 'sections' object")
+    if isinstance(sections.get("settings"), list):
+        sections = {**sections, "settings": [
+            row for row in sections["settings"] if not isinstance(row, dict) or row.get("key") != DEVICE_SETTING
+        ]}
     return sections
 
 
@@ -215,6 +224,8 @@ async def _build_plan(
         existing_keys = {
             (r.key if name == "settings" else r.id) for r in existing_rows
         }
+        if name == "settings":
+            existing_keys.discard(DEVICE_SETTING)
         incoming_keys = {_natural_key(name, r) for r in incoming if isinstance(r, dict)}
 
         would_update = len(incoming_keys & existing_keys)
@@ -285,6 +296,8 @@ async def commit_restore(
 
         existing_rows = (await session.exec(select(model))).all()
         by_key = {(r.key if name == "settings" else r.id): r for r in existing_rows}
+        if name == "settings":
+            by_key.pop(DEVICE_SETTING, None)
         seen: set = set()
 
         for raw in incoming:

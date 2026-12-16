@@ -17,22 +17,26 @@ import ipaddress
 import json
 import logging
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy import case
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlmodel import delete, func, select
+from sqlmodel import col, delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_async_engine
-from app.models import DomainStat, Settings as DBSettings
+from app.models import DomainStat, Node, Settings as DBSettings
 
 log = logging.getLogger("pitun.domain_stats")
 
 KEY_ENABLED = "collect_domain_stats"
 KEY_RETENTION = "domain_stats_retention_days"
 KEY_MAX_ROWS = "domain_stats_max_rows"
+KEY_EXCLUDE_NODES = "domain_stats_exclude_nodes"
+KEY_OVERRIDES = "domain_stats_overrides"
+MAX_OVERRIDES = 500
 
 DEFAULT_RETENTION_DAYS = 90
 DEFAULT_MAX_ROWS = 20_000
@@ -127,6 +131,8 @@ def _int(raw: str, default: int, lo: int, hi: int) -> int:
 
 async def get_config(session: AsyncSession) -> Dict[str, object]:
     return {
+        "exclude_nodes": (await _get(session, KEY_EXCLUDE_NODES, "true")).lower() == "true",
+        "overrides": await _overrides(session),
         "enabled": (await _get(session, KEY_ENABLED, "false")).lower() == "true",
         "retention_days": _int(await _get(session, KEY_RETENTION, str(DEFAULT_RETENTION_DAYS)), DEFAULT_RETENTION_DAYS, 0, 3650),
         "max_rows": _int(await _get(session, KEY_MAX_ROWS, str(DEFAULT_MAX_ROWS)), DEFAULT_MAX_ROWS, 100, 1_000_000),
@@ -136,7 +142,11 @@ async def get_config(session: AsyncSession) -> Dict[str, object]:
 async def set_config(
     session: AsyncSession, *, enabled: Optional[bool] = None,
     retention_days: Optional[int] = None, max_rows: Optional[int] = None,
+    exclude_nodes: Optional[bool] = None,
 ) -> Dict[str, object]:
+    if exclude_nodes is not None:
+        await flush()
+        await _set(session, KEY_EXCLUDE_NODES, "true" if exclude_nodes else "false")
     if enabled is not None:
         await _set(session, KEY_ENABLED, "true" if enabled else "false")
     if retention_days is not None:
@@ -147,6 +157,94 @@ async def set_config(
     global _enabled_checked
     _enabled_checked = 0.0               # re-read on the next DNS line
     return await get_config(session)
+
+
+async def _overrides(session: AsyncSession) -> dict[str, str]:
+    raw = await _get(session, KEY_OVERRIDES, "{}")
+    try:
+        values = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(values, dict):
+        return {}
+    return {name: mode for name, mode in values.items()
+            if mode in ("hide", "ignore") and clean_domain(name) == name}
+
+
+async def change_override(session: AsyncSession, domain: str, mode: str) -> None:
+    name = clean_domain(domain)
+    if not name or "*" in name or any(c in name for c in "/:@?#"):
+        raise ValueError("Expected one exact DNS name")
+    await flush()
+    rules = await _overrides(session)
+    if mode == "show":
+        rules.pop(name, None)
+    else:
+        if name not in rules and len(rules) >= MAX_OVERRIDES:
+            raise ValueError("Too many DNS filters")
+        rules[name] = mode
+    await _set(session, KEY_OVERRIDES, json.dumps(rules))
+    await session.commit()
+
+
+def node_host(address: str, wg_endpoint: Optional[str]) -> str:
+    host = wg_endpoint.rsplit(":", 1)[0] if wg_endpoint else address
+    return host.strip().strip("[]").lower().rstrip(".")
+
+
+def names_in(names: set[str], column=DomainStat.domain):
+    # A single bind parameter even for large subscriptions.
+    table = func.json_each(json.dumps(sorted(names))).table_valued("value")
+    return col(column).in_(select(table.c.value))
+
+
+@dataclass
+class DomainFilters:
+    nodes: dict[str, list[int]]
+    subscribed: set[str]
+    hidden: set[str]
+    ignored: set[str]
+
+    @classmethod
+    async def load(cls, session: AsyncSession, config: dict, *, include_ips: bool = False) -> DomainFilters:
+        nodes: dict[str, list[int]] = {}
+        subscribed: set[str] = set()
+        for node_id, address, protocol, endpoint, sub in (await session.exec(
+            select(Node.id, Node.address, Node.protocol, Node.wg_endpoint, Node.subscription_id)
+        )).all():
+            raw = node_host(address, endpoint if protocol == "wireguard" else None)
+            name = clean_domain(raw)
+            if include_ips and not name:
+                try:
+                    name = str(ipaddress.ip_address(raw))
+                except ValueError:
+                    pass
+            if name:
+                nodes.setdefault(name, []).append(node_id)
+                if sub is not None:
+                    subscribed.add(name)
+        overrides = config["overrides"]
+        automatic = set(nodes) if config["exclude_nodes"] else set()
+        ignored = automatic | {name for name, mode in overrides.items() if mode == "ignore"}
+        return cls(nodes, subscribed, automatic.union(overrides), ignored)
+
+    def condition(self, hidden: bool):
+        matches = names_in(self.hidden)
+        return matches if hidden else ~matches
+
+    async def totals(self, session: AsyncSession) -> dict:
+        names = set(self.nodes).union(self.hidden)
+        matched = dict((await session.exec(
+            select(DomainStat.domain, DomainStat.hits).where(names_in(names))
+        )).all()) if names else {}
+        hidden = self.hidden.intersection(matched)
+        return {
+            "hidden_rows": len(hidden),
+            "hidden_hits": sum(matched[name] for name in hidden),
+            "subscription_rows": len(self.subscribed.intersection(matched)),
+            "manual_rows": len((self.nodes.keys() - self.subscribed).intersection(matched)),
+            "node_hits": sum(hits for name, hits in matched.items() if name in self.nodes),
+        }
 
 
 _enabled = False
@@ -176,15 +274,15 @@ async def flush() -> int:
     if not _pending:
         return 0
     batch, _pending = _pending, {}
-    rows = [
-        {
-            "domain": d, "hits": s[0], "first_seen": s[1], "last_seen": s[1],
-            "ips": json.dumps(s[2]),
-        }
-        for d, s in batch.items() if s[1] is not None
-    ]
     try:
         async with AsyncSession(get_async_engine()) as session:
+            # Recheck at the write boundary so node edits need no cache invalidation.
+            filters = await DomainFilters.load(session, await get_config(session))
+            rows = [
+                {"domain": d, "hits": s[0], "first_seen": s[1], "last_seen": s[1],
+                 "ips": json.dumps(s[2])}
+                for d, s in batch.items() if s[1] is not None and d not in filters.ignored
+            ]
             for i in range(0, len(rows), _BATCH):
                 chunk = rows[i:i + _BATCH]
                 stmt = sqlite_insert(DomainStat).values(chunk)

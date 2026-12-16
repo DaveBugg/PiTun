@@ -1278,9 +1278,16 @@ export interface DomainStatRow {
   first_seen: string
   last_seen: string
   ips: string[]
+  node_ids: number[]
+  subscribed: boolean
+  ignored: boolean
 }
 
+export type DomainFilter = { domain: string; mode: 'hide' | 'ignore' | 'show' }
+
 export interface DomainStatsConfig {
+  exclude_nodes: boolean
+  overrides: Record<string, 'hide' | 'ignore'>
   enabled: boolean
   retention_days: number
   max_rows: number
@@ -1297,6 +1304,13 @@ export interface DomainStatsSummary {
 }
 
 export interface DomainStatsPage {
+  filters: {
+    hidden_rows: number
+    hidden_hits: number
+    subscription_rows: number
+    manual_rows: number
+    node_hits: number
+  }
   items: DomainStatRow[]
   total: number
   summary: DomainStatsSummary
@@ -1305,6 +1319,8 @@ export interface DomainStatsPage {
 }
 
 export interface DomainStatsQuery {
+  hidden?: boolean
+  exact?: boolean
   q?: string
   sort?: 'hits' | 'last_seen' | 'first_seen' | 'domain'
   order?: 'asc' | 'desc'
@@ -1314,7 +1330,59 @@ export interface DomainStatsQuery {
   offset?: number
 }
 
+export interface DestinationQuery {
+  scope: string
+  device: string
+  route: string
+  q: string
+  hours: '24' | '168'
+  sort: 'attempts' | 'errors' | 'last_seen'
+  offset: number
+  limit: number
+}
+
+export interface DestinationCounts {
+  attempts: number
+  errors: number
+  last_seen: number
+}
+
+export interface DestinationRow extends DestinationCounts {
+  host: string
+  is_ip: boolean
+  paths: (DestinationCounts & { route: string; network: 'tcp' | 'udp'; port: number; device: string })[]
+}
+
+export interface DestinationDevice {
+  id?: number
+  name?: string
+  hostname?: string | null
+  mac?: string
+  ip?: string | null
+  attempts?: number
+}
+
+export interface DestinationPage {
+  enabled: boolean
+  by_device: boolean
+  devices: Record<string, DestinationDevice>
+  log_level_ok: boolean
+  degraded: boolean
+  dropped: number
+  max_rows: number
+  interval: number
+  at: number
+  total: number
+  attempts: number
+  errors: number
+  scopes: Record<string, string>
+  routes: { tag: string; name: string; attempts: number }[]
+  items: DestinationRow[]
+}
+
 export interface DomainRuleBody {
+  destination?: string
+  hidden?: boolean
   domains?: string[]
   query?: string
   min_hits?: number
@@ -1326,6 +1394,39 @@ export interface DomainRuleBody {
   name?: string
   action?: string
   routing_set_id?: number | null
+}
+
+export interface TrafficRoute {
+  tag: string
+  uplink: number
+  downlink: number
+  node: {
+    id: number
+    host: string
+    port: number
+    protocol: string
+    country: string | null
+    exit_ip: string | null
+    exit_checked_at: string | null
+  } | null
+  hour: { attempts: number; errors: number } | null
+}
+
+export interface TrafficPeer {
+  ip: string
+  port: number
+  count: number
+  matches: { id: number; host: string; source: 'ip' | 'dns'; hidden: boolean }[]
+}
+
+export interface TrafficSnapshot {
+  at: string
+  uptime: number | null
+  active_node_id: number | null
+  routes: TrafficRoute[]
+  peers: TrafficPeer[] | null
+  sockets: number | null
+  pairs: number | null
 }
 
 export interface DomainRuleResult {

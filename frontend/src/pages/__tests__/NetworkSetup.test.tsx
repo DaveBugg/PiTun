@@ -84,7 +84,7 @@ function setup(initial = '/', dismissed = false) {
   const user = userEvent.setup()
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <ConfirmProvider><MemoryRouter initialEntries={[initial]}><Routes>
-      <Route path="/" element={<SetupEntry>Dashboard</SetupEntry>} />
+      <Route path="/" element={<SetupEntry><h1>Dashboard</h1></SetupEntry>} />
       <Route path="/setup/network" element={<NetworkSetup />} />
     </Routes></MemoryRouter></ConfirmProvider>
   </QueryClientProvider>)
@@ -95,14 +95,14 @@ function setup(initial = '/', dismissed = false) {
 it('skips globally without network writes and still allows manual setup', async () => {
   const { click, view, put, patch, dismiss } = setup()
   await click('Skip setup')
-  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
   expect(put).not.toHaveBeenCalled()
   expect(patch).not.toHaveBeenCalled()
   expect(dismiss).toHaveBeenCalledTimes(1)
   view.unmount()
   localStorage.clear()
   const second = setup('/', true)
-  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
   second.view.unmount()
   setup('/setup/network', true)
   expect(await screen.findByText('Keep my router')).toBeVisible()
@@ -111,7 +111,7 @@ it('skips globally without network writes and still allows manual setup', async 
 it.each(['completed', 'skipped'])('imports the legacy %s preference once', async value => {
   localStorage.setItem('pitun_network_setup', value)
   const { dismiss } = setup()
-  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
   await waitFor(() => expect(dismiss).toHaveBeenCalledTimes(1))
   expect(localStorage.getItem('pitun_network_setup')).toBeNull()
 })
@@ -122,7 +122,7 @@ it('shows a failed preference write and permits a retry without applying the net
   await click('Skip setup')
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your choice')
   await click('Skip setup')
-  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
   expect(put).not.toHaveBeenCalled()
   expect(patch).not.toHaveBeenCalled()
 })
@@ -132,7 +132,7 @@ it('allows skipping when inspection failed', async () => {
   host.mockRejectedValue(new Error('offline'))
   expect(await screen.findByText(/Could not read the network/)).toBeVisible()
   await click('Skip setup')
-  expect(await screen.findByText('Dashboard')).toBeVisible()
+  expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
 

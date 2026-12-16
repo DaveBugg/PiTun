@@ -282,6 +282,8 @@ class XrayManager:
         try:
             from app.core.healthcheck import health_checker
             private_info, window = await _log_policy()
+            from app.core.destination_stats import DestinationObserver
+            destinations = DestinationObserver() if window is not None else None
             connection_history.monitor_pid = process.pid if window is not None else None
             clock = asyncio.get_running_loop().time
             async for line in process.stdout:
@@ -296,6 +298,8 @@ class XrayManager:
                         logger.warning("Xray connection monitor paused (%s)", type(exc).__name__)
                         window = None
                         connection_history.monitor_pid = None
+                if destinations is not None:
+                    destinations.feed(text, clock())
                 if private_info and "[Info]" in text[:40]:
                     continue
                 await asyncio.gather(
