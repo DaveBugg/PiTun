@@ -2,7 +2,7 @@
 import json
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -12,6 +12,46 @@ from app.core import circle_filters as cf
 from app.schemas import NodeCircleCreate, NodeCircleRead, NodeCircleUpdate
 
 router = APIRouter(prefix="/nodecircle", tags=["nodecircle"])
+
+
+async def _live_members(session: AsyncSession) -> tuple:
+    """Only the enabled circle containing the actual active node is preloaded."""
+    from app.api.system import _get_setting
+    from app.core.config_gen import resolve_active_circle
+    from app.core.xray import xray_manager
+
+    if not xray_manager.is_running:
+        return ()
+    active = await _get_setting(session, "active_node_id")
+    if not active or not active.isdigit():
+        return ()
+    circles = (await session.exec(select(NodeCircle))).all()
+    cid, members = resolve_active_circle(circles, int(active))
+    return (cid, frozenset(members or []), any(c.id == cid and c.mode == "speed" for c in circles))
+
+
+async def _sync_members(session: AsyncSession, tasks: BackgroundTasks, previous: tuple) -> None:
+    if previous and await _live_members(session) != previous:
+        from app.api.system import _regenerate_and_write
+        from app.core.dataplane import dispatch_dataplane
+        from app.core.xray import xray_manager
+
+        if xray_manager.is_running:
+            await _regenerate_and_write(session)
+            await dispatch_dataplane(tasks, "reload")
+
+
+async def _rule_exclusions(session: AsyncSession, sub_ids: list[int],
+                           countries: list[str], names: list[str]) -> set[int]:
+    """Evaluate the saved rules immediately, including on an initial or stale form."""
+    if not sub_ids or not (countries or names):
+        return set()
+    rows = (await session.exec(
+        select(Node.id, Node.country, Node.name).where(Node.subscription_id.in_(sub_ids))
+    )).all()
+    codes = set(countries)
+    return {nid for nid, country, name in rows
+            if cf.node_country(country, name) in codes or cf.matches_name(name, names)}
 
 
 @router.get("", response_model=List[NodeCircleRead])
@@ -39,6 +79,10 @@ async def list_circles(session: AsyncSession = Depends(get_session)):
         if c.enabled and active_id is not None and active_id in node_ids:
             idx = node_ids.index(active_id)
             data["current_index"] = idx
+        if c.mode == "speed":
+            from app.core.circle_scheduler import circle_scheduler
+            ranked = await circle_scheduler.speed_candidates(session, c, active_id)
+            data["speed_top"] = [(n["id"], n["speed_mbps"]) for n in ranked]
         cur_id: Optional[int] = None
         if node_ids and idx < len(node_ids):
             cur_id = node_ids[idx]
@@ -64,17 +108,24 @@ async def list_circles(session: AsyncSession = Depends(get_session)):
 
 
 @router.post("", response_model=NodeCircleRead, status_code=201)
-async def create_circle(data: NodeCircleCreate, session: AsyncSession = Depends(get_session)):
+async def create_circle(data: NodeCircleCreate, background_tasks: BackgroundTasks,
+                        session: AsyncSession = Depends(get_session)):
+    if data.mode == "speed" and not data.subscription_ids:
+        raise HTTPException(422, "Speed mode requires a linked subscription")
+    previous = await _live_members(session)
     circle = NodeCircle(**data.model_dump(
-        exclude={"node_ids", "excluded_node_ids", "excluded_countries", "subscription_ids"},
+        exclude={"node_ids", "excluded_node_ids", "excluded_countries", "excluded_name_parts", "subscription_ids"},
     ))
+    refused = await _rule_exclusions(session, data.subscription_ids, data.excluded_countries, data.excluded_name_parts)
     circle.subscription_ids = json.dumps(data.subscription_ids)
-    circle.node_ids = json.dumps(data.node_ids)
+    circle.node_ids = json.dumps([i for i in data.node_ids if i not in refused])
     circle.excluded_node_ids = json.dumps(data.excluded_node_ids)
     circle.excluded_countries = json.dumps(data.excluded_countries)
+    circle.excluded_name_parts = json.dumps(data.excluded_name_parts)
     session.add(circle)
     await session.commit()
     await session.refresh(circle)
+    await _sync_members(session, background_tasks, previous)
     return NodeCircleRead.model_validate(circle)
 
 
@@ -87,13 +138,14 @@ async def get_circle(circle_id: int, session: AsyncSession = Depends(get_session
 
 
 @router.patch("/{circle_id}", response_model=NodeCircleRead)
-async def update_circle(circle_id: int, data: NodeCircleUpdate, session: AsyncSession = Depends(get_session)):
+async def update_circle(circle_id: int, data: NodeCircleUpdate, background_tasks: BackgroundTasks,
+                        session: AsyncSession = Depends(get_session)):
     circle = await session.get(NodeCircle, circle_id)
     if not circle:
         raise HTTPException(404, "NodeCircle not found")
+    previous = await _live_members(session)
     patch = data.model_dump(exclude_unset=True)
     old_ids = cf.parse_list(circle.node_ids)
-    old_countries = set(cf.parse_list(circle.excluded_countries))
     # The followed subscriptions: the list wins; a bare `subscription_id`
     # (older clients) means a list of one, null means none.
     if patch.get("subscription_ids") is not None:
@@ -104,36 +156,41 @@ async def update_circle(circle_id: int, data: NodeCircleUpdate, session: AsyncSe
         sub_ids = []
     else:
         sub_ids = list(NodeCircleRead.model_validate(circle).subscription_ids)
+    if patch.get("mode", circle.mode) == "speed" and not sub_ids:
+        raise HTTPException(422, "Speed mode requires a linked subscription")
     patch["subscription_ids"] = sub_ids
     patch["subscription_id"] = sub_ids[0] if sub_ids else None
-    sub_id = sub_ids or None
+    for key in ("excluded_countries", "excluded_name_parts"):
+        if patch.get(key) is None:
+            patch.pop(key, None)
+    refused = await _rule_exclusions(
+        session, sub_ids,
+        patch.get("excluded_countries", cf.parse_list(circle.excluded_countries)),
+        patch.get("excluded_name_parts", cf.parse_list(circle.excluded_name_parts)),
+    )
 
     # Remember what the operator took out of a linked circle, or the next
     # refresh of the subscription puts it straight back.
-    if sub_id is not None and patch.get("node_ids") is not None and "excluded_node_ids" not in patch:
+    if sub_ids and patch.get("node_ids") is not None and "excluded_node_ids" not in patch:
         sub_owned = set((await session.exec(
-            select(Node.id).where(Node.subscription_id.in_(sub_id))
+            select(Node.id).where(Node.subscription_id.in_(sub_ids))
         )).all())
         new_ids = set(patch["node_ids"])
         excluded = cf.parse_ids(circle.excluded_node_ids)
-        excluded |= {i for i in old_ids if i in sub_owned and i not in new_ids}
-        excluded -= new_ids
+        # A rule is reversible. Never turn its matches into permanent manual exclusions.
+        excluded |= (set(old_ids) & sub_owned) - new_ids - refused
+        excluded -= new_ids - refused
         patch["excluded_node_ids"] = sorted(excluded)
 
-    # Newly excluded countries leave the circle now (the subscription's own
-    # nodes only; ones added by hand stay).
-    if patch.get("excluded_countries") is not None:
-        added = set(patch["excluded_countries"]) - old_countries
-        if added and sub_id is not None:
-            ids_now = patch["node_ids"] if patch.get("node_ids") is not None else old_ids
-            rows = (await session.exec(
-                select(Node.id, Node.country, Node.name).where(Node.subscription_id.in_(sub_id))
-            )).all()
-            drop = {r[0] for r in rows if cf.node_country(r[1], r[2]) in added}
-            if drop & set(ids_now):
-                patch["node_ids"] = [i for i in ids_now if i not in drop]
+    if refused:
+        ids = patch["node_ids"] if patch.get("node_ids") is not None else old_ids
+        patch["node_ids"] = [i for i in ids if i not in refused]
+        if 0 <= circle.current_index < len(old_ids):
+            current = old_ids[circle.current_index]
+            if current in patch["node_ids"]:
+                circle.current_index = patch["node_ids"].index(current)
 
-    for key in ("node_ids", "excluded_node_ids", "excluded_countries", "subscription_ids"):
+    for key in ("node_ids", "excluded_node_ids", "excluded_countries", "excluded_name_parts", "subscription_ids"):
         if patch.get(key) is not None:
             patch[key] = json.dumps(patch[key])
         else:
@@ -145,16 +202,19 @@ async def update_circle(circle_id: int, data: NodeCircleUpdate, session: AsyncSe
     session.add(circle)
     await session.commit()
     await session.refresh(circle)
+    await _sync_members(session, background_tasks, previous)
     return NodeCircleRead.model_validate(circle)
 
 
 @router.delete("/{circle_id}", status_code=204)
-async def delete_circle(circle_id: int, session: AsyncSession = Depends(get_session)):
+async def delete_circle(circle_id: int, background_tasks: BackgroundTasks, session: AsyncSession = Depends(get_session)):
     circle = await session.get(NodeCircle, circle_id)
     if not circle:
         raise HTTPException(404, "NodeCircle not found")
+    previous = await _live_members(session)
     await session.delete(circle)
     await session.commit()
+    await _sync_members(session, background_tasks, previous)
     from app.core.circle_scheduler import circle_scheduler
     circle_scheduler._next_rotate.pop(circle_id, None)
 

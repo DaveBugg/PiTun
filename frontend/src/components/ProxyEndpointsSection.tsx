@@ -8,6 +8,7 @@ import { useNodes } from '@/hooks/useNodes'
 import { useSystemStatus } from '@/hooks/useSystem'
 import { useRoutingSets } from '@/hooks/useRoutingSets'
 import { useConfirm } from '@/components/ConfirmModal'
+import { ConnectionMonitor } from '@/components/ConnectionMonitor'
 import { ModalShell } from '@/components/ModalShell'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { apiErrorText } from '@/lib/apiError'
@@ -70,9 +71,9 @@ export function ProxyEndpointsSection() {
       </div>
 
       {endpoints.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] items-start gap-3">
           {endpoints.map((ep) => (
-            <div key={ep.id} className="rounded-xl border border-gray-800 bg-gray-900/30 p-3">
+            <div key={ep.id + ':' + ep.created_at} className="min-w-0 rounded-xl border border-gray-800 bg-gray-900/30 p-3">
               <div className="flex items-center justify-between mb-1">
                 <div className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 truncate">
                   {ep.name}
@@ -105,7 +106,7 @@ export function ProxyEndpointsSection() {
                   {ep.last_error}
                 </div>
               )}
-              <div className="flex items-center gap-1.5 mt-2">
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
                 <button
                   onClick={() => toggle.mutate(ep)}
                   disabled={toggle.isPending}
@@ -143,6 +144,7 @@ export function ProxyEndpointsSection() {
                   <Trash2 className="h-3 w-3" />
                 </button>
               </div>
+              <ConnectionMonitor endpoint={ep} />
             </div>
           ))}
         </div>

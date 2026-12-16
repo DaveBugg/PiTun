@@ -241,6 +241,7 @@ def test_apply_rename_preserves_existing_process():
     restarted through the normal restart path; it is never orphaned and
     never replaced by a fresh EndpointProcess object."""
     import asyncio
+    from datetime import datetime
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, patch
 
@@ -248,7 +249,7 @@ def test_apply_rename_preserves_existing_process():
 
     mgr = EndpointManager()
     ep = SimpleNamespace(
-        id=1, name="new-name", enabled=True, node_id=1, balancer_id=None,
+        id=1, name="new-name", created_at=datetime(2026, 1, 1), enabled=True, node_id=1, balancer_id=None,
         mode="global", routing_set_id=None, socks_port=1081,
     )
     proc = EndpointProcess(1, "old-name")

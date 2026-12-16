@@ -5,7 +5,7 @@ import json
 import logging
 import subprocess
 from ipaddress import IPv4Interface
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlmodel import select
@@ -567,52 +567,25 @@ _PIN_API_WAIT = 8.0
 
 
 async def _pin_circle_balancer(session: AsyncSession, node_id: int) -> None:
-    """If `node_id` belongs to a running NodeCircle, pin that circle's xray
-    balancer to it via gRPC balancerOverride. The config routes circle proxy
-    traffic at a balancer over all members (cold-start strategy = random), so
-    after a (re)load we must override to the actually-selected node.
+    """Reconcile a manual activation only if it is still the operator's choice."""
+    from app.core import xray_api
+    from app.core.config_gen import resolve_active_circle
+    from app.models import NodeCircle
 
-    `reload()` returns as soon as the process is spawned, but xray needs
-    a second or two to parse its config, load the geo `.dat` files and
-    open the gRPC port — so a single `is_api_available()` probe right
-    after a reload almost always missed, the override was skipped, and
-    the balancer stayed on its cold-start `random` strategy: every new
-    connection went to a random circle member (including ones a
-    failover had just rejected) while the UI showed one specific node.
-    Retry for a few seconds instead, and log a warning if it never
-    lands — a silent debug line hid this for a whole release.
-    """
-    log = logging.getLogger(__name__)
-    try:
-        from app.core import xray_api
-        from app.core.config_gen import resolve_active_circle
-        from app.models import NodeCircle
-        circles = list((await session.exec(select(NodeCircle))).all())
-        cid, member_ids = resolve_active_circle(circles, node_id)
-        if not (cid and node_id in (member_ids or [])):
-            return
-
-        deadline = asyncio.get_event_loop().time() + _PIN_API_WAIT
-        delay = 0.2
-        while True:
-            if await xray_api.is_api_available():
-                await xray_api.override_balancer(f"circle-{cid}", [f"node-{node_id}"])
-                return
-            if asyncio.get_event_loop().time() >= deadline:
-                log.warning(
-                    "circle %s balancer not pinned to node %s: xray gRPC API "
-                    "did not come up within %.0fs — traffic will spread over "
-                    "all circle members until the next rotation",
-                    cid, node_id, _PIN_API_WAIT,
-                )
-                return
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 1.0)
-    except Exception as exc:
-        log.warning("pin circle balancer failed: %s", exc)
+    active = await _get_setting(session, "active_node_id")
+    if active and active != str(node_id):
+        return
+    circles = (await session.exec(select(NodeCircle))).all()
+    cid, _ = resolve_active_circle(circles, node_id)
+    if cid:
+        tag, target = f"circle-{cid}", f"node-{node_id}"
+        if not await xray_api.balancer_is_pinned(tag, target):
+            await xray_api.pin_when_ready(tag, target, wait=_PIN_API_WAIT)
 
 
-async def _pin_circle_balancer_task(node_id: int) -> None:
+async def _pin_circle_balancer_task(
+    node_id: int, previous: Optional[str] = None, previous_pid: Optional[int] = None,
+) -> None:
     """Background-task wrapper for `_pin_circle_balancer`.
 
     Runs after the response, so the request's session is already closed —
@@ -622,6 +595,9 @@ async def _pin_circle_balancer_task(node_id: int) -> None:
     try:
         async with AsyncSession(get_async_engine()) as session:
             await _pin_circle_balancer(session, node_id)
+            if previous and previous.isdigit() and await _get_setting(session, "active_node_id") == str(node_id):
+                from app.core.connection_history import connection_history
+                await connection_history.after_reload(previous_pid, int(previous), node_id, "manual")
     except Exception as exc:  # noqa: BLE001
         logging.getLogger(__name__).warning("deferred circle pin failed: %s", exc)
 
@@ -644,6 +620,9 @@ async def set_active_node(
             400,
             f"Node {node.name!r} is already assigned to endpoint {flow!r}",
         )
+    from app.core.xray import xray_manager
+    previous = await _get_setting(session, "active_node_id")
+    previous_pid = xray_manager.pid
     await _set_setting(session, "active_node_id", str(body.node_id))
     await session.commit()
 
@@ -658,7 +637,7 @@ async def set_active_node(
     # it inline made the browser show "Network Error" (nginx logged a 499)
     # on a switch that had in fact applied.
     await dispatch_dataplane(background_tasks, "reload")
-    background_tasks.add_task(_pin_circle_balancer_task, body.node_id)
+    background_tasks.add_task(_pin_circle_balancer_task, body.node_id, previous, previous_pid)
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
@@ -854,6 +833,28 @@ async def get_settings(session: AsyncSession = Depends(get_session)):
             )
         },
     )
+
+
+@router.get("/connections/live")
+async def get_live_connections():
+    from app.core.connection_history import connection_history
+    from app.core.endpoint_manager import endpoint_manager
+    from app.core.xray import xray_manager
+    snapshot = connection_history.live(xray_manager.pid)
+    snapshot["endpoints"] = endpoint_manager.live(snapshot["ts"])
+    return snapshot
+
+
+@router.get("/connections/history")
+async def get_connection_history(
+    period: Literal["15m", "1h", "24h", "7d"] = "15m",
+    node_id: Optional[int] = None,
+    session: AsyncSession = Depends(get_session),
+):
+    from app.core.connection_history import connection_history
+    if node_id is not None and not 0 < node_id < 2**63:
+        raise HTTPException(422, "Invalid node ID")
+    return await connection_history.history(session, period, node_id)
 
 
 @router.get("/stats")
@@ -1520,7 +1521,13 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
         "lan_proxy_auth_user",
         "lan_proxy_auth_pass",
     }
-    if patches.keys() & lan_auth_keys:
+    # Passive counters work independently of automatic failover. Changing the
+    # check policy no longer needs to restart Xray or break existing sessions.
+    monitor_changed = patches.get("log_level") is not None and patches["log_level"] != _before.get("log_level", "warning")
+    if monitor_changed:
+        from app.core.endpoint_manager import endpoint_manager
+        endpoint_manager.set_log_visibility(patches["log_level"])
+    if patches.keys() & lan_auth_keys or monitor_changed:
         try:
             from app.core.xray import xray_manager
             if xray_manager.is_running:
@@ -1532,7 +1539,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
             # races with another lifecycle event.
             import logging
             logging.getLogger(__name__).warning(
-                "LAN proxy auth applied but xray reload failed: %s", exc,
+                "Settings applied but xray reload failed: %s", exc,
             )
 
 
@@ -1573,6 +1580,10 @@ async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: i
     active_circle_id, active_circle_node_ids = resolve_active_circle(
         circles, active_node.id if active_node else None
     )
+    if settings_map.get("log_level", "warning") == "warning":
+        # Xray emits dial failures at Info. Only the child process needs this
+        # level. The reader filters it before the UI and DNS collectors.
+        settings_map = {**settings_map, "log_level": "info"}
     config = generate_config(
         active_node, all_nodes, rules, mode, settings_map, dns_rules, balancer_groups,
         routing_sets=routing_sets, device_set_macs=device_set_macs,

@@ -17,6 +17,7 @@ Set PITUN_MATRIX_FULL=1 for the wide grid and a longer horizon."""
 import json
 import os
 import random
+import zlib
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -147,7 +148,12 @@ async def _simulate(session, kind, imin, imax, seed):
 async def test_the_scheme_holds_for_any_intervals(client, admin_user, session, kind, imin, imax):
     from app.core.circle_scheduler import circle_scheduler
     cap = circle_scheduler._SPEED_CHECKS_MAX
-    r = await _simulate(session, kind, imin, imax, seed=hash((kind, imin, imax)) & 0xFFFF)
+    # hash(str) changes across processes. Keep the 5–15 minute pool that
+    # reproduced starvation when slow nodes exhausted both refill tests.
+    seed = zlib.crc32(f"{kind}-{imin}-{imax}".encode())
+    if (kind, imin, imax) == ("mixed", 5, 15):
+        seed = 20979
+    r = await _simulate(session, kind, imin, imax, seed=seed)
 
     if os.environ.get("PITUN_MATRIX_REPORT"):
         warm_ = 12

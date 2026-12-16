@@ -28,6 +28,7 @@ import {
 import { nodesApi } from '@/api/client'
 import { useSystemStatus, useSetActiveNode } from '@/hooks/useSystem'
 import { NodeCard } from '@/components/NodeCard'
+import { ConnectionProvider } from '@/components/ConnectionMonitor'
 import { NodeForm } from '@/components/NodeForm'
 import { UriImport } from '@/components/UriImport'
 import { NaiveSidecarPanel } from '@/components/NaiveSidecarPanel'
@@ -250,6 +251,7 @@ export function Nodes() {
   }
 
   return (
+    <ConnectionProvider>
     <div className="p-4 sm:p-6 space-y-5">
       {/* Header — title on its own line on phones; action buttons
           wrap to multiple rows below it (same pattern as the Servers
@@ -541,6 +543,7 @@ export function Nodes() {
         <AutoCheckModal nodes={editorNodes} onClose={() => setShowAutocheck(false)} />
       )}
     </div>
+    </ConnectionProvider>
   )
 }
 

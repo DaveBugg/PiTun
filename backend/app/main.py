@@ -132,6 +132,7 @@ async def lifespan(app: FastAPI):
     from app.core.circle_scheduler import circle_scheduler
     from app.core.device_scanner import device_scanner
     from app.core.metrics_collector import metrics_collector
+    from app.core.connection_history import connection_history
 
     xray_manager._version = await xray_manager.get_version()
     logger.info("xray version: %s", xray_manager.version or "not found")
@@ -147,6 +148,7 @@ async def lifespan(app: FastAPI):
     circle_scheduler.start()
     device_scanner.start()
     metrics_collector.start()
+    connection_history.start()
     geo_scheduler.start()
     autocheck_scheduler.start()
     chain_drift_scheduler.start()
@@ -365,6 +367,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     await xray_manager.stop()
+    await connection_history.stop()
 
 
 app = FastAPI(

@@ -1,6 +1,6 @@
 # pitun-naive — NaiveProxy sidecar image
 
-Минимальный Alpine-образ с бинарником [NaiveProxy](https://github.com/klzgrad/naiveproxy).
+Образ на базе Debian bookworm-slim с бинарником [NaiveProxy](https://github.com/klzgrad/naiveproxy).
 Один контейнер — один настроенный naive-клиент. PiTun запускает отдельный
 контейнер на каждую enabled ноду с `protocol=naive`.
 
@@ -35,13 +35,10 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 ## Обновление версии naive
 
-Бинарник тянется на этапе сборки с GitHub Releases. Версия по умолчанию
-в `Dockerfile` (`NAIVE_VERSION`). Переопределить:
-
-```bash
-docker build --build-arg NAIVE_VERSION=v138.0.7204.92-1 \
-    -t pitun-naive:latest ./docker/naive
-```
+При смене `NAIVE_VERSION` в `Dockerfile` обновите SHA-256 архивов для x64,
+arm64 и arm из [официального релиза](https://github.com/klzgrad/naiveproxy/releases).
+Сборка проверяет архив до распаковки и запускает `naive --version`. В выводе
+может отсутствовать суффикс релиза, поэтому сравнивайте также контрольные суммы.
 
 После смены версии нужно пересоздать все активные sidecar-контейнеры
 (в PiTun — через кнопку «Restart sidecar» на странице Nodes).

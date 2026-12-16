@@ -219,6 +219,14 @@ INSTALL_PHP="${INSTALL_PHP:-no}"
 if [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; then
     err "Domain '$DOMAIN' doesn't look valid"
 fi
+# Each value is rendered into a single Caddyfile token.
+if [[ ! "$EMAIL" =~ ^[^[:space:]{}]+@[^[:space:]{}]+$ ||
+      "$NAIVE_USER" =~ [[:space:][:cntrl:]:{}] || "$NAIVE_PASS" =~ [[:cntrl:]] ]]; then
+    err "Invalid email, proxy username or password"
+fi
+
+exec 9>/run/pitun-naive-install.lock
+flock -n 9 || err "Another PiTun NaiveProxy installation is in progress"
 
 # ── 2. Install dependencies ─────────────────────────────────────────────────
 # Install curl + friends BEFORE any network probe — a minimal Debian 13 cloud
@@ -236,13 +244,13 @@ apt-get install -y -qq curl ca-certificates ufw debian-keyring debian-archive-ke
 #    hit the same need — prepay the apt cost once.
 
 # ── 2b. PHP-FPM install + version detection (optional) ────────────────────
-# Split from the full PHP setup at step 9d because the Caddyfile (step 7)
+# Split from the full PHP setup at step 9a because the Caddyfile (step 7)
 # needs to know PHP_FPM_SOCK when rendering the `php_fastcgi` directive.
 # Hardened config + service start happen after Caddyfile is in place.
 PHP_VER=""
 PHP_FPM_SOCK=""
 if [[ "${INSTALL_PHP:-no}" == "yes" ]]; then
-    log "Installing php-fpm (will be hardened in step 9d)..."
+    log "Installing php-fpm (will be hardened in step 9a)..."
     # No DB drivers (php-mysql / php-pgsql) — keeps SQL exfil
     # vectors off the table for vulnerable user-uploaded PHP.
     apt-get install -y -qq php-fpm php-cli
@@ -273,77 +281,215 @@ if [[ -n "$PUBLIC_IP" && -n "$RESOLVED_IP" && "$PUBLIC_IP" != "$RESOLVED_IP" ]];
     fi
 fi
 
-# ── 3. Install xcaddy ──────────────────────────────────────────────────────
-# Pull the prebuilt xcaddy binary straight from GitHub releases — the old
-# Cloudsmith apt repo (`dl.cloudsmith.io/.../debian.deb.txt`) has a moving
-# URL scheme and has returned a malformed source-list entry in at least
-# one run (Debian 13 / amd64 / Apr 2026). GitHub releases are stable and
-# don't need an apt source at all.
-if ! command -v xcaddy >/dev/null; then
-    XCADDY_VERSION="0.4.2"
-    case "$(uname -m)" in
-        x86_64)  XCADDY_ARCH=amd64 ;;
-        aarch64) XCADDY_ARCH=arm64 ;;
-        armv7l)  XCADDY_ARCH=armv7 ;;
-        *) err "Unsupported arch for xcaddy: $(uname -m)" ;;
-    esac
-    log "Installing xcaddy v${XCADDY_VERSION} (${XCADDY_ARCH})..."
-    curl -fsSL \
-        "https://github.com/caddyserver/xcaddy/releases/download/v${XCADDY_VERSION}/xcaddy_${XCADDY_VERSION}_linux_${XCADDY_ARCH}.tar.gz" \
-        -o /tmp/xcaddy.tar.gz
-    tar -xzf /tmp/xcaddy.tar.gz -C /tmp xcaddy
-    install -m 755 /tmp/xcaddy /usr/local/bin/xcaddy
-    rm -f /tmp/xcaddy.tar.gz /tmp/xcaddy
-fi
+# ── 3. Pinned dependencies. Keep this script self-contained for SFTP. ──────
+GO_VERSION=1.27.5
+XCADDY_VERSION=0.4.7
+CADDY_VERSION=v2.11.9
+FORWARDPROXY_VERSION=v0.0.0-20261022172731-e747854e7874
 
-# ── 4. Install Go (required by xcaddy) ──────────────────────────────────────
-if ! command -v go >/dev/null || ! go version | grep -qE 'go1\.(2[1-9]|[3-9][0-9])'; then
-    log "Installing Go 1.22..."
-    GO_VERSION="1.22.5"
-    ARCH="$(dpkg --print-architecture)"
-    case "$ARCH" in
-        amd64) GO_ARCH="amd64" ;;
-        arm64) GO_ARCH="arm64" ;;
-        armhf) GO_ARCH="armv6l" ;;
-        *) err "Unsupported architecture: $ARCH" ;;
+select_arch() {
+    case "$1" in
+        amd64)
+            GO_ARCH=amd64 XCADDY_ARCH=amd64
+            GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+            XCADDY_SHA256=e6d2882fb751b9697cdb73b0da8b8a7393f0d7f2cb47afa79a23982c4c61d2d4
+            ;;
+        arm64)
+            GO_ARCH=arm64 XCADDY_ARCH=arm64
+            GO_SHA256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+            XCADDY_SHA256=2f24cd0e259761acd906d23dc558fa1855033e77e3c4318467ed59962fb3a02f
+            ;;
+        armhf)
+            GO_ARCH=armv6l XCADDY_ARCH=armv7
+            GO_SHA256=405cb7f96e3be002c3751cff0ee4ac18a64358e3bb7c4a33321e91efbaca8b66
+            XCADDY_SHA256=0897d129f94d1cbef3cb20ef436fe170bf50f539e9a8333654ca859ded776b48
+            ;;
+        *) err "Unsupported architecture: $1" ;;
     esac
-    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" -o /tmp/go.tar.gz
-    rm -rf /usr/local/go
-    tar -C /usr/local -xzf /tmp/go.tar.gz
-    rm /tmp/go.tar.gz
-    ln -sf /usr/local/go/bin/go /usr/local/bin/go
-fi
+}
 
-# ── 5. Build Caddy with klzgrad's forwardproxy plugin ───────────────────────
+fetch_checked() {
+    local url="$1" file="$2" digest="$3"
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 \
+        --max-time 240 --retry 2 -o "$file" "$url" || err "Download failed: $file"
+    printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status - \
+        || err "SHA-256 mismatch: $file"
+}
+
+# ── 4. Build in a private, disk-backed workspace. No system SDK changes. ──
+build_caddy() (
+    local work="$STAGE/build"
+    mkdir -m 700 "$work"
+    cd "$work"
+    export HOME="$work" TMPDIR="$work" GOTMPDIR="$work" GOPATH="$work/gopath"
+    export GOCACHE="$work/cache" GOMODCACHE="$work/mod" GOENV=off GOWORK=off
+    export GOTOOLCHAIN=local CGO_ENABLED=0 GOSUMDB=sum.golang.org GOPROXY=https://proxy.golang.org
+    unset GOROOT GONOSUMDB GOPRIVATE GONOPROXY GOFLAGS
+    log "Verifying Go $GO_VERSION and xcaddy $XCADDY_VERSION ($GO_ARCH)..."
+    fetch_checked "https://go.dev/dl/go$GO_VERSION.linux-$GO_ARCH.tar.gz" go.tar.gz "$GO_SHA256"
+    fetch_checked "https://github.com/caddyserver/xcaddy/releases/download/v$XCADDY_VERSION/xcaddy_${XCADDY_VERSION}_linux_$XCADDY_ARCH.tar.gz" \
+        xcaddy.tar.gz "$XCADDY_SHA256"
+    tar -xzf go.tar.gz go
+    tar -xzf xcaddy.tar.gz xcaddy
+    export PATH="$work/go/bin:$PATH"
+
+    log "Building Caddy $CADDY_VERSION with forwardproxy $FORWARDPROXY_VERSION..."
+    ./xcaddy build "$CADDY_VERSION" \
+        --with "github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@$FORWARDPROXY_VERSION" \
+        --output "$STAGE/caddy"
+    go version -m "$STAGE/caddy" >modules
+    grep -Fq "github.com/caddyserver/caddy/v2"$'\t'"$CADDY_VERSION"$'\t' modules \
+        || err "Unexpected Caddy version"
+    grep -Fq "github.com/klzgrad/forwardproxy"$'\t'"$FORWARDPROXY_VERSION"$'\t' modules \
+        || err "Unexpected forwardproxy version"
+    "$STAGE/caddy" list-modules | grep -Fx 'http.handlers.forward_proxy' >/dev/null \
+        || err "Missing forward_proxy module"
+    chmod 755 "$STAGE/caddy"
+    info "Verified Caddy $CADDY_VERSION and forward_proxy"
+)
+
+
+# ── 5. Switch only validated Caddy files. Restore them together on error. ───
 CADDY_BIN=/usr/local/bin/caddy
-log "Building Caddy with klzgrad/forwardproxy@naive..."
+CADDY_CONFIG=/etc/caddy/Caddyfile
+CADDY_UNIT=/etc/systemd/system/caddy.service
+CADDY_FILES=("$CADDY_BIN" "$CADDY_CONFIG" "$CADDY_UNIT")
+ROLLBACK=0
+WAS_ACTIVE=0
+WAS_ENABLED=0
+PENDING_FILE=""
 
-# Many small VPS images (Hetzner CX11, Contabo VPS S, etc.) mount /tmp
-# as tmpfs sized at ~50% of RAM. With 1 GB RAM that's ~480 MB — and
-# `xcaddy build` pulls 300+ Go modules whose intermediate `*.a` /
-# `importcfg` files easily exceed 1 GB. Without redirection the build
-# fails halfway with `no space left on device` writing to /tmp/go-build*
-# (observed during v1.3.0-beta.1 smoke testing). Use disk-backed
-# /var/tmp instead — Go honours TMPDIR for its build scratch dir.
-BUILD_TMP="$(mktemp -d -p /var/tmp xcaddy-build.XXXXXX)"
-chmod 0700 "$BUILD_TMP"
-trap 'rm -rf "$BUILD_TMP"' RETURN  # best-effort cleanup if scope returns
-export TMPDIR="$BUILD_TMP"
-export GOTMPDIR="$BUILD_TMP"
-info "Using $BUILD_TMP for Go build scratch (avoids small-tmpfs OOM)."
+check_caddy_owner() {
+    local file
+    for file in "${CADDY_FILES[@]}"; do
+        if [[ -L "$file" || ( -e "$file" && ! -f "$file" ) ]]; then
+            err "Refusing to overwrite non-regular file: $file"
+        fi
+    done
+    # Match the unit from previous PiTun releases, including 1.8.3.
+    if [[ -f "$CADDY_UNIT" ]]; then
+        grep -Fxq 'Description=Caddy (naive forward-proxy)' "$CADDY_UNIT" &&
+            grep -Fq 'ExecStart=/usr/local/bin/caddy run ' "$CADDY_UNIT" \
+            || err "Existing caddy.service is not managed by PiTun"
+        if [[ -f "$CADDY_CONFIG" ]] && ! grep -Eq '^[[:space:]]*forward_proxy[[:space:]]*\{' "$CADDY_CONFIG"; then
+            err "Existing Caddyfile does not look like a PiTun deployment"
+        fi
+    elif [[ -e "$CADDY_BIN" || -e "$CADDY_CONFIG" ]] || systemctl cat caddy.service >/dev/null 2>&1; then
+        err "Existing Caddy installation detected. Refusing to replace it."
+    fi
+}
 
-cd "$BUILD_TMP"
-xcaddy build \
-    --with github.com/caddyserver/forwardproxy@caddy2=github.com/klzgrad/forwardproxy@naive \
-    --output "$CADDY_BIN"
-chmod +x "$CADDY_BIN"
-info "Caddy built: $($CADDY_BIN version)"
+replace_file() {
+    # Rename on the destination filesystem, including when /var/tmp is separate.
+    local src="$1" dst="$2"
+    PENDING_FILE="$(mktemp "$dst.pitun.XXXXXX")" || return 1
+    cp -p -- "$src" "$PENDING_FILE" && mv -fT -- "$PENDING_FILE" "$dst" || return 1
+    PENDING_FILE=""
+}
 
-# Done with the big scratch dir — release the disk space.
-unset TMPDIR GOTMPDIR
-rm -rf "$BUILD_TMP"
-trap - RETURN
-cd /tmp
+rollback_caddy() {
+    local file backup failed=0
+    warn "Restoring previous Caddy files and service state..."
+    if (( ! WAS_ACTIVE )); then
+        if systemctl is-active --quiet caddy; then systemctl stop caddy || failed=1; fi
+    fi
+    if (( ! WAS_ENABLED )) && systemctl is-enabled --quiet caddy; then
+        systemctl disable caddy >/dev/null || failed=1
+    fi
+    for file in "${CADDY_FILES[@]}"; do
+        backup="$STAGE/previous/${file##*/}"
+        if [[ -f "$backup" ]]; then
+            replace_file "$backup" "$file" || failed=1
+        else
+            rm -f -- "$file" || failed=1
+        fi
+    done
+    systemctl daemon-reload || failed=1
+    if (( WAS_ACTIVE )); then
+        systemctl restart caddy && systemctl is-active --quiet caddy || failed=1
+    fi
+    return "$failed"
+}
+
+finish_install() {
+    local code=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    set +e
+    if [[ -n "$PENDING_FILE" ]]; then rm -f -- "$PENDING_FILE"; fi
+    if (( ROLLBACK )); then
+        if ! rollback_caddy; then
+            warn "Caddy recovery incomplete. Private backup retained at $STAGE/previous"
+            exit 1
+        fi
+        warn "Previous Caddy state restored."
+        code=1
+    fi
+    rm -rf -- "$STAGE"
+    exit "$code"
+}
+
+activate_caddy() {
+    local file
+    check_caddy_owner
+    mkdir -m 700 "$STAGE/previous"
+    for file in "${CADDY_FILES[@]}"; do
+        if [[ -f "$file" ]]; then cp -p -- "$file" "$STAGE/previous/"; fi
+    done
+    if systemctl is-active --quiet caddy; then WAS_ACTIVE=1; fi
+    if systemctl is-enabled --quiet caddy; then WAS_ENABLED=1; fi
+
+    ROLLBACK=1
+    for file in "${CADDY_FILES[@]}"; do
+        replace_file "$STAGE/${file##*/}" "$file"
+    done
+    systemctl daemon-reload
+    if (( ! WAS_ENABLED )); then systemctl enable caddy >/dev/null; fi
+    systemctl restart caddy
+    log "Waiting for a trusted TLS certificate on the local Caddy listener..."
+    # Check this process even when public DNS has multiple answers or a CDN.
+    # An HTTP error from the site is independent of TLS verification.
+    local deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+        systemctl is-active --quiet caddy || err "Caddy is no longer active"
+        if curl -sS --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --max-time 5 \
+                -o /dev/null "https://$DOMAIN/" 2>/dev/null; then
+            log "TLS certificate verified for $DOMAIN"
+            return 0
+        fi
+        sleep 2
+    done
+    err "TLS verification failed. Check DNS, ports 80/443 and the Caddy journal."
+}
+
+# Preserve the port of the actual SSH connection, including a nonstandard
+# server port. Never enable the firewall after an allow command failed.
+configure_firewall() {
+    local port="${SSH_CONNECTION:-}"
+    port="${port##* }"
+    if [[ ! "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+        warn "Current SSH port unknown. Leaving UFW unchanged. Allow TCP 80/443 manually."
+        return 0
+    fi
+    ufw allow "$port/tcp" >/dev/null
+    if [[ -n "${SSH_PORT:-}" && "$SSH_PORT" != "22" && "$SSH_PORT" != "$port" ]]; then
+        ufw allow "$SSH_PORT/tcp" >/dev/null
+    fi
+    ufw allow 80/tcp >/dev/null
+    ufw allow 443/tcp >/dev/null
+    ufw --force enable >/dev/null
+}
+
+# ── Prepare the private build workspace ─────────────────────────────────────
+check_caddy_owner
+select_arch "$(dpkg --print-architecture)"
+STAGE="$(mktemp -d /var/tmp/pitun-naive.XXXXXXXX)"
+trap finish_install EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+build_caddy
+rm -rf -- "$STAGE/build"
 
 # ── 6. Create caddy user + directories ──────────────────────────────────────
 if ! id caddy >/dev/null 2>&1; then
@@ -370,7 +516,7 @@ ESC_PASS="${NAIVE_PASS//\"/\\\"}"
 
 # When PHP is enabled, inject a `php_fastcgi` directive into the site
 # block so *.php paths get FastCGI'd to php-fpm. The hardened php-fpm
-# install above (step 9d) listens on the unix socket we computed
+# install below (step 9a) listens on the unix socket we computed
 # there; if INSTALL_PHP=no, the socket variable stays unset and the
 # Caddyfile keeps its pre-PHP layout.
 #
@@ -384,13 +530,11 @@ if [[ "${INSTALL_PHP:-no}" == "yes" ]]; then
     SITE_ROOT_LINE="    root * /var/www/html"
 fi
 
-cat >/etc/caddy/Caddyfile <<EOF
+cat >"$STAGE/Caddyfile" <<EOF
 {
     email $EMAIL
     # Silence the admin endpoint (not needed for this deployment).
-    # NB: \`admin off\` disables caddy-reload via API, so systemctl reload
-    # will fail; the unit (step 10) uses ExecReload that falls back to
-    # restart. Use \`systemctl restart caddy\` when you edit this file.
+    # Use \`systemctl restart caddy\` when you edit this file.
     admin off
 
     # Required for klzgrad/forwardproxy@naive (it uses a v2 directive
@@ -449,8 +593,15 @@ $PHP_DIRECTIVE_LINE
     }
 }
 EOF
-chown root:caddy /etc/caddy/Caddyfile
-chmod 640 /etc/caddy/Caddyfile
+chown root:caddy "$STAGE/Caddyfile"
+chmod 640 "$STAGE/Caddyfile"
+log "Validating the candidate Caddyfile..."
+# Keep parser diagnostics private. They may include the basic_auth line.
+if ! "$STAGE/caddy" validate --config "$STAGE/Caddyfile" >"$STAGE/validation.log" 2>&1; then
+    err "Invalid Caddy configuration. Check domain, email and proxy settings."
+fi
+# The validator may have opened a new access log as root.
+if [[ -f /var/log/caddy/access.log ]]; then chown caddy:caddy /var/log/caddy/access.log; fi
 
 # ── Decoy site ──────────────────────────────────────────────────────────────
 # The decoy is what non-authenticated visitors see — it must look like a real
@@ -682,7 +833,7 @@ else
 fi
 
 # ── 8. systemd unit ─────────────────────────────────────────────────────────
-cat >/etc/systemd/system/caddy.service <<'EOF'
+cat >"$STAGE/caddy.service" <<'EOF'
 [Unit]
 Description=Caddy (naive forward-proxy)
 Documentation=https://caddyserver.com/docs/
@@ -694,7 +845,6 @@ Type=notify
 User=caddy
 Group=caddy
 ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
-ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
 TimeoutStopSec=5s
 LimitNOFILE=1048576
 PrivateTmp=true
@@ -705,25 +855,123 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 EOF
 
-systemctl daemon-reload
+chmod 644 "$STAGE/caddy.service"
 
 # ── 9. Firewall ─────────────────────────────────────────────────────────────
 if command -v ufw >/dev/null; then
     log "Configuring firewall (ufw)..."
-    ufw allow 22/tcp   >/dev/null || true
-    ufw allow 80/tcp   >/dev/null || true
-    ufw allow 443/tcp  >/dev/null || true
-    # Pre-open the new SSH port BEFORE we restart sshd so we can't lock
-    # ourselves out. Fires for either SSH_PORT alone or HARDEN_SSH=yes.
-    if [[ -n "${SSH_PORT:-}" ]] && [[ "$SSH_PORT" != "22" ]]; then
-        ufw allow "${SSH_PORT}/tcp" >/dev/null || true
-    fi
-    ufw --force enable >/dev/null || true
+    configure_firewall
 fi
 
+# ── 9a. PHP-FPM (optional, hardened) ───────────────────────────────────────
+# Installed only when the deploy explicitly requested PHP via
+# INSTALL_PHP=yes (PiTun UI sets this when the user picked a template
+# whose `requires_php` flag is set, e.g. fake-2fa). Heavily hardened so
+# a malicious / vulnerable user-uploaded PHP file can't escape the jail:
+#   * disable_functions: every shell-spawning + dynamic-eval + outbound-
+#     network primitive we don't need on a static-feel decoy
+#   * allow_url_fopen / allow_url_include: Off — blocks SSRF + RFI
+#   * open_basedir: jails reads/writes to /var/www/html + /tmp/pitun-php
+#   * No DB drivers (php-mysql / php-pgsql NOT installed) — no SQL exfil
+#   * php-fpm runs as the `caddy` user (no shell, no login) — no creds
+#     hop into a different user's home
+#
+# These together leave PHP useful for fake-auth-page state (sessions,
+# random sleeps, prog. error messages) but functionally inert for
+# attacker-style RCE / SSRF / data-exfil.
+if [[ "${INSTALL_PHP:-no}" == "yes" ]]; then
+    log "Hardening php-fpm config..."
+    # PHP_VER + PHP_FPM_SOCK were computed at step 2b (so the
+    # Caddyfile in step 7 could embed the socket path). Re-check
+    # that detection succeeded; abort with a clear message if
+    # something exotic happened (php-fpm package gone, etc.).
+    if [[ -z "$PHP_VER" ]]; then
+        err "PHP_VER unset — step 2b detection failed; cannot harden"
+    fi
+
+    # Hardened override that ships AFTER the distro defaults so it
+    # wins. `99-` prefix puts it last in the conf.d alphabetical
+    # sort that PHP-FPM loads.
+    HARDEN_INI="/etc/php/${PHP_VER}/fpm/conf.d/99-pitun-decoy.ini"
+    cat >"$HARDEN_INI" <<'PHPINI'
+; PiTun: hardened PHP for decoy-only use. See setup-naive-server.sh
+; for the rationale on each toggle. Don't bypass without thinking.
+
+; Block every commonly-abused function. The list looks long but each
+; entry has a known exploit path on a misconfigured app:
+;   exec/passthru/shell_exec/system/proc_open/popen   — RCE
+;   pcntl_exec                                        — RCE
+;   eval/assert/create_function/show_source            — code disclosure / dynamic eval
+;   curl_exec/curl_multi_exec/fsockopen/pfsockopen/
+;     stream_socket_client                            — SSRF / outbound exfil
+;   parse_ini_file/parse_ini_string                   — read /etc/passwd-style configs
+;   ini_set/error_reporting                           — disable defenses at runtime
+;   putenv/dl/phpinfo                                 — env leakage / module load / fingerprint
+disable_functions = exec,passthru,shell_exec,system,proc_open,popen,proc_get_status,proc_nice,proc_terminate,pcntl_exec,show_source,eval,create_function,assert,curl_exec,curl_multi_exec,fsockopen,pfsockopen,stream_socket_client,parse_ini_file,parse_ini_string,putenv,dl,phpinfo
+
+; Network egress from PHP — Off blocks both `include 'http://...';`
+; (RFI) and `file_get_contents('http://attacker/')` (SSRF).
+allow_url_fopen   = Off
+allow_url_include = Off
+
+; Filesystem jail — PHP can only read/write /var/www/html (the decoy
+; site) plus /tmp/pitun-php (session save dir). /etc/passwd, /root/*,
+; /var/log/* etc. are off-limits.
+open_basedir = /var/www/html:/tmp/pitun-php
+
+; Don't leak the exact PHP version in `Server:` / `X-Powered-By`.
+; A determined fingerprinter can still tell PHP-FPM is there from
+; behavioural cues, but no need to advertise the patch level.
+expose_php = Off
+
+; Sessions live in the jail too (default is /var/lib/php/sessions
+; which is outside open_basedir). gc_probability=1/100 keeps the
+; dir from filling up.
+session.save_path     = /tmp/pitun-php
+session.gc_probability = 1
+session.gc_divisor     = 100
+
+; Modest upload caps — decoy POST bodies are tiny.
+post_max_size       = 1M
+upload_max_filesize = 1M
+max_execution_time  = 5
+max_input_time      = 5
+memory_limit        = 32M
+PHPINI
+
+    # Session save dir, owned by the caddy user that php-fpm runs as.
+    mkdir -p /tmp/pitun-php
+    chown caddy:caddy /tmp/pitun-php
+    chmod 700 /tmp/pitun-php
+
+    # Run php-fpm under the same `caddy` user that owns the docroot,
+    # so file_get_contents on user content + session writes JustWork.
+    # The default `www-data` user lives in its own /var/www but that's
+    # not how this Caddy install lays out perms.
+    POOL_CONF="/etc/php/${PHP_VER}/fpm/pool.d/www.conf"
+    if [[ -f "$POOL_CONF" ]]; then
+        sed -i 's/^user *= *.*/user = caddy/'   "$POOL_CONF"
+        sed -i 's/^group *= *.*/group = caddy/' "$POOL_CONF"
+        sed -i 's|^listen.owner *= *.*|listen.owner = caddy|' "$POOL_CONF"
+        sed -i 's|^listen.group *= *.*|listen.group = caddy|' "$POOL_CONF"
+    else
+        warn "$POOL_CONF not found — php-fpm will run as default www-data"
+    fi
+
+    systemctl enable "php${PHP_VER}-fpm" >/dev/null
+    systemctl restart "php${PHP_VER}-fpm"
+    if systemctl is-active --quiet "php${PHP_VER}-fpm"; then
+        info "php-fpm: ${PHP_VER} active (hardened, jailed to /var/www/html + /tmp/pitun-php)"
+    else
+        err "php${PHP_VER}-fpm failed to start — check 'journalctl -u php${PHP_VER}-fpm'"
+    fi
+fi
+
+# Verify local TLS before any optional SSH port change. A failed certificate
+# request must leave PiTun able to reconnect on the saved port.
+activate_caddy
+
 # ── 9b. SSH port + hardening (optional, decoupled) ──────────────────────────
-# Apply AFTER ufw is up (so the new port is reachable) and BEFORE Caddy is
-# started — if any change breaks sshd, we haven't yet mutated production state.
 #
 # Two independent triggers (since v1.3.0-beta.7):
 #   * SSH_PORT set + != 22  → write `Port <N>` to the drop-in and restart sshd
@@ -877,152 +1125,8 @@ EOF
     fi
 fi
 
-# ── 9d. PHP-FPM (optional, hardened) ───────────────────────────────────────
-# Installed only when the deploy explicitly requested PHP via
-# INSTALL_PHP=yes (PiTun UI sets this when the user picked a template
-# whose `requires_php` flag is set, e.g. fake-2fa). Heavily hardened so
-# a malicious / vulnerable user-uploaded PHP file can't escape the jail:
-#   * disable_functions: every shell-spawning + dynamic-eval + outbound-
-#     network primitive we don't need on a static-feel decoy
-#   * allow_url_fopen / allow_url_include: Off — blocks SSRF + RFI
-#   * open_basedir: jails reads/writes to /var/www/html + /tmp/pitun-php
-#   * No DB drivers (php-mysql / php-pgsql NOT installed) — no SQL exfil
-#   * php-fpm runs as the `caddy` user (no shell, no login) — no creds
-#     hop into a different user's home
-#
-# These together leave PHP useful for fake-auth-page state (sessions,
-# random sleeps, prog. error messages) but functionally inert for
-# attacker-style RCE / SSRF / data-exfil.
-if [[ "${INSTALL_PHP:-no}" == "yes" ]]; then
-    log "Hardening php-fpm config..."
-    # PHP_VER + PHP_FPM_SOCK were computed at step 2b (so the
-    # Caddyfile in step 7 could embed the socket path). Re-check
-    # that detection succeeded; abort with a clear message if
-    # something exotic happened (php-fpm package gone, etc.).
-    if [[ -z "$PHP_VER" ]]; then
-        err "PHP_VER unset — step 2b detection failed; cannot harden"
-    fi
-
-    # Hardened override that ships AFTER the distro defaults so it
-    # wins. `99-` prefix puts it last in the conf.d alphabetical
-    # sort that PHP-FPM loads.
-    HARDEN_INI="/etc/php/${PHP_VER}/fpm/conf.d/99-pitun-decoy.ini"
-    cat >"$HARDEN_INI" <<'PHPINI'
-; PiTun: hardened PHP for decoy-only use. See setup-naive-server.sh
-; for the rationale on each toggle. Don't bypass without thinking.
-
-; Block every commonly-abused function. The list looks long but each
-; entry has a known exploit path on a misconfigured app:
-;   exec/passthru/shell_exec/system/proc_open/popen   — RCE
-;   pcntl_exec                                        — RCE
-;   eval/assert/create_function/show_source            — code disclosure / dynamic eval
-;   curl_exec/curl_multi_exec/fsockopen/pfsockopen/
-;     stream_socket_client                            — SSRF / outbound exfil
-;   parse_ini_file/parse_ini_string                   — read /etc/passwd-style configs
-;   ini_set/error_reporting                           — disable defenses at runtime
-;   putenv/dl/phpinfo                                 — env leakage / module load / fingerprint
-disable_functions = exec,passthru,shell_exec,system,proc_open,popen,proc_get_status,proc_nice,proc_terminate,pcntl_exec,show_source,eval,create_function,assert,curl_exec,curl_multi_exec,fsockopen,pfsockopen,stream_socket_client,parse_ini_file,parse_ini_string,putenv,dl,phpinfo
-
-; Network egress from PHP — Off blocks both `include 'http://...';`
-; (RFI) and `file_get_contents('http://attacker/')` (SSRF).
-allow_url_fopen   = Off
-allow_url_include = Off
-
-; Filesystem jail — PHP can only read/write /var/www/html (the decoy
-; site) plus /tmp/pitun-php (session save dir). /etc/passwd, /root/*,
-; /var/log/* etc. are off-limits.
-open_basedir = /var/www/html:/tmp/pitun-php
-
-; Don't leak the exact PHP version in `Server:` / `X-Powered-By`.
-; A determined fingerprinter can still tell PHP-FPM is there from
-; behavioural cues, but no need to advertise the patch level.
-expose_php = Off
-
-; Sessions live in the jail too (default is /var/lib/php/sessions
-; which is outside open_basedir). gc_probability=1/100 keeps the
-; dir from filling up.
-session.save_path     = /tmp/pitun-php
-session.gc_probability = 1
-session.gc_divisor     = 100
-
-; Modest upload caps — decoy POST bodies are tiny.
-post_max_size       = 1M
-upload_max_filesize = 1M
-max_execution_time  = 5
-max_input_time      = 5
-memory_limit        = 32M
-PHPINI
-
-    # Session save dir, owned by the caddy user that php-fpm runs as.
-    mkdir -p /tmp/pitun-php
-    chown caddy:caddy /tmp/pitun-php
-    chmod 700 /tmp/pitun-php
-
-    # Run php-fpm under the same `caddy` user that owns the docroot,
-    # so file_get_contents on user content + session writes JustWork.
-    # The default `www-data` user lives in its own /var/www but that's
-    # not how this Caddy install lays out perms.
-    POOL_CONF="/etc/php/${PHP_VER}/fpm/pool.d/www.conf"
-    if [[ -f "$POOL_CONF" ]]; then
-        sed -i 's/^user *= *.*/user = caddy/'   "$POOL_CONF"
-        sed -i 's/^group *= *.*/group = caddy/' "$POOL_CONF"
-        sed -i 's|^listen.owner *= *.*|listen.owner = caddy|' "$POOL_CONF"
-        sed -i 's|^listen.group *= *.*|listen.group = caddy|' "$POOL_CONF"
-    else
-        warn "$POOL_CONF not found — php-fpm will run as default www-data"
-    fi
-
-    systemctl enable "php${PHP_VER}-fpm" >/dev/null
-    systemctl restart "php${PHP_VER}-fpm"
-    if systemctl is-active --quiet "php${PHP_VER}-fpm"; then
-        info "php-fpm: ${PHP_VER} active (hardened, jailed to /var/www/html + /tmp/pitun-php)"
-    else
-        err "php${PHP_VER}-fpm failed to start — check 'journalctl -u php${PHP_VER}-fpm'"
-    fi
-fi
-
-# ── 10. Start service ───────────────────────────────────────────────────────
-log "Starting caddy service..."
-systemctl enable caddy >/dev/null
-systemctl restart caddy
-
-# Wait for TLS cert (up to 60s)
-log "Waiting for TLS certificate..."
-SUCCESS=0
-for i in {1..30}; do
-    sleep 2
-    if curl -fsS --max-time 5 -o /dev/null "https://$DOMAIN/" 2>/dev/null; then
-        SUCCESS=1
-        break
-    fi
-done
-
-echo
-if [[ $SUCCESS -eq 1 ]]; then
-    log "TLS handshake OK — server is reachable at https://$DOMAIN/"
-else
-    warn "Could not verify HTTPS in 60s. Check 'journalctl -u caddy -n 100' for details."
-fi
-
-# ── 10.5 Post-install Go cleanup ────────────────────────────────────────────
-# xcaddy bootstraps a full Go toolchain (~2.5 GB) just to build Caddy
-# with the forwardproxy plugin, then never needs it again. Drop it
-# once Caddy itself is running so small-disk VPSes don't carry the
-# dead weight. Re-running the installer re-downloads Go on demand
-# (~80 MB, ~1 min).
-#
-# Inlined (was a sibling `cleanup-go.sh` in an earlier revision, but
-# PiTun deploys setup-*.sh via single-file SFTP — the helper never
-# made it to the VPS and `set -e` aborted the script).
-if systemctl is-active --quiet caddy 2>/dev/null; then
-    if [ -e /root/go ] || [ -e /root/.cache/go-build ] || [ -e /usr/local/go ]; then
-        log "Freeing ~2.5 GB by removing Go SDK / build cache (Caddy already built)..."
-        rm -rf /root/go /root/.cache/go-build /usr/local/go 2>/dev/null || true
-        [ -L /usr/local/bin/go ] && rm -f /usr/local/bin/go
-        info "Go tooling removed (re-installs on next reinstall if needed)."
-    fi
-fi
-
+# ── 10. Commit the verified Caddy deployment. ──────────────────────────────
+ROLLBACK=0
 
 # ── 11. Print import URI ────────────────────────────────────────────────────
 # URL-encode user and pass for the URI
@@ -1041,14 +1145,9 @@ echo "════════════════════════�
 echo
 echo -e "  Domain:    ${BLUE}$DOMAIN${NC}"
 echo -e "  User:      ${BLUE}$NAIVE_USER${NC}"
-echo -e "  Password:  ${BLUE}$NAIVE_PASS${NC}"
 if [[ "${HARDEN_SSH:-no}" == "yes" ]]; then
     echo -e "  SSH port:  ${BLUE}${SSH_PORT}${NC}  ${YELLOW}(verify in a NEW session before closing this one!)${NC}"
 fi
-echo
-echo "  Import URI (paste into PiTun → Nodes → Import):"
-echo
-echo -e "    ${YELLOW}$NAIVE_URI${NC}"
 echo
 echo "  Useful commands:"
 echo "    systemctl status caddy"

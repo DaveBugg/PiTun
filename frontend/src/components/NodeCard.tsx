@@ -4,6 +4,7 @@ import {
 import { clsx } from 'clsx'
 import type { Node } from '@/types'
 import { StatusBadge } from './StatusBadge'
+import { ConnectionMonitor } from './ConnectionMonitor'
 import { useServers } from '@/hooks/useServers'
 import { useSubscriptionNames } from '@/hooks/useSubscriptionNames'
 import { splitCountryPrefix } from '@/lib/countryPrefix'
@@ -342,6 +343,7 @@ export function NodeCard({
           )}
         </div>
       </div>
+      <ConnectionMonitor nodeId={node.id} />
     </div>
   )
 }

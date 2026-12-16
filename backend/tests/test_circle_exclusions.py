@@ -2,6 +2,9 @@
 takes the countries it was told to refuse, across subscription refreshes."""
 import asyncio
 import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from unittest import mock
 from unittest.mock import AsyncMock
 
@@ -10,7 +13,7 @@ from sqlmodel import select
 
 from app.api.subscriptions import _fetch_subscription_unlocked
 from app.core import circle_filters as cf
-from app.models import Node, NodeCircle, Subscription
+from app.models import Node, NodeCircle, Settings, Subscription
 
 RU = "\U0001F1F7\U0001F1FA"   # regional indicators R, U
 NL = "\U0001F1F3\U0001F1F1"
@@ -31,11 +34,11 @@ def test_country_comes_from_the_exit_first_then_the_name_flag():
     assert cf.normalize_countries(["ru", " RU", "xx1", "nl", None]) == ["RU", "NL"]
 
 
-def _refresh(sub_id):
+def _refresh(sub_id, panel=PANEL):
     with mock.patch("app.api.subscriptions.httpx.AsyncClient") as mock_client:
         inst = mock_client.return_value.__aenter__.return_value
         inst.get = AsyncMock(return_value=mock.Mock(
-            status_code=200, text=PANEL, raise_for_status=lambda: None))
+            status_code=200, text=panel, raise_for_status=lambda: None))
         asyncio.run(_fetch_subscription_unlocked(sub_id))
 
 
@@ -130,3 +133,105 @@ def test_create_accepts_and_returns_the_exclusions(client, admin_user, auth_head
     assert r.status_code == 201, r.text
     d = r.json()
     assert d["excluded_countries"] == ["RU", "BY"] and d["excluded_node_ids"] == [1, 2]
+
+
+def test_name_rules_survive_replacement_and_are_reversible(client, admin_user, auth_headers, session, linked):
+    sub_id, cid = linked
+    panel = PANEL.replace("ru-one", "Mobile-2").replace("ru-two", "video-CDN-3")
+    _refresh(sub_id, panel)
+    ids = {n.name: n.id for n in session.exec(select(Node)).all()}
+    path = f"/api/nodecircle/{cid}"
+    r = client.patch(path, json={
+        "excluded_name_parts": [" %MOBILE% ", "mobile", "VIDEO-CDN", "BRIDGE", "%%", ""],
+        "node_ids": [ids["nl-one"]],
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["excluded_name_parts"] == ["MOBILE", "VIDEO-CDN", "BRIDGE"]
+    assert r.json()["excluded_node_ids"] == [ids["nl-two"]]
+    assert _names(session, cid) == ["nl-one"]
+    # Entirely different address, name and ID, plus a brand-new matching node.
+    new = panel.replace("a@1.1.1.1", "f@7.7.7.7").replace("Mobile-2", "US-mobile-5")
+    new += "vless://g@8.8.8.8:443?type=tcp#BRIDGE\n"
+    _refresh(sub_id, new)
+    assert _names(session, cid) == ["nl-one"]
+    replacement = session.exec(select(Node).where(Node.name.contains("mobile-5"))).one()
+    assert replacement.id != ids["Mobile-2"]
+    assert client.get(path, headers=auth_headers).json()["excluded_name_parts"] == r.json()["excluded_name_parts"]
+    # An old editor resubmitting all IDs must not bypass the rules.
+    stale = client.patch(path, json={"node_ids": [ids["nl-one"], replacement.id]}, headers=auth_headers)
+    assert stale.json()["node_ids"] == [ids["nl-one"]]
+    assert client.patch(path, json={"excluded_name_parts": []}, headers=auth_headers).status_code == 200
+    _refresh(sub_id, new)
+    assert _names(session, cid) == sorted(["nl-one", "US-mobile-5", "BRIDGE", "video-CDN-3"])
+
+
+def test_name_rules_on_create_and_patch_only_affect_linked_subscriptions(
+    client, admin_user, auth_headers, session, linked,
+):
+    sub_id, other_circle = linked
+    _refresh(sub_id)
+    manual = Node(name="manual-one", protocol="vless", address="9.9.9.9", port=443)
+    session.add(manual)
+    session.commit()
+    ids = {n.name: n.id for n in session.exec(select(Node)).all()}
+    r = client.post("/api/nodecircle", headers=auth_headers, json={
+        "name": "filtered", "subscription_ids": [sub_id],
+        "node_ids": list(ids.values()), "excluded_name_parts": ["-ONE"],
+    })
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    assert _names(session, cid) == ["manual-one", "nl-two", "ru-two"]
+    r = client.patch(f"/api/nodecircle/{cid}", json={"excluded_name_parts": ["ru", "-one"]}, headers=auth_headers)
+    assert set(r.json()["node_ids"]) == {manual.id, ids["nl-two"]}
+    assert r.json()["excluded_node_ids"] == []
+    _refresh(sub_id)
+    assert _names(session, cid) == ["manual-one", "nl-two"]
+    assert len(_names(session, other_circle)) == 4
+
+
+def test_name_fragments_are_literal_and_bounded(client, admin_user, auth_headers, linked):
+    assert cf.matches_name("🇳🇱 Мост-2", ["МОСТ"])
+    assert not cf.matches_name("Mobile-2", [".*", "Mobile_2"])
+    for parts in ["mobile", ["x" * 81], [str(i) for i in range(33)]]:
+        body = {"name": "test", "excluded_name_parts": parts}
+        assert client.post("/api/nodecircle", json=body, headers=auth_headers).status_code == 422
+        assert client.patch(f"/api/nodecircle/{linked[1]}", json=body, headers=auth_headers).status_code == 422
+
+
+def test_refresh_cannot_promote_an_excluded_replacement(client, session, linked):
+    sub_id, cid = linked
+    panel = PANEL.replace("ru-one", "BRIDGE")
+    _refresh(sub_id, panel)
+    ids = {n.name: n.id for n in session.exec(select(Node)).all()}
+    circle = session.get(NodeCircle, cid)
+    circle.excluded_name_parts = '["bridge"]'
+    circle.enabled = True
+    circle.node_ids = json.dumps([ids["ru-two"], ids["nl-one"], ids["nl-two"]])
+    session.add(Settings(key="active_node_id", value=str(ids["ru-two"])))
+    session.commit()
+    with mock.patch("app.api.subscriptions._reload_if_config_nodes_touched", new_callable=AsyncMock):
+        _refresh(sub_id, panel.replace("vless://b@2.2.2.2:443?type=tcp#ru-two\n", ""))
+    assert _names(session, cid) == ["nl-one", "nl-two"]
+    active = session.exec(select(Settings).where(Settings.key == "active_node_id")).one()
+    assert int(active.value) in (ids["nl-one"], ids["nl-two"])
+
+
+def test_name_migration_preserves_existing_circle(tmp_path, monkeypatch):
+    from alembic import command
+    from alembic.config import Config
+
+    path = tmp_path / "old-circle.db"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{path.as_posix()}")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE nodecircle (id INTEGER PRIMARY KEY, node_ids TEXT, excluded_countries TEXT)")
+        db.execute("INSERT INTO nodecircle VALUES (7, ?, ?)", ('[1, 2]', '["RU"]'))
+    command.stamp(cfg, "038")
+    command.upgrade(cfg, "039")
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM nodecircle").fetchone() == (7, '[1, 2]', '["RU"]', '[]')
+    command.downgrade(cfg, "038")
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM nodecircle").fetchone() == (7, '[1, 2]', '["RU"]')

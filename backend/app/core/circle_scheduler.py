@@ -6,12 +6,13 @@ import random
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core import circle_filters as cf
 from app.core.endpoints import endpoint_assigned_node_ids
 from app.database import get_async_engine
-from app.models import NodeCircle, Node, Settings as DBSettings
+from app.models import NodeCircle, Node, Settings as DBSettings, Subscription
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +207,67 @@ class CircleScheduler:
     _SPEED_SLOW_MAX_S = 14400
     _HTTP_PROBE_EXTRA_DEADLINE_S = 30.0
     _DEAD_MEMORY_S = 300.0
+    _TOP_SIZE = 5
+    _STANDBY_TIMEOUT_S = 15
+    _FRESH_SPEED = timedelta(hours=24)
+
+    async def speed_candidates(
+        self, session: AsyncSession, circle: NodeCircle, active_id: Optional[int],
+    ) -> list[dict]:
+        """One shortlist for the card and the rotation. Never expand a subscription
+        beyond the saved circle, even during a refresh or an outage."""
+        members = cf.parse_ids(circle.node_ids)
+        sub_ids = cf.parse_ids(circle.subscription_ids)
+        if not sub_ids and circle.subscription_id:
+            sub_ids.add(circle.subscription_id)
+        if not members or not sub_ids:
+            return []
+        excluded = cf.parse_ids(circle.excluded_node_ids) | await endpoint_assigned_node_ids(session)
+        countries = set(cf.parse_list(circle.excluded_countries))
+        names = cf.parse_list(circle.excluded_name_parts)
+        now = datetime.now(timezone.utc)
+        tick = asyncio.get_running_loop().time()
+        # A failed check is remembered for a few minutes. The next batch
+        # can then advance beyond five broken nodes without a test storm.
+        rows = (await session.exec(
+            select(Node.id, Node.name, Node.country, Node.latency_ms, Node.speed_mbps, Node.speed_tested_at)
+            .join(Subscription, Subscription.id == Node.subscription_id)
+            .where(col(Subscription.id).in_(sub_ids), Subscription.enabled == True,  # noqa: E712
+                   Node.enabled == True, Node.protocol != "wireguard")  # noqa: E712
+        )).all()
+        ranked = []
+        for nid, name, country, latency, speed, measured in rows:
+            if nid not in members or nid == active_id or cf.excluded_here(nid, country, name, excluded, countries, names):
+                continue
+            if self._dead_until.get(nid, (0, False))[0] > tick:
+                continue
+            if circle.max_latency_ms and latency is not None and latency > circle.max_latency_ms:
+                continue
+            if measured and measured.tzinfo is None:
+                measured = measured.replace(tzinfo=timezone.utc)
+            if not measured or not timedelta(0) <= now - measured <= self._FRESH_SPEED or not speed:
+                speed = None
+            if speed is not None and speed < circle.min_speed_mbps:
+                continue
+            ranked.append({"id": nid, "name": name, "latency_ms": latency, "speed_mbps": speed})
+        ranked.sort(key=lambda c: (
+            -(c["speed_mbps"] or 0), c["latency_ms"] if c["latency_ms"] is not None else float("inf"), c["id"],
+        ))
+        return ranked[:self._TOP_SIZE]
+
+    async def _verified_traffic(self, node_id: int) -> bool:
+        """A listening port or an inconclusive probe cannot authorize a switch."""
+        from app.core.speedtest import reachability_check
+        try:
+            async with AsyncSession(get_async_engine()) as session:
+                node = await session.get(Node, node_id)
+                if not node or not node.enabled or node.protocol == "wireguard":
+                    return False
+            result = await asyncio.wait_for(reachability_check(node, quick=True), timeout=self._STANDBY_TIMEOUT_S)
+            return result.get("ok") is True
+        except Exception as exc:
+            logger.warning("Circle traffic check for node %d failed (%s)", node_id, type(exc).__name__)
+            return False
 
     @staticmethod
     async def _http_probe_enabled() -> bool:
@@ -287,7 +349,9 @@ class CircleScheduler:
             return True, ""
         return bool(res.get("ok")), str(res.get("detail") or "")
 
-    async def rotate_circle(self, circle_id: int, from_scheduler: bool = False) -> bool:
+    async def rotate_circle(
+        self, circle_id: int, from_scheduler: bool = False, *, failed_id: Optional[int] = None,
+    ) -> bool:
         """Public entry point — wraps the actual rotation in a per-circle
         lock and a hard timeout.
 
@@ -320,12 +384,18 @@ class CircleScheduler:
                     _c = await _s.get(NodeCircle, circle_id)
                     if _c and _c.mode == "best" and (_c.min_speed_mbps or 0) > 0:
                         deadline += self._SPEED_BUDGET_S + 60.0
+                    if _c and _c.mode == "speed":
+                        # Five slow checks must not cancel a switch mid-apply.
+                        deadline += self._TOP_SIZE * self._STANDBY_TIMEOUT_S
             except Exception:  # noqa: BLE001
                 pass
             self._outcome.pop(circle_id, None)
             try:
                 async with asyncio.timeout(deadline):
-                    rotated = await self._do_rotate(circle_id, from_scheduler)
+                    if failed_id is None:
+                        rotated = await self._do_rotate(circle_id, from_scheduler)
+                    else:
+                        rotated = await self._do_rotate(circle_id, from_scheduler, failed_id=failed_id)
             except asyncio.TimeoutError:
                 logger.warning(
                     "NodeCircle %d: rotation exceeded %.0fs deadline — aborted, "
@@ -337,7 +407,9 @@ class CircleScheduler:
             await self._save_outcome(circle_id, rotated)
             return rotated
 
-    async def _do_rotate(self, circle_id: int, from_scheduler: bool = False) -> bool:
+    async def _do_rotate(
+        self, circle_id: int, from_scheduler: bool = False, *, failed_id: Optional[int] = None,
+    ) -> bool:
         """Pre-ping + rotate to first alive candidate.
 
         Returns True iff `active_node_id` was actually changed. False on
@@ -418,6 +490,19 @@ class CircleScheduler:
 
             current_idx = circle.current_index if circle.current_index < len(node_ids) else 0
             prev_node_id = node_ids[current_idx]
+            active_id: Optional[int] = None
+            speed_mode = circle.mode == "speed"
+            if failed_id is not None and not speed_mode:
+                return False
+            if speed_mode:
+                active = await _get_active_node(session)
+                active_id = active.id if active else None
+                if failed_id is not None:
+                    if failed_id != active_id or failed_id not in node_ids:
+                        return False
+                    self._dead_until[failed_id] = (asyncio.get_running_loop().time() + self._DEAD_MEMORY_S, False)
+                if active_id is not None and active_id in node_ids:
+                    prev_node_id = active_id
 
             max_latency_ms = circle.max_latency_ms or 0
             min_speed_mbps = circle.min_speed_mbps or 0.0
@@ -427,13 +512,14 @@ class CircleScheduler:
             # churn off an active node that's still online and within budget.
             # Manual "rotate now" and failover pass from_scheduler=False and
             # always rotate. Untested latency (None) never blocks a rotation.
-            if from_scheduler and max_latency_ms > 0 and not getattr(circle, "rotate_when_healthy", False):
+            if from_scheduler and (max_latency_ms > 0 or speed_mode) and not circle.rotate_when_healthy:
                 active = await _get_active_node(session)
                 if (active is not None and active.is_online
-                        and active.latency_ms is not None
-                        and active.latency_ms <= max_latency_ms):
+                        and (not speed_mode or active.id in node_ids)
+                        and (not max_latency_ms or (
+                            active.latency_ms is not None and active.latency_ms <= max_latency_ms))):
                     logger.debug(
-                        "NodeCircle %d: active node %d healthy (%dms <= %dms) — skip rotation",
+                        "NodeCircle %d: active node %d healthy (%sms, limit %dms) — skip rotation",
                         circle_id, active.id, active.latency_ms, max_latency_ms,
                     )
                     self._note(circle_id, f"kept '{active.name}': healthy ({active.latency_ms} ms)")
@@ -441,18 +527,24 @@ class CircleScheduler:
 
             # Build candidate order: random/best collect all, sequential walks
             # forward. "best" is ordered by quality after the filter pass below.
-            if circle.mode in ("random", "best"):
+            if speed_mode:
+                order = []
+            elif circle.mode in ("random", "best"):
                 order = [i for i in range(len(node_ids)) if i != current_idx]
                 if circle.mode == "random":
                     random.shuffle(order)
             else:  # sequential — walk forward from current+1, wrap, skip current
                 order = [(current_idx + i) % len(node_ids) for i in range(1, len(node_ids))]
 
-            assigned_ids = await endpoint_assigned_node_ids(session)
-            candidates: list[dict] = []
+            assigned_ids = await endpoint_assigned_node_ids(session) if order else set()
+            name_parts = cf.parse_list(circle.excluded_name_parts)
+            linked = cf.parse_ids(circle.subscription_ids) or {circle.subscription_id}
+            candidates = await self.speed_candidates(session, circle, active_id) if speed_mode else []
             for idx in order:
                 cand = await session.get(Node, node_ids[idx])
                 if not cand or not cand.enabled or cand.id in assigned_ids:
+                    continue
+                if cand.subscription_id is not None and cand.subscription_id in linked and cf.matches_name(cand.name, name_parts):
                     continue
                 # Candidate filters (0 = disabled). Reject only on KNOWN-bad
                 # values — an untested node (None) gets the benefit of the
@@ -518,6 +610,9 @@ class CircleScheduler:
             http_probe = await self._http_probe_enabled()
         except Exception:  # noqa: BLE001
             http_probe = False
+        if speed_mode and not http_probe:
+            self._note(circle_id, "internet check disabled, kept the current node")
+            return False
         http_probes_left = self._HTTP_PROBE_MAX_CANDIDATES
         tcp_only: Optional[dict] = None  # first candidate that passed TCP but not HTTP
 
@@ -538,7 +633,10 @@ class CircleScheduler:
         unmeasured: Optional[dict] = None
 
         now_loop = asyncio.get_event_loop().time()
-        for cand in candidates:
+        last_unmeasured = max(
+            (i for i, c in enumerate(candidates) if c.get("speed_mbps") is None), default=-1,
+        ) if speed_gate else -1
+        for position, cand in enumerate(candidates):
             dead_until, port_answered = self._dead_until.get(cand["id"], (0.0, False))
             if dead_until > now_loop:
                 # Failed its internet check a moment ago — not worth probing again.
@@ -552,7 +650,14 @@ class CircleScheduler:
             # transient SYN drops / brief packet loss that would
             # otherwise mark a healthy node as dead and cost us a
             # missed rotation tick.
-            result = await _probe_with_retry(cand)
+            if speed_mode:
+                if await self._verified_traffic(cand["id"]):
+                    selected = cand
+                    break
+                self._dead_until[cand["id"]] = (asyncio.get_running_loop().time() + self._DEAD_MEMORY_S, False)
+                result = {"is_online": False, "error": "internet access not confirmed"}
+            else:
+                result = await _probe_with_retry(cand)
 
             if (
                 result.get("is_online") and http_probe and http_probes_left > 0
@@ -570,9 +675,15 @@ class CircleScheduler:
                     }
 
             if result.get("is_online") and speed_gate:
+                # With short intervals, rechecking stale slow nodes can
+                # consume the entire refill forever. Keep one measurement
+                # for a new candidate farther down the latency order.
+                reserve = (speed_checks_left == 1 and position < last_unmeasured
+                           and cand.get("speed_mbps") is not None
+                           and cand["speed_mbps"] < min_speed_mbps)
                 verdict, mbps, ran = await self._speed_verdict(
                     cand, min_speed_mbps, fresh_s, slow_s,
-                    allow_test=speed_checks_left > 0 and asyncio.get_event_loop().time() < speed_deadline,
+                    allow_test=not reserve and speed_checks_left > 0 and asyncio.get_event_loop().time() < speed_deadline,
                 )
                 if ran:
                     speed_checks_left -= 1
@@ -651,7 +762,7 @@ class CircleScheduler:
                 dedup_window_sec=600,
             )
 
-        if not selected and tcp_only is not None:
+        if not selected and not speed_mode and tcp_only is not None:
             # Every TCP-alive candidate failed the HTTP check. That is more
             # likely a blocked test endpoint than a fleet of dead nodes, so
             # keep rotating rather than freeze the circle.
@@ -723,6 +834,27 @@ class CircleScheduler:
                 return False
             actual_idx = fresh_ids.index(next_node_id)
 
+            if speed_mode:
+                # The operator may have switched manually or edited the
+                # subscription while we were testing a standby tunnel.
+                active = await _get_active_node(session)
+                if circle.mode != "speed" or (active.id if active else None) != active_id:
+                    return False
+                if failed_id is not None and failed_id not in fresh_ids:
+                    return False
+                eligible = await self.speed_candidates(session, circle, active_id)
+                if not any(n["id"] == next_node_id for n in eligible):
+                    return False
+                if not await self._http_probe_enabled():
+                    return False
+                if failed_id is not None:
+                    flag = (await session.exec(
+                        select(DBSettings).where(DBSettings.key == "failover_enabled")
+                    )).first()
+                    if not flag or flag.value.lower() != "true":
+                        return False
+
+            previous_index, previous_rotation = circle.current_index, circle.last_rotated
             circle.current_index = actual_idx
             circle.last_rotated = datetime.now(tz=timezone.utc)
             session.add(circle)
@@ -730,7 +862,20 @@ class CircleScheduler:
             setting = (await session.exec(
                 select(DBSettings).where(DBSettings.key == "active_node_id")
             )).first()
-            if setting:
+            previous_value = setting.value if setting else None
+            if speed_mode and active_id is not None:
+                # Only promote if the operator has not switched away in
+                # the final gap between revalidation and the write.
+                from sqlalchemy import update
+                changed = await session.execute(
+                    update(DBSettings).where(
+                        DBSettings.key == "active_node_id", DBSettings.value == str(active_id),
+                    ).values(value=str(next_node_id))
+                )
+                if changed.rowcount != 1:
+                    await session.rollback()
+                    return False
+            elif setting:
                 setting.value = str(next_node_id)
                 session.add(setting)
             else:
@@ -738,6 +883,26 @@ class CircleScheduler:
 
             await session.commit()
 
+        try:
+            applied = await self._seamless_rotate(prev_node_id, next_node_id)
+        except asyncio.CancelledError:
+            await self._undo_rotation(circle_id, next_node_id, previous_value, previous_index, previous_rotation)
+            raise
+        if not applied:
+            await self._undo_rotation(circle_id, next_node_id, previous_value, previous_index, previous_rotation)
+            self._note(circle_id, "could not confirm Xray switch")
+            await _safe_event(
+                category="circle.apply_failed", severity="error",
+                title=f"Circle '{circle_name}': Xray switch not confirmed",
+                details=f"Xray could not confirm the requested node #{next_node_id}.",
+                entity_id=circle_id, dedup_window_sec=60,
+            )
+            return False
+
+        if previous_value and previous_value.isdigit():
+            from app.core.connection_history import connection_history
+            reason = "failover" if failed_id is not None else "scheduled" if from_scheduler else "rotation"
+            connection_history.switched(int(previous_value), next_node_id, reason)
         skipped_note = f", skipped {len(failed)} offline" if failed else ""
         logger.info(
             "NodeCircle '%s': rotated to node %d (%s) [index %d/%d%s]",
@@ -752,113 +917,82 @@ class CircleScheduler:
             entity_id=circle_id,
         )
 
-        await self._seamless_rotate(prev_node_id, next_node_id)
         self._note(circle_id, f"rotated to '{next_node_name}'")
         return True
 
-    async def _seamless_rotate(
-        self, prev_node_id: int, next_node_id: int
+    async def _undo_rotation(
+        self, circle_id: int, attempted: int, previous: Optional[str],
+        previous_index: int, previous_rotation: Optional[datetime],
     ) -> None:
-        new_tag = f"node-{next_node_id}"
-        try:
-            from app.core.xray import xray_manager
-            if not xray_manager.is_running:
-                return
-            from app.core import xray_api
-            from app.core.config_gen import resolve_active_circle
-
-            # Resolve the circle the rotated node belongs to. When the live
-            # config routes that circle's proxy traffic at a balancer over all
-            # preloaded members, we can hot-swap the selected member with a
-            # single gRPC balancerOverride — xray picks the outbound per NEW
-            # connection, so existing connections keep their current member and
-            # finish naturally. Zero restart, zero outbound churn.
-            async with AsyncSession(get_async_engine()) as session:
-                from app.models import NodeCircle
-                circles = list((await session.exec(select(NodeCircle))).all())
-                cid, member_ids = resolve_active_circle(circles, next_node_id)
-
-            in_balancer = bool(
-                cid and member_ids and next_node_id in member_ids
+        """Restore our own tentative choice only. A concurrent manual switch wins."""
+        from sqlalchemy import update
+        from app.core.xray import xray_manager
+        async with AsyncSession(get_async_engine()) as session:
+            result = await session.execute(
+                update(DBSettings).where(
+                    DBSettings.key == "active_node_id", DBSettings.value == str(attempted),
+                ).values(value=previous or "")
             )
-            if in_balancer and await xray_api.is_api_available():
-                bal_tag = f"circle-{cid}"
-                if await xray_api.override_balancer(bal_tag, [new_tag]):
-                    await self._update_config_file()  # keep file's selector/active in sync
-                    logger.info(
-                        "Seamless rotation: balancerOverride %s → %s "
-                        "(live connections finish on their current node)",
-                        bal_tag, new_tag,
-                    )
-                    return
-                # Override missed — the balancer/members aren't loaded in the
-                # live xray yet (config predates this circle being active).
-                # Reload to materialize them, then pin the rotated node.
-                logger.info(
-                    "balancerOverride(%s) miss — reloading to materialize circle balancer",
-                    bal_tag,
-                )
-                await self._full_reload()
-                try:
-                    await xray_api.override_balancer(bal_tag, [new_tag])
-                except Exception:
-                    pass
+            if result.rowcount != 1:
+                await session.rollback()
                 return
-
-            # No circle balancer (single-node active) or API down → the only
-            # way to apply is a full reload (restart, drops live connections).
-            logger.warning(
-                "Rotation to %s: no circle balancer / xray API unavailable — full reload",
-                new_tag,
-            )
-            await self._full_reload()
-
-        except Exception as exc:
-            logger.error("Seamless rotation failed, falling back to full reload: %s", exc)
-            await self._full_reload()
-
-    async def _update_config_file(self) -> None:
-        try:
-            from app.core.config_gen import generate_config, write_config
-            from app.models import RoutingRule, DNSRule, BalancerGroup
-
-            async with AsyncSession(get_async_engine()) as session:
-                settings_map = {r.key: r.value for r in (await session.exec(select(DBSettings))).all()}
-                active_id = settings_map.get("active_node_id", "")
-                active_node = None
-                if active_id:
-                    try:
-                        active_node = await session.get(Node, int(active_id))
-                    except ValueError:
-                        pass
-                all_nodes = list((await session.exec(select(Node).where(Node.enabled == True))).all())
-                rules = list((await session.exec(select(RoutingRule).where(RoutingRule.enabled == True))).all())
-                dns_rules = list((await session.exec(select(DNSRule).where(DNSRule.enabled == True))).all())
-                balancer_groups = list((await session.exec(select(BalancerGroup))).all())
-                mode = settings_map.get("mode", "rules")
-                from app.core.config_gen import collect_routing_set_context, resolve_active_circle
-                from app.models import NodeCircle
-                routing_sets, device_set_macs = await collect_routing_set_context(session)
-                circles = list((await session.exec(select(NodeCircle))).all())
-                acid, acids = resolve_active_circle(circles, active_node.id if active_node else None)
-                config = generate_config(
-                    active_node, all_nodes, rules, mode, settings_map,
-                    dns_rules, balancer_groups,
-                    routing_sets=routing_sets, device_set_macs=device_set_macs,
-                    active_circle_id=acid, active_circle_node_ids=acids,
-                )
-                await write_config(config)
-        except Exception as exc:
-            logger.warning("Config file update failed: %s", exc)
-
-    async def _full_reload(self) -> None:
-        try:
-            from app.core.xray import xray_manager
-            await self._update_config_file()
-            if xray_manager.is_running:
+            circle = await session.get(NodeCircle, circle_id)
+            if circle is not None:
+                ids = cf.parse_list(circle.node_ids)
+                circle.current_index = previous_index if previous_index < len(ids) else 0
+                circle.last_rotated = previous_rotation
+                session.add(circle)
+            await session.commit()
+        if xray_manager.is_running:
+            try:
+                from app.api.system import _regenerate_and_write
+                async with AsyncSession(get_async_engine()) as session:
+                    await _regenerate_and_write(session)
                 await xray_manager.reload()
-        except Exception as exc:
-            logger.error("Full reload failed: %s", exc)
+            except Exception:
+                logger.exception("Could not restore the previous Xray route")
+
+    async def _seamless_rotate(self, prev_node_id: int, next_node_id: int) -> bool:
+        """Persist the chosen route and confirm it in the running process."""
+        from app.api.system import _regenerate_and_write
+        from app.core import xray_api
+        from app.core.config_gen import resolve_active_circle
+        from app.core.xray import saved_circle_targets, xray_manager
+
+        if not xray_manager.is_running:
+            return False
+        try:
+            async with AsyncSession(get_async_engine()) as session:
+                active = await _get_active_node(session)
+                if not active or active.id != next_node_id:
+                    return False
+                circles = (await session.exec(select(NodeCircle))).all()
+                cid, _ = resolve_active_circle(circles, next_node_id)
+                if not cid:
+                    return False
+                await _regenerate_and_write(session)
+            tag, target = f"circle-{cid}", f"node-{next_node_id}"
+            # write_config can restore the old file without raising on a
+            # validation failure. A live-only switch would vanish on restart.
+            if saved_circle_targets().get(tag) != target:
+                return False
+            async with AsyncSession(get_async_engine()) as session:
+                active = await _get_active_node(session)
+                if not active or active.id != next_node_id:
+                    return False
+            if await xray_api.override_balancer(tag, [target]):
+                logger.info("Live circle switch confirmed: %s to %s", prev_node_id, next_node_id)
+                return True
+            # The member may have joined after the live process started.
+            # Reload once, then verify the startup pin instead of assuming
+            # a successful process spawn is proof of the selected route.
+            if not xray_manager.is_running:
+                return False
+            await xray_manager.reload()
+            return await xray_api.balancer_is_pinned(tag, target)
+        except Exception:
+            logger.exception("Could not confirm circle switch to node %s", next_node_id)
+            return False
 
 
 circle_scheduler = CircleScheduler()

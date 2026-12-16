@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.core.ssh import DeployResult
-from app.models import Server
+from app.models import Node, Server, ServerDeployment
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -226,6 +226,69 @@ class TestSlotBusy:
         assert resp.status_code == 409, resp.text
         assert "already running" in resp.json()["detail"].lower() or \
                "naive" in resp.json()["detail"].lower()
+
+
+@pytest.mark.parametrize("fail", [True, False])
+def test_naive_reinstall_job(client, admin_user, auth_headers, session, server, reset_job_manager, fail):
+    """Run the actual runner inline to inspect the job boundary and rollback state."""
+    old_config = '{"domain": "old.example.test"}'
+    previous = ServerDeployment(
+        server_id=server.id, protocol="naive", status="deployed", config_json=old_config,
+    )
+    session.add(previous)
+    session.commit()
+    session.refresh(previous)
+    captured = {}
+    password = "test-only-pass"
+
+    async def inline_job(**kwargs):
+        on_line = AsyncMock()
+        captured["config"] = kwargs["config"]
+        captured["result"] = await kwargs["runner"]("test", on_line)
+        captured["lines"] = on_line.await_args_list
+        return "test"
+
+    async def remote(**kwargs):
+        assert kwargs["env"]["NAIVE_PASS"] == password
+        await kwargs["on_line"]("stdout", "Validating Caddy")
+        if fail:
+            return DeployResult(ok=False, exit_code=1, error="TLS verification failed")
+        success = _success_result(f"naive+https://pitun:{password}@new.example.test:443/?padding=1#test")
+        for line in success.stdout.splitlines():
+            await kwargs["on_line"]("stdout", line)
+        return success
+
+    with patch.object(reset_job_manager, "start_deploy", new=inline_job), \
+            patch("app.core.ssh.exec_remote_script_streaming", new=remote), \
+            patch("app.core.naive_manager.naive_manager.start_node") as start_client, \
+            patch("app.api.nodes._refresh_naive_tproxy_bypass") as refresh_bypass:
+        resp = client.post(
+            f"/api/servers/{server.id}/deploy",
+            json={"protocol": "naive", "config": {
+                "domain": "new.example.test", "email": "admin@example.test", "naive_pass": password,
+            }},
+            headers=auth_headers,
+        )
+    assert resp.status_code == 202, resp.text
+    assert password not in repr(captured)
+    assert "Validating Caddy" in repr(captured["lines"])
+    session.refresh(previous)
+    assert previous.status == "deployed"
+    if fail:
+        start_client.assert_not_awaited()
+        refresh_bypass.assert_not_awaited()
+        assert captured["result"]["status"] == "failed"
+        assert previous.config_json == old_config
+    else:
+        assert captured["result"]["status"] == "deployed"
+        assert previous.last_node_id == captured["result"]["node_id"] is not None
+        node = session.get(Node, previous.last_node_id)
+        assert node and node.internal_port and node.password == password
+        start_client.assert_awaited_once()
+        assert start_client.await_args is not None
+        assert start_client.await_args.args[0].id == node.id
+        refresh_bypass.assert_awaited_once()
+        assert "new.example.test" in previous.config_json
 
 
 # ── Authentication ───────────────────────────────────────────────────────────

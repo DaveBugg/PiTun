@@ -805,7 +805,8 @@ export interface NodeCircle {
   name: string
   enabled: boolean
   node_ids: number[]
-  mode: 'sequential' | 'random' | 'best'
+  mode: 'sequential' | 'random' | 'best' | 'speed'
+  speed_top?: [number, number | null][]
   interval_min: number
   interval_max: number
   // Candidate filters (0 = disabled). max_latency_ms drops slow-RTT
@@ -819,6 +820,8 @@ export interface NodeCircle {
   subscription_ids?: number[]
   /** ISO codes whose nodes a linked circle never takes, whatever the subscription serves. */
   excluded_countries?: string[]
+  /** Case-insensitive substrings applied only to linked subscription nodes. */
+  excluded_name_parts?: string[]
   /** Nodes unticked by hand: remembered so a refresh does not put them back. */
   excluded_node_ids?: number[]
   current_index: number
@@ -848,7 +851,7 @@ export interface AutoCheck {
 
 export type AutoCheckUpdate = Partial<Pick<AutoCheck, 'enabled' | 'interval_minutes' | 'scope_kind' | 'scope_value'>>
 
-export type NodeCircleCreate = Omit<NodeCircle, 'id' | 'current_index' | 'last_rotated' | 'current_node_name' | 'last_checked' | 'last_check_result'>
+export type NodeCircleCreate = Omit<NodeCircle, 'id' | 'current_index' | 'last_rotated' | 'current_node_name' | 'last_checked' | 'last_check_result' | 'speed_top'>
 export type NodeCircleUpdate = Partial<NodeCircleCreate>
 
 // ── Device Management ─────────────────────────────────────────────────────────
@@ -893,6 +896,36 @@ export interface DeviceScanResult {
   discovered: number
   updated: number
   total: number
+}
+
+export type ConnectionPeriod = '15m' | '1h' | '24h' | '7d'
+
+export interface ConnectionMarker {
+  ts: number
+  previous_id: number
+  next_id: number
+  reason: 'manual' | 'scheduled' | 'rotation' | 'failover'
+  errors: number
+}
+
+export interface ConnectionStream {
+  state: 'running' | 'stopped' | 'disabled'
+  nodes: Record<number, { attempts: number; errors: number[] }>
+}
+
+export interface ConnectionLive extends ConnectionStream {
+  ts: number
+  endpoints?: Record<number, ConnectionStream & { pid: number | null }>
+  phase: { node_id: number; state: 'checking' | 'reserve' | 'unchanged' } | null
+  last_switch: ConnectionMarker | null
+}
+
+export interface ConnectionSeries {
+  start: number
+  step: number
+  until: number
+  points: { attempts: number; errors: number }[]
+  switches: ConnectionMarker[]
 }
 
 export interface SystemMetric {

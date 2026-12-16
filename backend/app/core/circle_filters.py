@@ -2,11 +2,12 @@
 subscription refreshes.
 
 Without this a refresh re-adds every node the subscription serves, so a node
-the operator unticked in the circle came straight back. Two memories fix it:
+the operator unticked in the circle came straight back. Exclusions can follow:
 
 * `excluded_node_ids` — nodes unticked by hand; filled automatically when a
   linked circle is saved with fewer subscription nodes than it had.
 * `excluded_countries` — ISO codes (e.g. RU) whose nodes never join.
+* `excluded_name_parts` — fragments that still match after an ID change.
 
 The country of a node is the observed exit (`Node.country`), falling back to
 the flag its name starts with.
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from typing import Any, Iterable, List, Optional, Set
 
 _RI_BASE = 0x1F1E6
@@ -44,6 +46,28 @@ def normalize_countries(values: Iterable[Any]) -> List[str]:
     return out
 
 
+def normalize_name_parts(values: Iterable[str]) -> List[str]:
+    """Keep the original spelling, accepting both MOBILE and %MOBILE%."""
+    parts = {}
+    for raw in values:
+        part = unicodedata.normalize("NFKC", raw).strip().strip("%").strip()
+        if not part:
+            continue
+        if len(part) > 80 or any(c in part for c in ",;\r\n"):
+            raise ValueError("Use separate name fragments of up to 80 characters")
+        parts.setdefault(part.lower(), part)
+        if len(parts) > 32:
+            raise ValueError("At most 32 name fragments per circle")
+    return list(parts.values())
+
+
+def matches_name(name: str, parts: Iterable[str]) -> bool:
+    if not parts:
+        return False
+    normalized = unicodedata.normalize("NFKC", name or "").lower()
+    return any(part.lower() in normalized for part in parts if part)
+
+
 def _flag_code(name: str) -> Optional[str]:
     chars = [ord(c) for c in (name or "")[:2]]
     if len(chars) == 2 and all(_RI_BASE <= c <= _RI_LAST for c in chars):
@@ -59,8 +83,8 @@ def node_country(country: Optional[str], name: str) -> Optional[str]:
 
 
 def excluded_here(node_id: int, country: Optional[str], name: str,
-                  ex_ids: Set[int], ex_countries: Set[str]) -> bool:
-    if node_id in ex_ids:
+                  ex_ids: Set[int], ex_countries: Set[str], ex_names: Iterable[str] = ()) -> bool:
+    if node_id in ex_ids or matches_name(name, ex_names):
         return True
     code = node_country(country, name)
     return bool(code and code in ex_countries)

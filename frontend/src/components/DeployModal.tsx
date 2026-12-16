@@ -17,7 +17,7 @@ import { SshPortField } from '@/components/SshPortField'
 import { DirectToggle } from '@/components/DirectToggle'
 import { useT } from '@/hooks/useT'
 import { effectiveJobStatus } from '@/lib/jobStatus'
-import { useDeployments } from '@/hooks/useServers'
+import { useDeployments, useUpsertDeployment } from '@/hooks/useServers'
 import {
   useCancelServerTask,
   useServerTask,
@@ -48,11 +48,6 @@ import type {
  * docstring for the rationale; we just stop pumping its output to
  * this client. The deployment row still gets its terminal status if
  * the script eventually finishes.
- *
- * Sister to NaiveScriptModal (in Servers.tsx) which generates a
- * downloadable script for users who don't want to give PiTun their
- * SSH key. Both modals share the same form fields + save-deployment
- * flow so the badges / Create-node UX stay consistent.
  */
 export function DeployModal({
   server,
@@ -66,7 +61,8 @@ export function DeployModal({
   const t = useT()
 
   // Pre-fill from existing deployment plan (if any).
-  const { data: deployments = [] } = useDeployments(server.id)
+  const { data: deployments = [], isSuccess: plansLoaded } = useDeployments(server.id)
+  const savePlan = useUpsertDeployment()
   const existingNaive = deployments.find((d) => d.protocol === 'naive')
   const existingWg = deployments.find((d) => d.protocol === 'wireguard')
   const existingXui = deployments.find((d) => d.protocol === 'xui')
@@ -232,8 +228,32 @@ export function DeployModal({
     }
   }
 
+  // A plan shares its database row with the live deployment. Keep its credentials intact.
+  const canSavePlan = plansLoaded && protocol !== 'xui' &&
+    !deployments.some(d => d.protocol === protocol && (d.status === 'deployed' || d.last_node_id))
+  const onSavePlan = async () => {
+    if (!canSavePlan || submitting || savePlan.isPending) return
+    setError('')
+    const config = buildParams()
+    if (!config) return
+    // These are one-time installation choices, not server defaults.
+    delete config.client_name
+    delete config.ssh_port
+    if (protocol === 'naive' && !config.naive_pass) {
+      const bytes = crypto.getRandomValues(new Uint8Array(24))
+      config.naive_pass = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_')
+    }
+    try {
+      await savePlan.mutateAsync({ serverId: server.id, protocol, data: { protocol, config } })
+      onClose()
+    } catch (err) {
+      setError(extractAxiosError(err))
+    }
+  }
+
   const onStart = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (savePlan.isPending || submitting) return
     setError('')
     const params = buildParams()
     if (!params) return
@@ -256,12 +276,12 @@ export function DeployModal({
 
   return (
     <ModalShell onClose={onClose} labelledBy="deploy-modal-title">
-      <div className="w-full max-w-3xl rounded-2xl bg-gray-950/95 border border-gray-800 p-6 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-3xl rounded-2xl bg-gray-950/95 border border-gray-800 p-4 sm:p-6 max-h-[90vh] overflow-y-auto">
         <div className="flex items-start gap-3 mb-4">
           <div className="rounded-lg bg-brand-50 dark:bg-brand-600/15 p-2 text-brand-400">
             <Rocket className="h-5 w-5" />
           </div>
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 [overflow-wrap:anywhere]">
             <h2 id="deploy-modal-title" className="text-lg font-semibold text-gray-100 pr-8">
               {t('Install on', 'Установить на')}{' '}
               <span className="text-brand-400">{server.name}</span>
@@ -329,6 +349,8 @@ export function DeployModal({
             setWgSocksPass={setWgSocksPass}
             setWgSocksUdp={setWgSocksUdp}
             onSubmit={onStart}
+            onSavePlan={canSavePlan ? onSavePlan : undefined}
+            saving={savePlan.isPending}
             onCancel={onClose}
           />
         )}
@@ -390,6 +412,8 @@ function DeployForm(props: {
   setWgSocksPass: (v: string) => void
   setWgSocksUdp: (v: boolean) => void
   onSubmit: (e: React.FormEvent) => void
+  onSavePlan?: () => void
+  saving: boolean
   onCancel: () => void
 }) {
   const t = useT()
@@ -412,7 +436,7 @@ function DeployForm(props: {
       {/* Protocol toggle — naive + x-ui (443-slot mutex) + wireguard
           (UDP, orthogonal to the slot). Disabled buttons surface the
           slot conflict before the user submits and hits a 409. */}
-      <div className="mb-4 grid grid-cols-3 gap-2">
+      <div className="mb-4 grid sm:grid-cols-3 gap-2">
         <ProtocolPick
           active={isNaive}
           icon={<Shield className="h-4 w-4" />}
@@ -534,7 +558,7 @@ function DeployForm(props: {
         </span>
       </div>
 
-      <div className="flex gap-2 pt-5">
+      <div className="flex flex-wrap gap-2 pt-5">
         <button
           type="button"
           onClick={props.onCancel}
@@ -543,9 +567,20 @@ function DeployForm(props: {
           {t('Cancel', 'Отмена')}
         </button>
         <DirectToggle checked={props.direct} onChange={props.setDirect} className="px-1" />
+        {props.onSavePlan && (
+          <button
+            type="button"
+            onClick={props.onSavePlan}
+            disabled={props.submitting || props.saving}
+            title={t('Save settings without installing on the VPS', 'Сохранить настройки без установки на VPS')}
+            className="rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800 disabled:opacity-50"
+          >
+            {props.saving ? t('Saving…', 'Сохранение…') : t('Save plan', 'Сохранить план')}
+          </button>
+        )}
         <button
           type="submit"
-          disabled={props.submitting || xuiProConflict}
+          disabled={props.submitting || props.saving || xuiProConflict}
           title={xuiProConflict ? t(
             'Clear the domain to install in bare mode, or uninstall NaiveProxy first.',
             'Очистите домен для bare-режима или сначала удалите NaiveProxy.',
@@ -1024,7 +1059,7 @@ function ProtocolPick(props: {
       }>
         {props.icon}
       </div>
-      <div className="min-w-0">
+      <div className="min-w-0 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:gap-x-2">
         <div className="text-sm font-medium">{props.title}</div>
         <div className="text-[11px] text-gray-500 mt-0.5">{props.subtitle}</div>
       </div>

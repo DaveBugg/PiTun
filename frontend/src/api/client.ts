@@ -24,7 +24,7 @@ import type {
   RoutingPortRule, RoutingImportDestination, RoutingImportPreviewResult,
   RoutingImportResolution, RoutingImportCommitResult,
   DeviceBulkSetAssign,
-  SystemMetric,
+  SystemMetric, ConnectionLive, ConnectionPeriod, ConnectionSeries,
   NaiveSidecarStatus, NaiveSidecarLogs,
   V2RayImportRequest, V2RayImportResult,
   Server, ServerCreate, ServerUpdate, ServerTestResult, ServerTestAllResult, ServerChainPresence,
@@ -461,6 +461,10 @@ export const systemApi = {
   getStats: () =>
     http.get<Record<string, { uplink: number; downlink: number }>>('/system/stats').then(r => r.data),
 
+  getConnectionLive: () =>
+    http.get<ConnectionLive>('/system/connections/live').then(r => r.data),
+  getConnectionHistory: (period: ConnectionPeriod, nodeId?: number) =>
+    http.get<ConnectionSeries>('/system/connections/history', { params: { period, node_id: nodeId } }).then(r => r.data),
   getMetrics: (period: string = '1h') =>
     http.get<SystemMetric[]>('/system/metrics', { params: { period } }).then(r => r.data),
 }
@@ -959,61 +963,6 @@ export const serversApi = {
   chainPresence: (id: number) =>
     http.get<ServerChainPresence>(`/servers/${id}/chain-presence`).then(r => r.data),
 
-  // Fetch the generated naive-install bash script as text, then trigger
-  // a file download via an in-memory Blob URL. We deliberately don't
-  // hand the URL to <a download> directly because that path requires
-  // moving the JWT into a query string (token-in-URL pollutes browser
-  // history + access logs). The fetch path keeps auth in the header
-  // and pays a tiny memory cost (script is ~1 KB).
-  downloadNaiveInstallScript: async (
-    id: number,
-    params: { domain: string; email: string; naive_user?: string; naive_pass?: string; template_id?: string; install_php?: boolean; ssh_port?: number },
-  ): Promise<void> => {
-    const r = await http.get(`/servers/${id}/naive-install-script`, {
-      params,
-      responseType: 'text',
-    })
-    const blob = new Blob([r.data], { type: 'text/x-shellscript' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `naive-install-${id}.sh`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  },
-
-  /** Per-server WireGuard install bootstrap. Same Blob-download pattern
-   * as the Naive variant — see comments above for why we don't use a
-   * direct <a download>. All params optional; the underlying script
-   * has sensible defaults if a field is omitted. */
-  downloadWireguardInstallScript: async (
-    id: number,
-    params: {
-      client_name?: string
-      server_port?: number
-      dns_1?: string
-      dns_2?: string
-      allowed_ips?: string
-      ssh_port?: number
-    },
-  ): Promise<void> => {
-    const r = await http.get(`/servers/${id}/wireguard-install-script`, {
-      params,
-      responseType: 'text',
-    })
-    const blob = new Blob([r.data], { type: 'text/x-shellscript' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `wireguard-install-${id}.sh`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  },
-
   // ── Deployments (persistent install plans per protocol) ───────────────────
 
   listDeployments: (serverId: number) =>
@@ -1131,62 +1080,6 @@ export const serversApi = {
     ).then(r => r.data),
 }
 
-// ── Manual scripts (server-agnostic) ─────────────────────────────────────────
-//
-// Companion to the per-server install-script endpoint. Used by the
-// "Manual scripts" cards on the Servers page when the user wants the
-// bootstrap before registering a VPS. Same Blob/download mechanic as
-// `serversApi.downloadNaiveInstallScript` — keeps JWT in the header,
-// out of the URL.
-
-export const scriptsApi = {
-  downloadNaiveInstall: async (
-    params: { domain: string; email: string; naive_user?: string; naive_pass?: string; template_id?: string; install_php?: boolean; ssh_port?: number },
-  ): Promise<void> => {
-    const r = await http.get('/scripts/naive-install', {
-      params,
-      responseType: 'text',
-    })
-    const blob = new Blob([r.data], { type: 'text/x-shellscript' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'naive-install.sh'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  },
-
-  /** Server-agnostic WireGuard manual-install script. Mirrors
-   * `downloadNaive` but for the WG sub-command pipeline. All params
-   * optional; backend defaults kick in for omitted fields. */
-  downloadWireguard: async (
-    params: {
-      client_name?: string
-      server_port?: number
-      dns_1?: string
-      dns_2?: string
-      allowed_ips?: string
-      ssh_port?: number
-    },
-  ): Promise<void> => {
-    const r = await http.get('/scripts/wireguard-install', {
-      params,
-      responseType: 'text',
-    })
-    const blob = new Blob([r.data], { type: 'text/x-shellscript' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'wireguard-install.sh'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-  },
-}
-
 // ── Server-tasks (Jobs) ─────────────────────────────────────────────────────
 //
 // Companion to `serversApi.deploy` — list / detail / cancel + a WS
@@ -1198,6 +1091,8 @@ export const scriptsApi = {
 // Proxy Endpoints section.
 export const endpointsApi = {
   list: () => http.get<ProxyEndpoint[]>('/endpoints').then(r => r.data),
+  getConnectionHistory: (id: number, period: ConnectionPeriod) =>
+    http.get<ConnectionSeries>(`/endpoints/${id}/connections/history`, { params: { period } }).then(r => r.data),
   create: (data: ProxyEndpointCreate) =>
     http.post<ProxyEndpoint>('/endpoints', data).then(r => r.data),
   update: (id: number, data: ProxyEndpointUpdate) =>

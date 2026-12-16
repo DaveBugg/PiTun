@@ -20,6 +20,7 @@ import { ProxyEndpointsSection } from '@/components/ProxyEndpointsSection'
 import { RecentEvents } from '@/components/RecentEvents'
 import { systemApi, circleApi } from '@/api/client'
 import { useT } from '@/hooks/useT'
+import { ConnectionMonitor, ConnectionProvider } from '@/components/ConnectionMonitor'
 import type { ProxyMode, SystemSettings, NodeCircle as NodeCircleType } from '@/types'
 
 type InboundMode = 'tproxy' | 'tun' | 'both'
@@ -317,6 +318,10 @@ function extractError(err: unknown): string {
 
 
 export function Dashboard() {
+  return <ConnectionProvider><DashboardContent /></ConnectionProvider>
+}
+
+function DashboardContent() {
   const t = useT()
   const qc = useQueryClient()
   const { data: status } = useSystemStatus()
@@ -894,7 +899,8 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
     },
   })
 
-  const activeCircle = circles.find(c => c.enabled)
+  const activeCircle = circles.filter(c => c.enabled && c.node_ids.includes(status?.active_node_id))
+    .sort((a, b) => a.id - b.id)[0] ?? circles.find(c => c.enabled)
   const activeCircleId = activeCircle?.id
   const [hasAutoSwitched, setHasAutoSwitched] = useState(false)
   useEffect(() => {
@@ -983,6 +989,7 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
             </div>
           )}
 
+          {activeNode && <ConnectionMonitor dashboard nodeId={activeNode.id} />}
           {showNodePicker && (
             <div className="mt-3 border-t border-gray-800 pt-3">
               {/* Search keeps the picker usable with 1k+ subscription
@@ -1038,12 +1045,12 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
                   c.enabled ? 'border-brand-400/50 bg-brand-50 dark:bg-brand-900/10' : 'border-gray-800 bg-gray-900/50',
                 )}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Circle className={clsx('h-4 w-4', c.enabled ? 'text-brand-400' : 'text-gray-600')} />
                     <span className="text-sm font-medium text-gray-100">{c.name}</span>
                     <span className="text-xs text-gray-500">
-                      {c.node_ids.length} nodes · {c.mode} · {c.interval_min === c.interval_max ? `${c.interval_min}m` : `${c.interval_min}–${c.interval_max}m`}
+                      {c.node_ids.length} {t('nodes', 'нод')} · {c.mode === 'speed' ? t('Speed top', 'Топ по скорости') : c.mode} · {c.interval_min === c.interval_max ? c.interval_min : `${c.interval_min}–${c.interval_max}`} {t('min', 'мин')}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1068,18 +1075,25 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
                     </button>
                   </div>
                 </div>
-                {c.enabled && c.current_node_name && (
+                {c.id === activeCircleId && activeNode && c.node_ids.includes(activeNode.id) && (
                   <div className="mt-2 text-xs text-gray-400">
-                    Current: <span className="text-brand-300 font-medium">{c.current_node_name}</span>
+                    {t('Current node', 'Текущая нода')} <span className="text-brand-700 dark:text-brand-300 font-medium">{activeNode.name} #{activeNode.id}</span>
                     {c.last_rotated && (
-                      <span className="ml-2 text-gray-600">
-                        · rotated {new Date(c.last_rotated.endsWith?.('Z') ? c.last_rotated : c.last_rotated + 'Z').toLocaleTimeString()}
+                      <span className="ml-2 text-gray-500">
+                        · {t('rotated at', 'смена в')} {new Date(c.last_rotated.endsWith?.('Z') ? c.last_rotated : c.last_rotated + 'Z').toLocaleTimeString()}
                       </span>
                     )}
+                    <ConnectionMonitor dashboard nodeId={activeNode.id} />
                   </div>
                 )}
               </div>
             ))
+          )}
+          {activeNode && !activeCircle?.node_ids.includes(activeNode.id) && (
+            <div className="text-xs text-gray-400">
+              {t('Current node outside a circle', 'Текущая нода вне круга')} · {activeNode.name} #{activeNode.id}
+              <ConnectionMonitor dashboard nodeId={activeNode.id} />
+            </div>
           )}
         </div>
       )}

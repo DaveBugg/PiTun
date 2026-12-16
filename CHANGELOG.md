@@ -4,6 +4,35 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.4 — 2026-12-16
+
+PiTun 1.8.4 adds **Top by speed** to NodeCircle, shows TCP connection failures on the dashboard and individual proxy ports, and updates the **NaiveProxy** installer.
+
+### ✨ What's new
+
+- **NodeCircle** ranks up to five backups from linked subscriptions by average download speed over the last 24 hours. PiTun checks that a candidate can load a web page before switching. You can leave the manual fallback list empty in this mode.
+- **Subscription filters** keep unwanted nodes out of a circle after a refresh, even if their IDs change. Exclude a country or part of a name. Name matching ignores case.
+- **Connection monitoring** shows the last 15 seconds of TCP failures on the dashboard, node cards and Proxy Endpoints. Expand an indicator to see up to seven days of history. Each extra port keeps its own counts even when it shares a node with another port or the main proxy.
+
+### 🛠️ Install / UX polish
+
+- Search subscriptions in the circle editor. The fallback picker scrolls after three rows.
+- The Servers page explains the connection types and where to start each installer after adding a server. The built-in guides and assistant knowledge base cover the new settings.
+- The NaiveProxy installer verifies its build tools, builds Caddy `2.11.9` with a pinned forward proxy module and can restore the previous Caddy installation if replacement fails.
+
+### 🔧 Under the hood
+
+- With automatic failover enabled, a burst of failed TCP connections to several destinations can trigger an early check through the active tunnel. PiTun verifies the failure before looking for a replacement. Errors on extra proxy ports cannot trigger a switch on the main route or restart another port.
+- NodeCircle checks that Xray actually switched to the selected node. The history records confirmed switches and aggregate error counts without destination addresses.
+- NaiveProxy client archives now have per-architecture checksum checks. PiTun keeps the local SOCKS port in sync when starting the client.
+
+### ⚠️ Notes on upgrading
+
+- No breaking changes to existing configurations. Database migrations `039`–`041` run automatically. Connection history starts accumulating after the update.
+- For speed ranking, enable regular speed tests under **Nodes → Auto-checks**. Enable **Automatic failover** in NodeCircle for recovery between scheduled rotations.
+- TCP monitoring works at Xray log levels `warning`, `info` and `debug`. At `error` or `none`, scheduled checks still work. Restart an extra port after raising its log level to enable monitoring.
+- Xray-core stays at `26.11.9` and the NaiveProxy client at `154.0.8037.49-5`. Updating PiTun leaves existing VPS installations unchanged.
+
 ## v1.8.3 — 2026-12-10
 
 PiTun 1.8.3 bundles **Xray-core 26.11.9** and makes it easier to reorder nodes and routing rules on phones and desktops. Finishing or skipping network setup now applies to the whole box.

@@ -998,7 +998,8 @@ def resolve_active_circle(circles, active_node_id):
     """
     if not active_node_id:
         return None, None
-    for c in circles or []:
+    # Match HealthChecker._find_circle_for_node if memberships overlap.
+    for c in sorted(circles or [], key=lambda circle: circle.id or 0):
         if not getattr(c, "enabled", False):
             continue
         try:
@@ -1026,7 +1027,9 @@ def _observatory_for_balancers(balancers: List[Dict[str, Any]]) -> Dict[str, Any
     selectors = sorted({
         tag
         for balancer in balancers
-        if balancer.get("strategy", {}).get("type") == "leastPing"
+        # Xray requires an observatory for a balancer with fallbackTag.
+        # The circle prefix matches no outbound, so it issues no extra probes.
+        if balancer.get("strategy", {}).get("type") == "leastPing" or balancer.get("fallbackTag")
         for tag in balancer.get("selector", [])
     })
     if not selectors:
@@ -1413,15 +1416,15 @@ def generate_config(
                     "strategy": {"type": bg.strategy},
                 })
 
-    # Active-NodeCircle balancer. Selector lists every preloaded member; the
-    # actually-selected member is pinned at runtime via balancerOverride (the
-    # apply path overrides to active_node on (re)load, the scheduler overrides
-    # to the next member on rotation). `random` is just a valid cold-start
-    # default before the first override lands.
+    # Xray matches selectors by PREFIX: even ["node-1"] would also pick
+    # node-12. The circle tag is a reserved balancer-only namespace. Its
+    # empty outbound selection makes Xray use the exact fallbackTag until
+    # a verified runtime override selects a different preloaded member.
     if active_balancer_tag and circle_member_tags:
         xray_balancers.append({
             "tag": active_balancer_tag,
-            "selector": circle_member_tags,
+            "selector": [active_balancer_tag],
+            "fallbackTag": f"node-{active_node.id}",
             "strategy": {"type": "random"},
         })
 

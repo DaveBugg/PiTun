@@ -63,7 +63,7 @@ def session_fixture(engine):
 
 
 @pytest.fixture(name="client")
-def client_fixture(engine):
+def client_fixture(engine, monkeypatch):
     _, async_engine = engine
 
     from app.main import app
@@ -81,6 +81,12 @@ def client_fixture(engine):
     app.dependency_overrides[get_session] = get_session_override
 
     from unittest.mock import patch, AsyncMock
+    from app.core import connection_history
+
+    history = connection_history.ConnectionHistory()
+    monkeypatch.setattr(history, "start", lambda: None)
+    monkeypatch.setattr(connection_history, "connection_history", history)
+    monkeypatch.setattr("app.core.healthcheck.connection_history", history)
 
     with (
         patch("app.main.create_db_and_tables"),

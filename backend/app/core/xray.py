@@ -1,5 +1,6 @@
 """xray process lifecycle management."""
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -67,6 +68,16 @@ class _RestartBackoff:
 
 
 crash_backoff = _RestartBackoff()
+
+
+def saved_circle_targets() -> dict[str, str]:
+    """Read the actual on-disk routing decision, including after validation rollback."""
+    config = json.loads(Path(settings.xray_config_path).read_bytes())
+    return {
+        b["tag"]: b["fallbackTag"]
+        for b in config.get("routing", {}).get("balancers", [])
+        if b.get("tag", "").startswith("circle-") and b.get("fallbackTag", "").startswith("node-")
+    }
 
 
 class XrayManager:
@@ -221,6 +232,15 @@ class XrayManager:
         logger.info("xray started (pid=%d)", self._process.pid)
 
         self._log_task = asyncio.create_task(self._read_logs())
+        # All paths converge here, including boot, crash recovery, subscription
+        # refresh and ordinary reloads. The file's exact fallback is effective
+        # even before gRPC starts accepting calls.
+        try:
+            from app.core import xray_api
+            for tag, target in saved_circle_targets().items():
+                await xray_api.pin_when_ready(tag, target)
+        except Exception as exc:
+            logger.warning("Cannot confirm startup circle pin (%s)", type(exc).__name__)
 
     async def _stop_unlocked(self) -> None:
         global _tun_active
@@ -255,11 +275,29 @@ class XrayManager:
             _tun_active = False
 
     async def _read_logs(self) -> None:
-        if self._process is None or self._process.stdout is None:
+        process = self._process
+        if process is None or process.stdout is None:
             return
+        from app.core.connection_history import connection_history
         try:
-            async for line in self._process.stdout:
+            from app.core.healthcheck import health_checker
+            private_info, window = await _log_policy()
+            connection_history.monitor_pid = process.pid if window is not None else None
+            clock = asyncio.get_running_loop().time
+            async for line in process.stdout:
                 text = line.decode(errors="replace").rstrip()
+                if window is not None:
+                    try:
+                        burst = window.feed(text, clock())
+                        if burst:
+                            health_checker.report_burst(process.pid, burst)
+                    except Exception as exc:
+                        # A parser error must never stop draining the child.
+                        logger.warning("Xray connection monitor paused (%s)", type(exc).__name__)
+                        window = None
+                        connection_history.monitor_pid = None
+                if private_info and "[Info]" in text[:40]:
+                    continue
                 await asyncio.gather(
                     _push_log(text),
                     _maybe_process_dns(text),
@@ -268,6 +306,9 @@ class XrayManager:
             return
         except Exception as exc:
             logger.debug("Log reader error: %s", exc)
+        finally:
+            if connection_history.monitor_pid == process.pid:
+                connection_history.monitor_pid = None
 
         if self._process and self._process.returncode not in (None, 0):
             logger.error("xray process died unexpectedly (rc=%s)", self._process.returncode)
@@ -325,8 +366,7 @@ async def _auto_restart_if_enabled(*, from_boot: bool = False) -> None:
         logger.info("Auto-restarting xray after crash (waiting 3s)...")
         await asyncio.sleep(3)
 
-        from app.api.system import _regenerate_and_write
-        from app.core.nftables import nftables_manager
+        from app.api.system import _apply_nftables, _load_settings_map, _regenerate_and_write
 
         async with AsyncSession(get_async_engine()) as session:
             await _regenerate_and_write(session)
@@ -344,89 +384,12 @@ async def _auto_restart_if_enabled(*, from_boot: bool = False) -> None:
                              (stderr.decode(errors="replace") + stdout.decode(errors="replace"))[-500:])
                 return
 
-        async with AsyncSession(get_async_engine()) as session:
-            settings_map = {r.key: r.value for r in (await session.exec(select(DBSettings))).all()}
-            from app.models import RoutingRule
-            rules = list((await session.exec(select(RoutingRule).where(RoutingRule.enabled == True))).all())
-            # Use the same helper as `api/system._apply_nftables`: a rule's
-            # match_value may hold several comma-separated MACs, and a raw
-            # list-comp passed "aa:..,bb:.." through as one token, which
-            # then failed _validate_mac and was silently dropped — so
-            # multi-MAC bypasses evaporated on every crash/boot restore.
-            from app.api.system import _collect_bypass_macs, _safe_int
-            bypass_macs = list(_collect_bypass_macs(rules))
-
-            # Restore device routing policies (include/exclude)
-            from app.core.device_scanner import get_device_macs_for_mode
-            device_info = await get_device_macs_for_mode(session)
-            device_mode = device_info["mode"]
-            if device_mode == "exclude_list":
-                bypass_macs.extend(device_info["exclude_macs"])
-
-            # Collect bypass destinations: explicit "dst_ip + direct" rules
-            # AND auto-bypass for naive sidecar upstreams. Without the
-            # latter, the host-netns naive sidecar's TCP socket to its
-            # remote Caddy gets caught by the tproxy mangle hook and loops
-            # back through xray → sidecar → forever (the sidecar can't
-            # set SO_MARK=255 the way xray's own outbounds do). This used
-            # to live only in `api/system._apply_nftables` — _that_ path
-            # is hit on `POST /system/start`, but the auto-restart-on-
-            # crash path here (and the boot-time auto-start in main.py)
-            # rebuilt the table without these entries, so a backend
-            # restart silently broke naive (the sidecar started fine,
-            # but every CONNECT got RST'd → speedtest "too small (0B)",
-            # actual traffic also failed). Mirror the helper here.
-            from app.api.system import (
-                _collect_bypass_dsts, _collect_naive_bypass_dsts, _collect_panel_bypass_dsts,
-            )
-            bypass_dsts = list(_collect_bypass_dsts(rules))
-            naive_dsts = await _collect_naive_bypass_dsts(session)
-            if naive_dsts:
-                bypass_dsts.extend(naive_dsts)
-            bypass_dsts.extend(await _collect_panel_bypass_dsts(session, settings_map))
-
-            # v1.4 RoutingSet support — collect per-set specs so nft
-            # restores the MAC sets + per-set TPROXY redirects after a
-            # crash/reboot. Without this, only the *xray* config
-            # regenerates (which creates per-set inbounds), while nft
-            # rebuilds the table with NO per-set rules → packets from
-            # set members silently fall through to the default tproxy
-            # → set rules never apply. Same bug class as the v1.4-dev
-            # auto_reload_xray-only issue, but on the watchdog path.
-            from app.core.config_gen import collect_routing_set_context
-            from app.core.nftables import RoutingSetSpec
-            routing_sets, device_set_macs = await collect_routing_set_context(session)
-            routing_set_specs = []
-            for rs in routing_sets:
-                macs = device_set_macs.get(rs.id) or []
-                if not macs:
-                    continue
-                routing_set_specs.append(RoutingSetSpec(
-                    set_id=rs.id, macs=tuple(macs), tproxy_port=rs.tproxy_port,
-                ))
-
-            mode = settings_map.get("mode", "rules")
-            if mode == "bypass":
-                await nftables_manager.flush()
-            else:
-                await nftables_manager.apply_rules(
-                    inbound_mode=settings_map.get("inbound_mode", "tproxy"),
-                    bypass_macs=bypass_macs,
-                    bypass_dst_cidrs=bypass_dsts,
-                    include_macs=device_info["include_macs"] if device_mode == "include_only" else None,
-                    device_routing_mode=device_mode,
-                    # `_safe_int`, not raw int(): same hardening as the
-                    # `/system/start` path, so a corrupted Settings value
-                    # degrades to the default here too instead of only there.
-                    tproxy_tcp=_safe_int(settings_map, "tproxy_port_tcp", 7893),
-                    tproxy_udp=_safe_int(settings_map, "tproxy_port_udp", 7894),
-                    dns_port=_safe_int(settings_map, "dns_port", 5353),
-                    block_quic=settings_map.get("block_quic", "true").lower() == "true",
-                    kill_switch=settings_map.get("kill_switch", "false").lower() == "true",
-                    routing_set_specs=routing_set_specs,
-                )
-
+        # Match manual start/reload. The local resolver may need xray itself
+        # to answer DNS for NaiveProxy. Resolving earlier can leave the
+        # sidecar's upstream out of bypass_dst4 until the next reload.
         await xray_manager._start_unlocked()
+        async with AsyncSession(get_async_engine()) as session:
+            await _apply_nftables(session, await _load_settings_map(session))
         logger.info("xray auto-restarted successfully")
         if not from_boot:
             from app.core.events import record_event
@@ -473,6 +436,27 @@ async def _apply_kill_switch_if_enabled() -> None:
         await nftables_manager.apply_kill_switch(vpn_server_ips=vpn_ips)
     except Exception as exc:
         logger.error("Failed to apply kill switch on crash: %s", exc)
+
+
+async def _log_policy():
+    """Resolve the panel's log visibility once for the lifetime of this process."""
+    from sqlmodel import select
+    from sqlmodel.ext.asyncio.session import AsyncSession
+    from app.core.speedtest import diagnostic_hosts
+    from app.core.connection_history import connection_history
+    from app.core.xray_failures import XrayFailureWindow
+    from app.database import get_async_engine
+    from app.models import Settings
+
+    try:
+        async with AsyncSession(get_async_engine()) as session:
+            level = (await session.exec(select(Settings.value).where(Settings.key == "log_level"))).first() or "warning"
+            if level not in ("warning", "info", "debug"):
+                return True, None
+            return level == "warning", XrayFailureWindow(diagnostic_hosts(), connection_history.observe)
+    except Exception as exc:
+        logger.warning("Xray connection monitor unavailable (%s)", type(exc).__name__)
+        return True, None
 
 
 async def _push_log(line: str) -> None:

@@ -297,6 +297,27 @@ async def chain_presence(server_id: int, session: AsyncSession = Depends(get_ses
     return result
 
 
+async def _start_deployed_naive_node(node: Node, session: AsyncSession) -> None:
+    """Provision the local client for either way of adding a deployed node."""
+    from app.api.nodes import (
+        _ensure_naive_port,
+        _refresh_naive_tproxy_bypass,
+        _sync_naive_sidecar,
+    )
+
+    # The remote install and the node have already been saved. A local
+    # Docker failure must not make the user reinstall the remote server.
+    try:
+        await session.refresh(node)
+        await _ensure_naive_port(node, session)
+        await _sync_naive_sidecar(node, enabled=node.enabled)
+        if node.enabled:
+            await _refresh_naive_tproxy_bypass(session)
+    except Exception:
+        logger.warning("Could not provision local NaiveProxy client", exc_info=True)
+        await session.rollback()
+
+
 @router.post(
     "/{server_id:int}/deploy",
     response_model=DeployJobAccepted,
@@ -478,6 +499,17 @@ async def deploy_to_server(
         from app.core.uri_parser import parse_uri
         from app.core.deploy import extract_uri, MULTI_CLIENT_PROTOCOLS
 
+        async def deployment_line(kind: str, line: str) -> None:
+            # The runner needs the final URI in stdout. The live console and
+            # persisted job tail must never include its embedded password.
+            if body.protocol == "naive":
+                if "naive+https://" in line or line.lstrip().startswith(("URI=", "Password:")):
+                    return
+                password = plan.env.get("NAIVE_PASS")
+                if password:
+                    line = line.replace(password, "***")
+            await on_line(kind, line)
+
         result = await exec_remote_script_streaming(
             host=srv_host,
             port=srv_port,
@@ -487,7 +519,7 @@ async def deploy_to_server(
             passphrase=srv_passphrase if srv_auth_type == "key" else None,
             script_content=plan.script_content,
             env=plan.env,
-            on_line=on_line,
+            on_line=deployment_line,
             extra_files=extra_files,
             direct=direct,
         )
@@ -617,6 +649,8 @@ async def deploy_to_server(
                             await s.flush()
                             new_node_id = node.id
                             await s.commit()
+                            if body.protocol == "naive":
+                                await _start_deployed_naive_node(node, s)
                         final_status = "deployed"
                     else:
                         # ── Multi-client path (wireguard) ───────────────
@@ -741,7 +775,12 @@ async def deploy_to_server(
                     .where(ServerDeployment.protocol == body.protocol)
                 )).first()
 
-                if existing_dep:
+                # The candidate did not replace the live Caddy. Keep the
+                # last successful deployment (including its :443 claim).
+                if (body.protocol == "naive" and not result.ok and existing_dep
+                        and existing_dep.status == "deployed"):
+                    deployment_id = existing_dep.id
+                elif existing_dep:
                     existing_dep.config_json = deployment_config_json
                     existing_dep.status = final_status
                     existing_dep.updated_at = now
@@ -846,7 +885,7 @@ async def deploy_to_server(
             "status": final_status,
             "exit_code": result.exit_code,
             "duration_sec": result.duration_sec,
-            "parsed_uri": parsed_uri,
+            "parsed_uri": None if body.protocol == "naive" else parsed_uri,
             "error": result.error,
             "connect_latency_ms": result.connect_latency_ms,
         }
@@ -856,7 +895,7 @@ async def deploy_to_server(
             server_id=srv_id,
             server_name=srv_name,
             protocol=body.protocol,
-            config=body.config,
+            config={k: v for k, v in body.config.items() if k != "naive_pass"},
             runner=runner,
         )
     except SlotBusy as exc:
@@ -1688,29 +1727,7 @@ async def create_node_from_deployment(
     session.add(deployment)
     await session.commit()
 
-    # NaiveProxy nodes need a sidecar container + nftables bypass to work.
-    # Mirror what /api/nodes POST does — see app/api/nodes.py:create_node.
-    # Failures here shouldn't roll back the node creation (DB row is the
-    # source of truth; sidecar will be reconciled on next backend boot
-    # via naive_manager.sync_all).
-    try:
-        from app.api.nodes import (
-            _ensure_naive_port,
-            _refresh_naive_tproxy_bypass,
-            _sync_naive_sidecar,
-        )
-
-        await _ensure_naive_port(node, session)
-        await _sync_naive_sidecar(node, enabled=node.enabled)
-        if node.enabled:
-            await _refresh_naive_tproxy_bypass(session)
-    except Exception:
-        import logging
-        logging.getLogger(__name__).warning(
-            "Naive sidecar sync after create-node failed (non-fatal); "
-            "will reconcile on next boot",
-            exc_info=True,
-        )
+    await _start_deployed_naive_node(node, session)
 
     # Final refresh so FastAPI's response serialization can access all
     # node attributes without triggering a lazy DB load (which would

@@ -849,9 +849,10 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
         # if the operator re-adds nodes to the panel.
         circles_pruned: list[int] = []
         pruned_summary: list[str] = []  # "'name' (-N)" per affected circle
+        active_circle_id = None
         if removed_ids:
             import json as _json
-            all_circles = (await session.exec(select(NodeCircle))).all()
+            all_circles = (await session.exec(select(NodeCircle).order_by(NodeCircle.id))).all()
             for circle in all_circles:
                 try:
                     ids = (
@@ -861,6 +862,10 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
                     )
                 except Exception:
                     continue
+                # Remember the same first enabled circle that healthcheck uses,
+                # before its vanished active member is pruned.
+                if circle.enabled and active_circle_id is None and active_id_before in ids:
+                    active_circle_id = circle.id
                 surviving_ids = [i for i in ids if i not in removed_ids]
                 if surviving_ids == ids:
                     continue  # no change for this circle
@@ -906,6 +911,7 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
         # current node set — so the reload heuristic below would miss it.
         # Track it explicitly and force the re-apply.
         synced_live_circle = False
+        allowed_replacements: set[int] | None = None
         from app.core import circle_filters as _cf0
         linked_circles = [
             c for c in (await session.exec(select(NodeCircle))).all()
@@ -932,15 +938,19 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
                     )
                 except Exception:
                     continue
-                # What this circle refuses: nodes unticked by hand and whole
-                # countries. Applies to the subscription's own nodes only.
+                # Apply rules to the new names and IDs from this subscription.
                 ex_ids = _cf.parse_ids(circle.excluded_node_ids)
                 ex_countries = set(_cf.parse_list(circle.excluded_countries))
+                ex_names = _cf.parse_list(circle.excluded_name_parts)
                 refused = {
                     r[0] for r in sub_rows
-                    if _cf.excluded_here(r[0], r[2], r[1], ex_ids, ex_countries)
+                    if _cf.excluded_here(r[0], r[2], r[1], ex_ids, ex_countries, ex_names)
                 }
                 circle_fresh = [i for i in fresh_ids if i not in refused]
+                if circle.id == active_circle_id and ex_names:
+                    # The subscription's own recovery must not undo the name
+                    # filter by picking an excluded node as a replacement.
+                    allowed_replacements = set(circle_fresh)
                 # Keep foreign/manual members (minus anything just deleted or
                 # refused), then append this subscription's current set.
                 manual_ids = [
@@ -988,6 +998,8 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
                 .where(Node.id.notin_(endpoint_assigned_node_ids_subquery()))  # type: ignore[union-attr,attr-defined]
                 .order_by(Node.is_online.desc(), Node.id)  # type: ignore[union-attr]
             )).all()
+            if allowed_replacements is not None:
+                survivors = [n for n in survivors if n.id in allowed_replacements]
             if survivors:
                 healed_active = survivors[0].id
                 active_row.value = str(healed_active)

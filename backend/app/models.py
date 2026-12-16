@@ -474,7 +474,7 @@ class NodeCircle(SQLModel, table=True):
     name: str
     enabled: bool = False
     node_ids: str = "[]"          # JSON list of node IDs in order
-    mode: str = "sequential"      # "sequential" | "random" | "best"
+    mode: str = "sequential"      # "sequential" | "random" | "best" | "speed"
     interval_min: int = 5         # minimum minutes between rotations
     interval_max: int = 15        # maximum minutes (for random interval)
     current_index: int = 0        # current position in the circle
@@ -497,6 +497,7 @@ class NodeCircle(SQLModel, table=True):
     # by hand, and countries (ISO codes) whose nodes never join. core/circle_filters.
     excluded_node_ids: str = "[]"
     excluded_countries: str = "[]"
+    excluded_name_parts: str = "[]"  # JSON list of literal, case-insensitive substrings
     # Off: a scheduled tick keeps an active node that is online and within the
     # latency budget. On: every tick rotates.
     rotate_when_healthy: bool = False
@@ -580,6 +581,35 @@ class Device(SQLModel, table=True):
         foreign_key="routingset.id",
         index=True,
     )
+
+
+class ConnectionBucket(SQLModel, table=True):
+    """Sparse UTC traffic counters. No connection or destination identifiers."""
+    resolution: int = Field(primary_key=True)
+    ts: int = Field(primary_key=True)
+    node_id: int = Field(primary_key=True)
+    attempts: int = 0
+    errors: int = 0
+
+
+class EndpointConnectionBucket(SQLModel, table=True):
+    """Separate from the main route. SQLite can reuse a deleted endpoint ID."""
+    endpoint_id: int = Field(primary_key=True)
+    endpoint_created_at: datetime = Field(primary_key=True)
+    resolution: int = Field(primary_key=True)
+    ts: int = Field(primary_key=True, index=True)
+    node_id: int = Field(primary_key=True)
+    attempts: int = 0
+    errors: int = 0
+
+
+class ConnectionSwitch(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    ts: int = Field(index=True)
+    previous_id: int
+    next_id: int
+    reason: str
+    errors: int
 
 
 class SystemMetric(SQLModel, table=True):

@@ -90,6 +90,18 @@ async def remove_routing_rules(rule_tags: List[str]) -> bool:
     return True
 
 
+async def balancer_is_pinned(balancer_tag: str, expected_tag: str) -> bool:
+    """Read the override itself, never a similarly named entry in Selects."""
+    rc, out, _ = await _run_api("bi", balancer_tag)
+    if rc:
+        return False
+    _, marker, tail = out.partition("Selecting Override:")
+    if not marker:
+        return False
+    rows = tail.partition("- Selects:")[0].strip().splitlines()
+    return len(rows) == 1 and rows[0].split() == ["1", expected_tag]
+
+
 async def override_balancer(balancer_tag: str, outbound_tags: List[str]) -> bool:
     """Override which outbound a balancer selects (bo = balancer override).
 
@@ -100,11 +112,39 @@ async def override_balancer(balancer_tag: str, outbound_tags: List[str]) -> bool
     the active node with zero restart (live connections keep their current
     outbound; only new ones use the override target).
     """
-    rc, out, err = await _run_api("bo", "-b", balancer_tag, *outbound_tags)
+    # Xray accepts an override even when its target was never loaded. That
+    # produces a successful CLI exit and broken traffic on every connection.
+    if len(outbound_tags) != 1:
+        return False
+    target = outbound_tags[0]
+    rc, raw, _ = await _run_api("lso")
+    if rc:
+        return False
+    try:
+        # The complete inventory can contain credentials. Never log it.
+        if not any(item.get("tag") == target for item in json.loads(raw)["outbounds"]):
+            return False
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    rc, _, err = await _run_api("bo", "-b", balancer_tag, target)
     if rc != 0:
         logger.debug("xray api bo failed: %s", err.strip())
         return False
-    return True
+    return await balancer_is_pinned(balancer_tag, target)
+
+
+async def pin_when_ready(balancer: str, target: str, *, wait: float = 8.0) -> bool:
+    """Wait for the new Xray process to finish loading its routing service."""
+    end = asyncio.get_running_loop().time() + wait
+    delay = 0.2
+    while True:
+        if await is_api_available() and await override_balancer(balancer, [target]):
+            return True
+        if asyncio.get_running_loop().time() >= end:
+            logger.warning("%s not pinned to %s via API, retaining configured fallback", balancer, target)
+            return False
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 1.0)
 
 
 async def is_api_available() -> bool:

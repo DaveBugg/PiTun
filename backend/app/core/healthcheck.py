@@ -6,13 +6,15 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import settings
 from app.database import get_async_engine
 from app.core.endpoints import endpoint_assigned_node_ids
-from app.models import Node, Settings as DBSettings
+from app.core.connection_history import connection_history
+from app.core.xray_failures import FailureBurst, XrayFailureWindow, monitor_enabled
+from app.models import Node, NodeCircle, Settings as DBSettings
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +29,16 @@ class HealthChecker:
         self._fail_counts: Dict[int, int] = {}
         # node id -> (loop time, passed) of its last internet check.
         self._http_state: Dict[int, tuple] = {}
+        self._last_active_id: Optional[int] = None
         self._running = False
+        self._bursts: asyncio.Queue[tuple[int, FailureBurst]] = asyncio.Queue(maxsize=8)
+        self._next_burst_check = 0.0
 
     def start(self) -> None:
         if self._task is None or self._task.done():
             self._running = True
+            self._bursts = asyncio.Queue(maxsize=8)
+            self._next_burst_check = 0.0
             # Two loops: fast (active node, default 30s, drives failover)
             # and slow (every enabled node, default 5min, keeps the
             # node-list `is_online` flags fresh in the UI). Without the
@@ -50,13 +57,76 @@ class HealthChecker:
         self._task = None
         self._full_task = None
 
+    def report_burst(self, pid: int, burst: FailureBurst) -> None:
+        """Do not block the Xray stdout reader or spawn a task per connection."""
+        if self._running and not self._bursts.full():
+            self._bursts.put_nowait((pid, burst))
+
     async def _loop(self) -> None:
+        # A single consumer keeps scheduled probes and accelerated failover
+        # mutually exclusive. Noise never pushes back the normal deadline.
+        loop = asyncio.get_running_loop()
+        due = loop.time()
         while self._running:
+            if loop.time() >= due:
+                try:
+                    await self._check_active_node()
+                except Exception as exc:
+                    logger.exception("Health check loop error: %s", exc)
+                due = loop.time() + settings.health_interval
+                continue
             try:
-                await self._check_active_node()
+                pid, burst = await asyncio.wait_for(self._bursts.get(), timeout=due - loop.time())
+            except asyncio.TimeoutError:
+                continue
+            try:
+                await self._check_burst(pid, burst)
             except Exception as exc:
-                logger.exception("Health check loop error: %s", exc)
-            await asyncio.sleep(settings.health_interval)
+                logger.warning("Xray burst check unavailable (%s)", type(exc).__name__)
+
+    async def _check_burst(self, pid: int, burst: FailureBurst) -> None:
+        from app.core import speedtest, xray_api
+        from app.core.events import record_event
+        from app.core.xray import xray_manager
+
+        now = asyncio.get_running_loop().time()
+        if (now < self._next_burst_check or now - burst.at > XrayFailureWindow.WINDOW
+                or xray_manager.pid != pid):
+            return
+        node_id = burst.node_id
+        async with AsyncSession(get_async_engine()) as session:
+            keys = ("active_node_id", "failover_enabled", "circle_http_probe", "log_level")
+            values = {row.key: row.value for row in (await session.exec(
+                select(DBSettings).where(col(DBSettings.key).in_(keys))
+            )).all()}
+            if values.get("active_node_id") != str(node_id) or not monitor_enabled(values):
+                return
+            cid = await self._find_circle_for_node(session, node_id)
+            circle = await session.get(NodeCircle, cid) if cid is not None else None
+            node = await session.get(Node, node_id)
+            if not circle or circle.mode != "speed" or not node or not node.enabled:
+                return
+        if not await xray_api.balancer_is_pinned(f"circle-{cid}", f"node-{node_id}"):
+            return
+        self._next_burst_check = now + XrayFailureWindow.COOLDOWN
+        # The burst alone never changes a route or the regular failure count.
+        connection_history.phase(node_id, "checking", duration=17, errors=burst.count)
+        try:
+            confirmed = await asyncio.wait_for(speedtest.confirm_live_degradation(node_id), timeout=16)
+        except asyncio.TimeoutError:
+            return
+        finally:
+            connection_history.clear_phase(node_id)
+        if not confirmed or xray_manager.pid != pid:
+            return
+        await record_event(
+            category="failover.degraded", severity="warning", entity_id=node_id,
+            title=f"Node #{node_id}: connection failures confirmed",
+            details=(f"{burst.count} failed TCP connections to {burst.destinations} destinations. "
+                     "At least 3 of 4 web checks failed. Checking standby nodes."),
+            dedup_window_sec=60,
+        )
+        await self._failover(node_id, expected_speed_circle=cid, burst_errors=burst.count)
 
     async def _full_loop(self) -> None:
         """Background full sweep — refreshes is_online for every enabled
@@ -144,12 +214,35 @@ class HealthChecker:
             http_check_on = (
                 (await self._get_setting(session, "circle_http_probe") or "true").lower() != "false"
             )
+            circle_id = await self._find_circle_for_node(session, node_id) if failover_on else None
+            circle = await session.get(NodeCircle, circle_id) if circle_id is not None else None
+            speed_mode = circle is not None and circle.mode == "speed"
+
+        if self._last_active_id != node_id:
+            self._fail_counts[node_id] = 0
+            self._http_state.pop(node_id, None)
+            self._last_active_id = node_id
 
         result = await self._probe_node(
             probe_addr, probe_port, probe_udp,
             protocol=probe_protocol, internal_port=probe_internal_port,
         )
         loop_now = asyncio.get_event_loop().time()
+        if speed_mode and http_check_on:
+            # A cached negative must never count as several failed checks.
+            # Test the actual selected outbound, even if its port still answers.
+            from app.core.speedtest import live_traffic_ok
+            try:
+                passed = await asyncio.wait_for(live_traffic_ok(node_id), timeout=16)
+            except asyncio.TimeoutError:
+                # The tunnel stalled. An open TCP port cannot turn this into
+                # a successful web check and clear the failure counter.
+                passed = False
+            except Exception as exc:
+                logger.debug("Live traffic probe unavailable (%s)", type(exc).__name__)
+                passed = None
+            if passed is not None:
+                result["is_online"] = passed
 
         async with AsyncSession(get_async_engine()) as session:
             db_node = await session.get(Node, node_id)
@@ -161,8 +254,17 @@ class HealthChecker:
                 await session.commit()
 
             alive = bool(result["is_online"])
+            if not failover_on:
+                self._fail_counts[node_id] = 0
+                self._http_state.pop(node_id, None)
+                return
             reason = "health check failed"
-            if alive and failover_on and http_check_on and probe_protocol != "wireguard":
+            if speed_mode:
+                if not http_check_on or await self._get_setting(session, "active_node_id") != str(node_id):
+                    self._fail_counts[node_id] = 0
+                    return
+                reason = "active tunnel failed its internet check"
+            elif alive and http_check_on and probe_protocol != "wireguard":
                 # The port answers, but does traffic actually come back? A node
                 # whose account ran out accepts connections and returns nothing.
                 checked_at, passed = self._http_state.get(node_id, (-1e9, True))
@@ -176,6 +278,7 @@ class HealthChecker:
 
             if alive:
                 self._fail_counts[node_id] = 0
+                connection_history.clear_phase(node_id)
             else:
                 self._fail_counts[node_id] = self._fail_counts.get(node_id, 0) + 1
                 logger.warning(
@@ -186,7 +289,9 @@ class HealthChecker:
                 if self._fail_counts[node_id] >= settings.health_fail_threshold:
                     await self._failover(node_id)
 
-    async def _failover(self, failed_node_id: int) -> None:
+    async def _failover(
+        self, failed_node_id: int, *, expected_speed_circle: Optional[int] = None, burst_errors: int = 0,
+    ) -> None:
         """Recover from `failed_node_id` going dead.
 
         Two-tier strategy (since 1.2.3):
@@ -199,7 +304,8 @@ class HealthChecker:
              user only has to maintain ONE list (the circle) and it
              handles both scheduled rotation AND emergency failover.
 
-          2. **Fallback path**: if no circle contains this node, OR the
+          2. **Fallback path**: except for subscription-only speed circles,
+             if no circle contains this node, OR the
              circle's rotation aborted (all candidates dead), fall back
              to the explicit `failover_node_ids` list. Same probe-and-
              switch logic as before — preserved for users who use
@@ -218,10 +324,17 @@ class HealthChecker:
             # ambiguous configuration that no UI supports anyway, and
             # picking one deterministically (first by id) is good enough.
             circle_for_node = await self._find_circle_for_node(session, failed_node_id)
+            circle = await session.get(NodeCircle, circle_for_node) if circle_for_node is not None else None
+            speed_mode = circle is not None and circle.mode == "speed"
 
             http_check_on = (
                 (await self._get_setting(session, "circle_http_probe") or "true").lower() != "false"
             )
+            if expected_speed_circle is not None and (
+                not speed_mode or not http_check_on or circle_for_node != expected_speed_circle
+                or await self._get_setting(session, "active_node_id") != str(failed_node_id)
+            ):
+                return
             failover_ids_raw = await self._get_setting(session, "failover_node_ids") or "[]"
             try:
                 failover_ids: List[int] = json.loads(failover_ids_raw)
@@ -230,7 +343,7 @@ class HealthChecker:
 
             assigned_ids = await endpoint_assigned_node_ids(session)
             candidates = []
-            for fid in failover_ids:
+            for fid in ([] if speed_mode else failover_ids):
                 if fid == failed_node_id or fid in assigned_ids:
                     continue
                 candidate = await session.get(Node, fid)
@@ -246,6 +359,7 @@ class HealthChecker:
                         "internal_port": candidate.internal_port,
                     })
 
+        connection_history.phase(failed_node_id, "reserve", duration=150, errors=burst_errors)
         # Tier 1: delegate to circle if applicable. circle_scheduler's
         # rotate_circle returns True on successful rotation, False on
         # any abort (all dead, race, etc.) — in which case we drop
@@ -259,7 +373,10 @@ class HealthChecker:
                 failed_node_id, circle_for_node,
             )
             try:
-                rotated = await circle_scheduler.rotate_circle(circle_for_node)
+                if speed_mode:
+                    rotated = await circle_scheduler.rotate_circle(circle_for_node, failed_id=failed_node_id)
+                else:
+                    rotated = await circle_scheduler.rotate_circle(circle_for_node)
             except Exception as exc:  # noqa: BLE001 — circle errors shouldn't kill failover
                 logger.warning("Failover: circle rotation raised %s, falling through", exc)
                 rotated = False
@@ -283,6 +400,12 @@ class HealthChecker:
                 except Exception:
                     pass
                 self._fail_counts[failed_node_id] = 0
+                return
+            # Speed circles stay inside the operator's linked membership.
+            # A later health check can try the next batch after cooldowns.
+            if speed_mode:
+                self._fail_counts[failed_node_id] = 0
+                connection_history.phase(failed_node_id, "unchanged", duration=90)
                 return
             # else: rotation aborted — fall through to Tier 2 list.
 
@@ -337,7 +460,10 @@ class HealthChecker:
                         details=f"Previous node #{failed_node_id} failed health checks; promoted node #{cand['id']}",
                         entity_id=cand["id"],
                     )
+                    from app.core.xray import xray_manager
+                    old_pid = xray_manager.pid
                     await self._reload_xray(session)
+                    await connection_history.after_reload(old_pid, failed_node_id, cand["id"], "failover")
                 self._fail_counts[failed_node_id] = 0
                 return
 
@@ -345,6 +471,7 @@ class HealthChecker:
         # throwaway tunnel per candidate) on every following tick.
         self._fail_counts[failed_node_id] = 0
         logger.error("Failover: no available fallback nodes found")
+        connection_history.phase(failed_node_id, "unchanged", duration=90)
         from app.core.events import record_event
         await record_event(
             category="failover.no_fallback",
@@ -358,35 +485,11 @@ class HealthChecker:
     async def _reload_xray(self, session: AsyncSession) -> None:
         try:
             from app.core.xray import xray_manager
-            from app.core.config_gen import generate_config, write_config
-            from app.models import RoutingRule, DNSRule, BalancerGroup
+            from app.api.system import _regenerate_and_write
 
-            active_id_str = await self._get_setting(session, "active_node_id") or ""
-            active_node = None
-            if active_id_str:
-                try:
-                    active_node = await session.get(Node, int(active_id_str))
-                except ValueError:
-                    pass
-
-            all_nodes = list((await session.exec(select(Node).where(Node.enabled == True))).all())
-            rules = list((await session.exec(select(RoutingRule).where(RoutingRule.enabled == True))).all())
-            dns_rules = list((await session.exec(select(DNSRule).where(DNSRule.enabled == True))).all())
-            balancer_groups = list((await session.exec(select(BalancerGroup))).all())
-            settings_map = {
-                row.key: row.value
-                for row in (await session.exec(select(DBSettings))).all()
-            }
-            mode = settings_map.get("mode", "rules")
-            from app.core.config_gen import collect_routing_set_context
-            routing_sets, device_set_macs = await collect_routing_set_context(session)
-
-            config = generate_config(
-                active_node, all_nodes, rules, mode, settings_map,
-                dns_rules, balancer_groups,
-                routing_sets=routing_sets, device_set_macs=device_set_macs,
-            )
-            await write_config(config)
+            # A manual fallback may itself belong to a circle. Use the same
+            # generation path so its members and boot target are preserved.
+            await _regenerate_and_write(session)
             await xray_manager.reload()
         except Exception as exc:
             logger.error("Failed to reload xray after failover: %s", exc)
@@ -404,7 +507,6 @@ class HealthChecker:
         ambiguity isn't expressible in the UI today and picking
         deterministically (lowest id wins) is good enough.
         """
-        from app.models import NodeCircle
         circles = (await session.exec(
             select(NodeCircle).where(NodeCircle.enabled == True)  # noqa: E712
             .order_by(NodeCircle.id)

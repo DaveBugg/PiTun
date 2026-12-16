@@ -35,10 +35,7 @@ function formatKB(bytes?: number): string {
  * none` escape hatch stays available via direct env var override
  * for power users; the UI deliberately doesn't surface it.
  *
- * Used in two places:
- *   - DeployModal (auto-deploy via SSH)
- *   - ManualScriptModal (download .sh)
- * Both pass the picked id into `naive_install_script` env. */
+ * DeployModal passes the selected template ID to the SSH installer. */
 export function TemplatePicker({
   value,
   onChange,

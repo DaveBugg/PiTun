@@ -20,6 +20,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import settings
+from app.core.connection_history import EndpointKey
+from app.core.xray_failures import XrayConnectionObserver
 from app.models import (
     BalancerGroup,
     Node,
@@ -29,6 +31,17 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def persisted_id(endpoint: ProxyEndpoint) -> int:
+    if endpoint.id is None:
+        raise ValueError("An endpoint must be saved before starting or monitoring it")
+    return endpoint.id
+
+
+def endpoint_key(endpoint: ProxyEndpoint) -> EndpointKey:
+    # SQLite stores these UTC timestamps without tzinfo.
+    return persisted_id(endpoint), endpoint.created_at.replace(tzinfo=None)
 
 
 def endpoints_dir() -> Path:
@@ -148,6 +161,10 @@ class EndpointProcess:
         self._start_time: Optional[float] = None
         self._watch_task: Optional[asyncio.Task] = None
         self._log_task: Optional[asyncio.Task] = None
+        self.key: Optional[EndpointKey] = None
+        self.log_level = "warning"
+        self._configured_level = "warning"
+        self._observer: Optional[XrayConnectionObserver] = None
         # Set by start, cleared only by an explicit stop — a crash keeps
         # it, so the watcher can bring the endpoint back.
         self.wanted = False
@@ -161,7 +178,8 @@ class EndpointProcess:
 
     @property
     def pid(self) -> Optional[int]:
-        return self._process.pid if self.is_running else None
+        proc = self._process
+        return proc.pid if proc is not None and proc.returncode is None else None
 
     @property
     def uptime(self) -> Optional[float]:
@@ -191,12 +209,14 @@ class EndpointProcess:
         self._start_time = time.time()
         self.wanted = True
         self.last_error = None
-        self._log_task = asyncio.create_task(self._read_logs())
+        self._configure_observer()
+        self._log_task = asyncio.create_task(self._read_logs(self._process))
         self._watch_task = asyncio.create_task(self._watch())
         logger.info("endpoint %r started (pid=%d)", self.name, self._process.pid)
 
     async def stop(self) -> None:
         self.wanted = False
+        self._observer = None
         if self._watch_task:
             self._watch_task.cancel()
             self._watch_task = None
@@ -220,19 +240,59 @@ class EndpointProcess:
         self.wanted = True
         await self.start()
 
-    async def _read_logs(self) -> None:
+    def _configure_observer(self) -> None:
+        from app.core.connection_history import connection_history
+
+        self._observer = None
+        key = self.key
+        levels = ("debug", "info", "warning")
+        if key is not None and self.log_level in levels and self._configured_level in levels:
+            # A new observer on each start: even a recycled session ID cannot
+            # match a dispatch seen by the previous process or another flow.
+            self._observer = XrayConnectionObserver(
+                set(), lambda node_id, error: connection_history.observe_endpoint(key, node_id, error),
+            )
+
+    def set_visibility(self, level: str) -> None:
+        self.log_level = level
+        if self.is_running:
+            self._configure_observer()
+
+    async def _read_logs(self, process: asyncio.subprocess.Process) -> None:
         from app.core.xray import _push_log
-        if self._process is None or self._process.stdout is None:
+        if self._process is not process:
             return
+        if process.stdout is None:
+            self._observer = None
+            return
+        clock = asyncio.get_running_loop().time
         try:
-            async for line in self._process.stdout:
+            async for line in process.stdout:
+                if self._process is not process:
+                    return
                 text = line.decode(errors="replace").rstrip()
+                if self._observer is not None:
+                    try:
+                        self._observer.feed(text, clock())
+                    except Exception as exc:
+                        self._observer = None
+                        logger.warning("Endpoint %d monitor paused (%s)", self.endpoint_id, type(exc).__name__)
+                level = self.log_level
+                if level == "none" or (level == "error" and "[Error]" not in text[:40]):
+                    continue
+                if level == "warning" and "[Info]" in text[:40]:
+                    continue
+                if level != "debug" and "[Debug]" in text[:40]:
+                    continue
                 if text:
                     await _push_log(f"[ep:{self.name}] {text}")
         except asyncio.CancelledError:
             pass
         except Exception as exc:
             logger.warning("endpoint %r log pump died: %s", self.name, exc)
+        finally:
+            if self._process is process:
+                self._observer = None
 
     async def _watch(self) -> None:
         """Crash-restart with backoff while `wanted` stays set."""
@@ -287,6 +347,23 @@ class EndpointManager:
         self._procs: Dict[int, EndpointProcess] = {}
         self._lock = asyncio.Lock()
 
+    def set_log_visibility(self, level: str) -> None:
+        # A settings edit never restarts an unrelated endpoint.
+        for proc in self._procs.values():
+            proc.set_visibility(level)
+
+    def live(self, now: int) -> dict:
+        from app.core.connection_history import connection_history
+
+        return {
+            eid: {
+                "pid": proc.pid,
+                "state": "stopped" if not proc.is_running else "running" if proc._observer else "disabled",
+                "nodes": connection_history.endpoint_nodes(proc.key, now) if proc.key else {},
+            }
+            for eid, proc in self._procs.items()
+        }
+
     def status(self, endpoint_id: int) -> Dict[str, Any]:
         proc = self._procs.get(endpoint_id)
         if proc is None:
@@ -299,12 +376,26 @@ class EndpointManager:
         }
 
     def _get(self, endpoint: ProxyEndpoint) -> EndpointProcess:
-        proc = self._procs.get(endpoint.id)
+        eid = persisted_id(endpoint)
+        proc = self._procs.get(eid)
         if proc is None:
-            proc = EndpointProcess(endpoint.id, endpoint.name)
-            self._procs[endpoint.id] = proc
+            proc = EndpointProcess(eid, endpoint.name)
+            self._procs[eid] = proc
         elif proc.name != endpoint.name:
             proc.name = endpoint.name
+        return proc
+
+    async def _prepare(self, session: AsyncSession, endpoint: ProxyEndpoint) -> EndpointProcess:
+        config = await build_endpoint_config(endpoint, session)
+        level = config.get("log", {}).get("loglevel", "warning")
+        if level == "warning":
+            # Dial failures are Info. The private messages are discarded by
+            # this process's reader before forwarding to the shared log.
+            config["log"] = {**config.get("log", {}), "loglevel": "info"}
+        await write_endpoint_config(persisted_id(endpoint), config)
+        proc = self._get(endpoint)
+        proc.key = endpoint_key(endpoint)
+        proc._configured_level = proc.log_level = level
         return proc
 
     async def apply(self, session: AsyncSession, endpoint: ProxyEndpoint) -> None:
@@ -312,16 +403,14 @@ class EndpointManager:
         `enabled`. Raises on validation failure (nothing is disturbed)."""
         async with self._lock:
             if endpoint.enabled:
-                config = await build_endpoint_config(endpoint, session)
-                await write_endpoint_config(endpoint.id, config)
-                proc = self._get(endpoint)
+                proc = await self._prepare(session, endpoint)
                 if proc.is_running:
                     await proc.restart()
                 else:
                     proc.wanted = True
                     await proc.start()
             else:
-                await self._stop_unlocked(endpoint.id)
+                await self._stop_unlocked(persisted_id(endpoint))
 
     async def _stop_unlocked(self, endpoint_id: int) -> None:
         proc = self._procs.pop(endpoint_id, None)
@@ -346,8 +435,7 @@ class EndpointManager:
             if proc.is_running:
                 continue
             try:
-                config = await build_endpoint_config(ep, session)
-                await write_endpoint_config(ep.id, config)
+                proc = await self._prepare(session, ep)
                 proc.wanted = True
                 await proc.start()
             except Exception as exc:  # noqa: BLE001

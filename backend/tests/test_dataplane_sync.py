@@ -229,7 +229,8 @@ class TestWatchdogBypassMacs:
     multi-MAC rule was passed through as one token, failed validation and
     silently vanished after every crash or reboot."""
 
-    def test_auto_restart_splits_multi_mac_rules(self, client, session):
+    @pytest.mark.parametrize("start_fails", [False, True])
+    def test_auto_restart_restores_bypasses_after_start(self, client, session, start_fails):
         import asyncio
 
         session.add(RoutingRule(
@@ -247,6 +248,11 @@ class TestWatchdogBypassMacs:
 
         from app.core import xray as xray_mod
 
+        # On router boxes the local resolver can depend on xray. A lookup
+        # before startup silently loses the Naive upstream's bypass.
+        async def resolve_naive(_session):
+            return ["203.0.113.8/32"] if start.await_count else []
+
         # `xray run -test` would try to exec the (absent) binary.
         verify_proc = mock.MagicMock()
         verify_proc.returncode = 0
@@ -260,6 +266,10 @@ class TestWatchdogBypassMacs:
             ),
             mock.patch.object(
                 xray_mod.xray_manager, "_start_unlocked", new_callable=AsyncMock,
+                side_effect=RuntimeError("start failed") if start_fails else None,
+            ) as start,
+            mock.patch(
+                "app.api.system._collect_naive_bypass_dsts", new=resolve_naive,
             ),
             mock.patch(
                 "app.core.nftables.nftables_manager.apply_rules",
@@ -269,14 +279,20 @@ class TestWatchdogBypassMacs:
                 "app.api.system._regenerate_and_write", new_callable=AsyncMock,
             ),
             mock.patch(
-                "app.core.device_scanner.get_device_macs_for_mode",
+                "app.api.system.get_device_macs_for_mode",
                 new_callable=AsyncMock,
                 return_value={"mode": "all", "include_macs": [], "exclude_macs": []},
             ),
         ):
             asyncio.run(xray_mod._auto_restart_if_enabled(from_boot=True))
 
+        start.assert_awaited_once()
+        if start_fails:
+            nft.assert_not_awaited()
+            return
         nft.assert_awaited()
+        assert nft.await_args is not None
+        assert "203.0.113.8/32" in nft.await_args.kwargs["bypass_dst_cidrs"]
         assert nft.await_args.kwargs["bypass_macs"] == [
             "aa:bb:cc:dd:ee:ff", "11:22:33:44:55:66",
         ]
@@ -456,6 +472,8 @@ class TestResponseIsSentBeforeXrayRestart:
             mock.patch("app.api.system._regenerate_and_write", new_callable=AsyncMock),
             mock.patch("app.api.system._apply_nftables", new_callable=AsyncMock),
             mock.patch("app.api.system._pin_circle_balancer", new_callable=AsyncMock),
+            # The mocked running process also has a PID for switch confirmation.
+            mock.patch("app.core.xray.XrayManager.pid", new_callable=mock.PropertyMock, return_value=42),
             mock.patch(
                 "app.core.dataplane.apply_dataplane", new_callable=AsyncMock,
                 side_effect=lambda *a, **k: order.append("dataplane"),

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import select
@@ -26,10 +26,10 @@ from app.core.endpoints import (
     validate_socks_port,
 )
 from app.core.endpoint_manager import (
-    build_endpoint_config,
+    endpoint_key,
     endpoint_config_path,
     endpoint_manager,
-    write_endpoint_config,
+    persisted_id,
 )
 from app.database import get_session
 from app.models import BalancerGroup, Node, ProxyEndpoint, RoutingSet
@@ -45,7 +45,7 @@ router = APIRouter(prefix="/endpoints", tags=["endpoints"])
 
 
 def _to_read(ep: ProxyEndpoint, names: dict) -> ProxyEndpointRead:
-    st = endpoint_manager.status(ep.id)
+    st = endpoint_manager.status(persisted_id(ep))
     return ProxyEndpointRead(
         id=ep.id,
         name=ep.name,
@@ -193,7 +193,7 @@ async def create_endpoint(
         # broken half-enabled row behind.
         await session.delete(ep)
         await session.commit()
-        endpoint_config_path(ep.id).unlink(missing_ok=True)
+        endpoint_config_path(persisted_id(ep)).unlink(missing_ok=True)
         raise HTTPException(
             status_code=500,
             detail=f"endpoint apply failed: {str(exc)[:300]}",
@@ -207,6 +207,20 @@ async def get_endpoint(endpoint_id: int, session: AsyncSession = Depends(get_ses
     ep = await _get_or_404(endpoint_id, session)
     names = await _names(session, [ep])
     return _to_read(ep, names)
+
+
+@router.get("/{endpoint_id:int}/connections/history")
+async def endpoint_history(
+    endpoint_id: int,
+    period: Literal["15m", "1h", "24h", "7d"] = "15m",
+    session: AsyncSession = Depends(get_session),
+):
+    from app.core.connection_history import connection_history
+
+    if not 0 < endpoint_id < 2**63:
+        raise HTTPException(422, "Invalid endpoint ID")
+    ep = await _get_or_404(endpoint_id, session)
+    return await connection_history.history(session, period, None, endpoint=endpoint_key(ep))
 
 
 @router.patch("/{endpoint_id:int}", response_model=ProxyEndpointRead)
@@ -278,11 +292,11 @@ async def update_endpoint(
 @router.delete("/{endpoint_id:int}", status_code=204)
 async def delete_endpoint(endpoint_id: int, session: AsyncSession = Depends(get_session)):
     ep = await _get_or_404(endpoint_id, session)
-    await endpoint_manager.stop(ep.id)
+    await endpoint_manager.stop(endpoint_id)
     for name in (
         f"{ep.id}.json", f"{ep.id}.json.prev", f"{ep.id}.tmp.json",
     ):
-        (endpoint_config_path(ep.id).parent / name).unlink(missing_ok=True)
+        (endpoint_config_path(endpoint_id).parent / name).unlink(missing_ok=True)
     await session.delete(ep)
     await session.commit()
 
@@ -292,19 +306,6 @@ async def restart_endpoint(endpoint_id: int, session: AsyncSession = Depends(get
     ep = await _get_or_404(endpoint_id, session)
     if not ep.enabled:
         raise HTTPException(status_code=400, detail="endpoint is disabled")
-    try:
-        config = await build_endpoint_config(ep, session)
-        await write_endpoint_config(ep.id, config)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(
-            status_code=500, detail=f"config rebuild failed: {str(exc)[:300]}",
-        ) from exc
-    proc = endpoint_manager._procs.get(ep.id)
-    if proc is not None and proc.is_running:
-        await proc.restart()
-    else:
-        ep_proc = endpoint_manager._get(ep)
-        ep_proc.wanted = True
-        await ep_proc.start()
+    await _apply_or_500(session, ep)
     names = await _names(session, [ep])
     return _to_read(ep, names)

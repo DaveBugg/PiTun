@@ -1167,7 +1167,10 @@ class TestNodeCircleBalancer:
         bals = cfg["routing"].get("balancers", [])
         cb = next((b for b in bals if b["tag"] == "circle-2"), None)
         assert cb is not None, "circle balancer must be emitted"
-        assert set(cb["selector"]) == {"node-14", "node-15", "node-16"}
+        assert cb["selector"] == ["circle-2"]
+        assert cb["fallbackTag"] == "node-14"
+        assert cfg["observatory"]["subjectSelector"] == ["circle-2"]
+        assert not any(o["tag"].startswith("circle-2") for o in cfg["outbounds"])
         # every member (+ the shared relay) preloaded so rotation can hot-swap
         for tag in ("node-5", "node-14", "node-15", "node-16"):
             assert _find_outbound(cfg, tag) is not None, f"{tag} must be preloaded"

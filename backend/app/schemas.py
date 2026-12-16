@@ -951,7 +951,14 @@ class NodeCircleBase(BaseModel):
     # countries (ISO codes) whose nodes never join it.
     excluded_node_ids: List[int] = []
     excluded_countries: List[str] = []
+    excluded_name_parts: List[str] = []
     rotate_when_healthy: bool = False
+
+    @field_validator("excluded_name_parts")
+    @classmethod
+    def norm_name_parts(cls, v):
+        from app.core.circle_filters import normalize_name_parts
+        return normalize_name_parts(v)
 
     @field_validator("subscription_ids", mode="before")
     @classmethod
@@ -981,8 +988,8 @@ class NodeCircleBase(BaseModel):
     @field_validator("mode")
     @classmethod
     def validate_mode(cls, v: str) -> str:
-        if v not in ("sequential", "random", "best"):
-            raise ValueError("mode must be sequential|random|best")
+        if v not in ("sequential", "random", "best", "speed"):
+            raise ValueError("mode must be sequential|random|best|speed")
         return v
 
     @field_validator("interval_min")
@@ -1015,7 +1022,14 @@ class NodeCircleUpdate(BaseModel):
     subscription_ids: Optional[List[int]] = None
     excluded_node_ids: Optional[List[int]] = None
     excluded_countries: Optional[List[str]] = None
+    excluded_name_parts: Optional[List[str]] = None
     rotate_when_healthy: Optional[bool] = None
+
+    @field_validator("excluded_name_parts")
+    @classmethod
+    def norm_name_parts(cls, v):
+        from app.core.circle_filters import normalize_name_parts
+        return normalize_name_parts(v) if v is not None else None
 
     @field_validator("excluded_countries", mode="before")
     @classmethod
@@ -1030,12 +1044,20 @@ class NodeCircleUpdate(BaseModel):
     def validate_mode(cls, v):
         if v is None:
             return v
-        if v not in ("sequential", "random", "best"):
-            raise ValueError("mode must be sequential|random|best")
+        if v not in ("sequential", "random", "best", "speed"):
+            raise ValueError("mode must be sequential|random|best|speed")
         return v
 
 class NodeCircleRead(NodeCircleBase):
     id: int
+    @field_validator("excluded_name_parts", mode="before")
+    @classmethod
+    def parse_name_parts(cls, v):
+        from app.core.circle_filters import parse_list
+        return parse_list(v)
+
+    # Ordered backups, with the fresh average used for ranking, if any.
+    speed_top: List[tuple[int, Optional[float]]] = []
     current_index: int = 0
     last_rotated: Optional[datetime] = None
     last_checked: Optional[datetime] = None

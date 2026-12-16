@@ -311,7 +311,15 @@ async def speedtest_stream(node: Node):
         await _cleanup(proc, tmp_path)
 
 
-async def reachability_check(node: Node) -> Dict:
+async def live_traffic_ok(node_id: int) -> Optional[bool]:
+    """Check the selected outbound itself. An unavailable local probe is inconclusive."""
+    if not await _live_socks_ready(node_id):
+        return None
+    ok, _, _ = await _probe_reachable(SPEED_PROBE_PORT, rounds=1)
+    return ok
+
+
+async def reachability_check(node: Node, *, quick: bool = False) -> Dict:
     """Quick "does the internet work through this node" probe.
 
     Spins the same throwaway xray, then fetches a tiny always-on endpoint
@@ -344,6 +352,11 @@ async def reachability_check(node: Node) -> Dict:
         if proc is None or start_err:
             return {"ok": False, "latency_ms": None, "detail": start_err or "xray failed"}
 
+        # A standby check needs only a verified response. No exit lookup
+        # or bandwidth measurement on the failover path.
+        if quick:
+            ok, latency, detail = await _probe_reachable(socks_port, rounds=1)
+            return {"ok": ok, "latency_ms": latency, "detail": detail}
         # Same two-endpoint gate the speed test uses.
         ok, latency, detail = await _probe_reachable(socks_port)
         exit_info = {"exit_ip": None, "exit_country": None}
@@ -463,37 +476,62 @@ async def sni_scan(domain: str, node: Optional[Node] = None) -> Dict:
         await _cleanup(proc, tmp_path)
 
 
-async def _probe_reachable(socks_port: int, rounds: int = 2) -> Tuple[bool, Optional[int], str]:
-    """Is the internet actually reachable through this node?
+def diagnostic_hosts() -> set[str]:
+    """Exclude the panel's own measurements from passive traffic evidence."""
+    from urllib.parse import urlsplit
+    urls = [url for _, url in (*_REACH_TARGETS, *_EXIT_TARGETS, *_STREAM_TARGETS)]
+    return {urlsplit(url).hostname or "" for url in urls + _TEST_URLS}
 
-    Tries the popular 204 endpoints (Google, Cloudflare) in order; the first
-    one that answers 204/200 wins → reachable. If all fail, retry the whole
-    set once more (`rounds`). Returns (ok, latency_ms, detail). This is the
-    cheap gate run BEFORE the speed targets, so a dead node fails in ~1s
-    instead of grinding every 14s speed fallback for nothing."""
+
+async def _reach_one(socks_port: int, label: str, url: str) -> Tuple[bool, Optional[int], str]:
     import httpx
 
-    loop = asyncio.get_event_loop()
-    proxy = f"socks5://127.0.0.1:{socks_port}"
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    try:
+        async with httpx.AsyncClient(
+            proxy=f"socks5://127.0.0.1:{socks_port}",
+            timeout=httpx.Timeout(_REACH_TIMEOUT_S, connect=_REACH_TIMEOUT_S),
+            headers={"User-Agent": _STREAM_UA},
+        ) as client:
+            resp = await client.get(url)
+        if resp.status_code in (204, 200):
+            return True, int((loop.time() - t0) * 1000), label
+        return False, None, f"{label}: HTTP {resp.status_code}"
+    except Exception as exc:
+        return False, None, f"{label}: {(str(exc) or type(exc).__name__)[:80]}"
+
+
+async def _probe_reachable(socks_port: int, rounds: int = 2) -> Tuple[bool, Optional[int], str]:
+    """Normal health and standby checks accept either control endpoint."""
     detail = "no response"
     for r in range(max(1, rounds)):
         for label, url in _REACH_TARGETS:
-            t0 = loop.time()
-            try:
-                async with httpx.AsyncClient(
-                    proxy=proxy,
-                    timeout=httpx.Timeout(_REACH_TIMEOUT_S, connect=_REACH_TIMEOUT_S),
-                    headers={"User-Agent": _STREAM_UA},
-                ) as client:
-                    resp = await client.get(url)
-                if resp.status_code in (204, 200):
-                    return True, int((loop.time() - t0) * 1000), label
-                detail = f"{label}: HTTP {resp.status_code}"
-            except Exception as exc:  # noqa: BLE001 — any transport error = not reachable
-                detail = f"{label}: {(str(exc) or type(exc).__name__)[:80]}"
-        if r < max(1, rounds) - 1:
+            ok, latency, detail = await _reach_one(socks_port, label, url)
+            if ok:
+                return True, latency, detail
+        if r < rounds - 1:
             await asyncio.sleep(0.4)
     return False, None, detail
+
+
+async def confirm_live_degradation(node_id: int) -> bool:
+    """Require failures on both endpoints, in two rounds, with at most one success."""
+    if len(_REACH_TARGETS) != 2:
+        return False
+    successes = 0
+    for attempt in range(2):
+        if not await _live_socks_ready(node_id):
+            return False
+        results = await asyncio.gather(*(
+            _reach_one(SPEED_PROBE_PORT, label, url) for label, url in _REACH_TARGETS
+        ))
+        successes += sum(ok for ok, _, _ in results)
+        if successes >= 2:
+            return False
+        if attempt == 0:
+            await asyncio.sleep(1)
+    return True
 
 
 def _parse_trace(body: str) -> Tuple[Optional[str], Optional[str]]:

@@ -27,6 +27,7 @@ const MODE_COLORS: Record<string, string> = {
   sequential: 'bg-cyan-50 dark:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300',
   random: 'bg-purple-50 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300',
   best: 'bg-emerald-50 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300',
+  speed: 'bg-sky-50 text-sky-700 dark:bg-sky-900/50 dark:text-sky-300',
 }
 
 function formatInterval(min: number, max: number): string {
@@ -48,9 +49,30 @@ function formatLastRotated(iso?: string): string {
   return d.toLocaleString()
 }
 
+function matchesNode(
+  node: { id: number; name: string; subscription_id?: number }, terms: string[], subs: Map<number, string>,
+) {
+  const sub = node.subscription_id
+  const tag = sub == null ? '' : (subs.get(sub) ?? `sub #${sub}`).toLowerCase()
+  return terms.every(term => {
+    if (term.startsWith('@')) return sub != null && tag.includes(term.slice(1))
+    if (term.startsWith('#')) return term === `#${node.id}`
+    return node.name.toLowerCase().includes(term) || tag.includes(term)
+  })
+}
+
+function parseNameParts(raw: string): string[] {
+  const parts = new Map<string, string>()
+  for (const token of raw.normalize('NFKC').split(/[,;\r\n]/)) {
+    const part = token.trim().replace(/^%+|%+$/g, '').trim()
+    if (part && !parts.has(part.toLowerCase())) parts.set(part.toLowerCase(), part)
+  }
+  return [...parts.values()]
+}
+
 interface ModalProps {
   initial?: NodeCircle
-  nodeOptions: { id: number; name: string; subscription_id?: number }[]
+  nodeOptions: { id: number; name: string; subscription_id?: number; country?: string | null }[]
   onSave: (data: NodeCircleCreate) => void
   onCancel: () => void
   loading?: boolean
@@ -60,7 +82,8 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
   const notice = useNotice()
   const t = useT()
   const [name, setName] = useState(initial?.name ?? '')
-  const [mode, setMode] = useState<'sequential' | 'random' | 'best'>(initial?.mode ?? 'sequential')
+  const [mode, setMode] = useState<NodeCircle['mode']>(initial?.mode ?? 'sequential')
+  const qualityMode = mode === 'best' || mode === 'speed'
   const [enabled, setEnabled] = useState(initial?.enabled ?? false)
   // Candidate filters — string-backed like the intervals so the field can
   // be transiently empty. "0" / empty = disabled.
@@ -79,9 +102,6 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
   // Client-side filter over the membership list — with a linked 1k-node
   // subscription the checkbox list is unusable without it.
   const [nodeQuery, setNodeQuery] = useState('')
-  const visibleNodeOptions = nodeQuery.trim()
-    ? nodeOptions.filter((n) => n.name.toLowerCase().includes(nodeQuery.trim().toLowerCase()))
-    : nodeOptions
   // Optional subscription link — '' means "managed by hand" (sent as null).
   const [subscriptionIds, setSubscriptionIds] = useState<number[]>(
     initial?.subscription_ids?.length
@@ -90,10 +110,31 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
   )
   const linked = subscriptionIds.length > 0
   const subNames = useSubscriptionNames()
+  const terms = nodeQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const toggleSub = (id: number) =>
     setSubscriptionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   // What a linked circle refuses even though the subscription serves it.
   const [excludedCountries, setExcludedCountries] = useState<string[]>(initial?.excluded_countries ?? [])
+  const [nameFilter, setNameFilter] = useState(() => initial?.excluded_name_parts?.join(', ') ?? '')
+  const nameParts = parseNameParts(nameFilter)
+  const invalidParts = linked && (nameParts.length > 32 || nameParts.some(p => [...p].length > 80))
+  const needles = nameParts.map(p => p.toLowerCase())
+  // Keep the draft selections intact so editing a rule never becomes a manual exclusion.
+  const blocked = new Set<number>()
+  const matchedNames: string[] = []
+  for (const node of nodeOptions) {
+    if (node.subscription_id == null || !subscriptionIds.includes(node.subscription_id)) continue
+    const name = node.name.normalize('NFKC').toLowerCase()
+    if (needles.some(part => name.includes(part))) {
+      matchedNames.push(node.name)
+      blocked.add(node.id)
+    }
+    const code = node.country?.trim().toUpperCase()
+    if (code?.length === 2 ? excludedCountries.includes(code)
+      : excludedCountries.some(c => node.name.startsWith(countryFlag(c)))) blocked.add(node.id)
+  }
+  const memberIds = [...selectedIds].filter(id => !blocked.has(id))
+  const visibleNodeOptions = nodeOptions.filter(n => !blocked.has(n.id) && matchesNode(n, terms, subNames))
   const [excludedIds, setExcludedIds] = useState<number[]>(initial?.excluded_node_ids ?? [])
   const addCountry = (code: string) => {
     if (code && !excludedCountries.includes(code)) {
@@ -114,14 +155,16 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
     })
   }
 
-  // Select all / clear toggle for the node multi-select. If everything
-  // is already selected, the button switches to "Clear". On filtered/
-  // empty node lists it's effectively a no-op so we don't need a guard.
-  const allSelected =
-    nodeOptions.length > 0 && selectedIds.size === nodeOptions.length
+  const allSelected = visibleNodeOptions.every(node => selectedIds.has(node.id))
   const toggleAll = () => {
-    if (allSelected) setSelectedIds(new Set())
-    else setSelectedIds(new Set(nodeOptions.map((n) => n.id)))
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      for (const { id } of visibleNodeOptions) {
+        if (allSelected) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -134,24 +177,29 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
       void notice(t('Minimum interval must not exceed the maximum.', 'Минимальный интервал не может превышать максимальный.'))
       return
     }
+    if (invalidParts || (mode === 'speed' && !linked)) return
+    const previousMembers = new Set(initial?.node_ids)
     onSave({
       name,
       enabled,
       mode,
       interval_min: minN,
       interval_max: maxN,
-      // Quality filters only apply to "best" mode; zero them otherwise so a
-      // hidden value never silently filters a sequential/random circle.
-      max_latency_ms: mode === 'best' ? Math.max(0, parseInt(maxLatency, 10) || 0) : 0,
-      min_speed_mbps: mode === 'best' ? Math.max(0, parseFloat(minSpeed) || 0) : 0,
+      max_latency_ms: qualityMode ? Math.max(0, parseInt(maxLatency, 10) || 0) : 0,
+      min_speed_mbps: qualityMode ? Math.max(0, parseFloat(minSpeed) || 0) : 0,
       rotate_when_healthy: rotateWhenHealthy,
-      node_ids: Array.from(selectedIds),
+      node_ids: memberIds,
       // null (not undefined) so clearing the link actually reaches the PATCH
       // body — the backend patches with exclude_unset.
       subscription_ids: subscriptionIds,
       subscription_id: subscriptionIds[0] ?? null,
       excluded_countries: excludedCountries,
-      excluded_node_ids: excludedIds.filter((id) => !selectedIds.has(id)),
+      excluded_name_parts: nameParts,
+      excluded_node_ids: Array.from(new Set([
+        ...excludedIds,
+        ...nodeOptions.filter(n => n.subscription_id != null && subscriptionIds.includes(n.subscription_id)
+          && previousMembers.has(n.id)).map(n => n.id),
+      ])).filter(id => !selectedIds.has(id)),
     })
   }
 
@@ -179,13 +227,29 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
         </label>
         <SearchableSelect
           value={mode}
-          onChange={(nextValue) => setMode(nextValue as 'sequential' | 'random' | 'best')}
+          onChange={(nextValue) => setMode(nextValue as NodeCircle['mode'])}
           className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
         >
           <option value="sequential">Sequential</option>
           <option value="random">Random</option>
           <option value="best">{t('Best (lowest latency + min speed)', 'Лучшая (мин. пинг + мин. скорость)')}</option>
+          <option value="speed">{t('Top by speed', 'Топ по скорости')}</option>
         </SearchableSelect>
+        {mode === 'speed' && (
+          <div className="mt-2 space-y-1 text-xs leading-relaxed text-gray-400">
+            <p>{t(
+              'PiTun checks up to five members of linked subscriptions, fastest first. It switches only after a web request succeeds. WireGuard and manually added nodes outside those subscriptions are skipped.',
+              'PiTun проверит до пяти нод привязанных подписок, начиная с самой быстрой. Переключится только после успешного веб-запроса. WireGuard и ноды вне этих подписок в резерв не попадут.',
+            )}</p>
+            <p>{t(
+              'Run speed checks under Nodes. Enable automatic failover above the circles to recover between scheduled rotations.',
+              'Замеры скорости включаются на странице Nodes. Чтобы восстанавливать связь между плановыми ротациями, включите автопереключение над списком кругов.',
+            )}</p>
+            {!linked && <p role="status" className="font-medium text-amber-700 dark:text-amber-300">
+              {t('Select a subscription below to use this mode.', 'Для этого режима выберите подписку ниже.')}
+            </p>}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -221,10 +285,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
         </div>
       </div>
 
-      {/* Quality filters — only relevant to "best" mode, which picks the
-          lowest-latency candidate that also clears the min-speed floor.
-          Hidden (and not submitted) for sequential/random. */}
-      {mode === 'best' && (
+      {qualityMode && (
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
@@ -247,7 +308,10 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
           <div>
             <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
               {t('Min speed (Mbps)', 'Мин. скорость (Мбит/с)')}
-              <InfoTip position="bottom" className="ml-0.5" text={t(
+              <InfoTip position="bottom" className="ml-0.5" text={mode === 'speed' ? t(
+                'Skip measurements below this speed. Use the average from the last 24 hours. Nodes without a recent result are tried last. Set 0 for no minimum.',
+                'Берём среднюю скорость за последний замер не старше суток. Пропускаем ноды с результатом ниже порога. Без свежего замера проверяем в конце. 0 отключает порог.',
+              ) : t(
                 'Speed target. Before switching, the circle speed-tests the nodes with the best ping (at most a few per rotation, reusing recent results) and takes the first that reaches this; if none does, it takes the fastest measured. 0 = do not check speed.',
                 'Целевая скорость. Перед переключением круг проверяет скорость нод с лучшим пингом (несколько за ротацию, свежие замеры берёт готовыми) и берёт первую, что дотягивает до неё; если не дотянул никто, берёт самую быструю из измеренных. 0 = скорость не проверять.',
               )} />
@@ -286,7 +350,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
             'Свяжи круг с подпиской — и каждое её обновление поддерживает состав в актуальном виде: ноды, которые панель ещё отдаёт, добавляются (в т.ч. вернувшаяся под новым адресом), исчезнувшие убираются. Ноды, выбранные вручную (или из другой подписки), всегда сохраняются. Без связи состав ведёшь сам.',
           )} />
         </label>
-        <ChoiceFilter items={subs} text={sub => sub.name} label={t('Find a subscription', 'Поиск по подпискам')}>
+        <ChoiceFilter items={subs} text={sub => `${sub.name} @${sub.name} #${sub.id}`} label={t('Find a subscription', 'Поиск по подпискам')}>
           {visible => (
             <div className="rounded-sm bg-gray-800 border border-gray-700 max-h-32 overflow-y-auto divide-y divide-gray-700/50">
               {subs.length === 0 ? (
@@ -345,6 +409,43 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
               <CountrySelect value="" onChange={addCountry} />
             </div>
           </div>
+          <div className="mt-4">
+            <label htmlFor="circle-excluded-names" className="block text-xs font-medium text-gray-400 mb-1">
+              {t('Exclude by name', 'Исключить по имени')}
+            </label>
+            <input
+              id="circle-excluded-names"
+              type="text"
+              value={nameFilter}
+              placeholder="MOBILE, VIDEO-CDN, BRIDGE"
+              aria-describedby="circle-name-hint"
+              aria-invalid={invalidParts}
+              onChange={e => setNameFilter(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}
+              className="w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
+            />
+            <p id="circle-name-hint" className="mt-1 text-xs text-gray-400">
+              {t(
+                'Separate parts of a name with commas. MOBILE also matches mobile-2. The rule stays in effect when a subscription changes node IDs.',
+                'Введите части названий через запятую. MOBILE исключит и mobile-2. Правило сохранится, даже если подписка сменит ID нод.',
+              )}
+            </p>
+            {invalidParts && (
+              <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+                {t('Use up to 32 entries of 80 characters each.', 'Можно указать до 32 фрагментов по 80 символов.')}
+              </p>
+            )}
+            {nameParts.length > 0 && (
+              <details className="mt-2 text-xs text-gray-400">
+                <summary className="cursor-pointer text-brand-700 dark:text-brand-300">
+                  {t(`Excluded by name: ${matchedNames.length}`, `Исключено по имени: ${matchedNames.length}`)}
+                </summary>
+                <ul className="mt-1 max-h-28 overflow-y-auto space-y-0.5">
+                  {matchedNames.map((name, i) => <li className="break-words" key={i}>{name}</li>)}
+                </ul>
+              </details>
+            )}
+          </div>
           {excludedIds.length > 0 && (
             <p className="mt-1.5 text-[11px] text-gray-500">
               {t(
@@ -362,7 +463,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
       <div>
         <div className="flex items-center justify-between mb-1">
           <label className="flex items-center gap-1 text-xs font-medium text-gray-400">
-            Nodes <span className="text-gray-600 font-normal">({selectedIds.size} selected)</span>
+            {t('Nodes', 'Ноды')} <span className="text-gray-500 font-normal">({t(`${memberIds.length} selected`, `выбрано: ${memberIds.length}`)})</span>
             <InfoTip position="bottom" className="ml-0.5" text={t(
               'Select at least 2 nodes for rotation. The circle will rotate through these nodes in the order they appear (sequential mode) or randomly.',
               'Выберите минимум 2 ноды для ротации. Круг будет проходить по нодам в указанном порядке (sequential) или случайно (random).',
@@ -371,13 +472,13 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
           {/* Select-all toggle button. Shown only when there's something
               to select; switches label between "Select all" / "Clear" so
               one button drives both directions. */}
-          {nodeOptions.length > 0 && (
+          {visibleNodeOptions.length > 0 && (
             <button
               type="button"
               onClick={toggleAll}
               className="text-xs text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
             >
-              {allSelected
+              {terms.length ? (allSelected ? t('Clear shown', 'Снять видимые') : t('Select shown', 'Выбрать видимые')) : allSelected
                 ? t('Clear', 'Снять все')
                 : t('Select all', 'Выбрать все')}
             </button>
@@ -385,9 +486,19 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
         </div>
         <div className="rounded-sm bg-gray-800 border border-gray-700">
           <input
+            type="search"
             value={nodeQuery}
             onChange={(e) => setNodeQuery(e.target.value)}
-            placeholder={t('Filter nodes…', 'Фильтр нод…')}
+            onKeyDown={e => {
+              if (e.key === 'Enter') e.preventDefault()
+              if (e.key === 'Escape' && nodeQuery) {
+                e.preventDefault()
+                e.stopPropagation()
+                setNodeQuery('')
+              }
+            }}
+            aria-label={t('Search nodes and subscriptions', 'Поиск по нодам и подпискам')}
+            placeholder={t('Node, subscription, @tag or #ID', 'Нода, подписка, @тег или #ID')}
             className="w-full bg-transparent border-b border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:outline-hidden"
           />
           <div className="max-h-48 overflow-y-auto divide-y divide-gray-700/50">
@@ -411,9 +522,9 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
                   onChange={() => toggleNode(node.id)}
                   className="rounded-sm border-gray-600 bg-gray-700 text-brand-500"
                 />
-                <span className="text-sm text-gray-200">{node.name}</span>
+                <span className="min-w-0 break-words text-sm text-gray-200">{node.name}</span>
                 {node.subscription_id != null && (
-                  <span className="ml-auto rounded-sm border border-brand-800/50 bg-brand-900/30 text-brand-300 px-1.5 py-0.5 text-[10px] truncate max-w-[40%]">
+                  <span title={subNames.get(node.subscription_id)} className="ml-auto shrink-0 rounded-sm border border-brand-200 bg-brand-50 text-brand-700 dark:border-brand-800/50 dark:bg-brand-900/30 dark:text-brand-300 px-1.5 py-0.5 text-[10px] truncate max-w-[40%]">
                     {subNames.get(node.subscription_id) ?? `sub #${node.subscription_id}`}
                   </span>
                 )}
@@ -446,7 +557,7 @@ function CircleModal({ initial, nodeOptions, onSave, onCancel, loading }: ModalP
         </button>
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || invalidParts || (mode === 'speed' && !linked)}
           className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
         >
           {loading ? t('Saving…', 'Сохранение…') : t('Save Circle', 'Сохранить круг')}
@@ -471,6 +582,7 @@ export function NodeCircles() {
   })
   const { data: nodes = [] } = useNodes()
   // Names for the "synced from <subscription>" badge on each circle card.
+  const { data: settings } = useSystemSettings()
   const { data: subsForBadge = [] } = useQuery({
     queryKey: ['subscriptions'],
     queryFn: () => subsApi.list(),
@@ -507,7 +619,7 @@ export function NodeCircles() {
     },
   })
 
-  const nodeOptions = nodes.map((n) => ({ id: n.id, name: n.name, subscription_id: n.subscription_id }))
+  const nodeOptions = nodes.map(({ id, name, subscription_id, country }) => ({ id, name, subscription_id, country }))
   // Ids that still resolve to a real node — used to flag circles that a
   // subscription refresh may have shrunk (dead ids pruned, or a moved node
   // that came back as a new id and wasn't auto-re-added).
@@ -573,10 +685,10 @@ export function NodeCircles() {
                     MODE_COLORS[circle.mode] ?? 'bg-gray-700 text-gray-300',
                   )}
                 >
-                  {MODE_LABELS[circle.mode] ?? circle.mode}
+                  {circle.mode === 'speed' ? t('Top by speed', 'Топ по скорости') : MODE_LABELS[circle.mode] ?? circle.mode}
                 </span>
 
-                <span className="flex-1 text-sm text-gray-200 font-medium">{circle.name}</span>
+                <span className="min-w-0 flex-1 break-words text-sm text-gray-200 font-medium">{circle.name}</span>
 
                 <span className="text-xs text-gray-500 font-mono">
                   {circle.node_ids.length} node{circle.node_ids.length !== 1 ? 's' : ''}
@@ -609,6 +721,12 @@ export function NodeCircles() {
                   </span>
                 )}
 
+                {!!circle.excluded_name_parts?.length && (
+                  <span className="max-w-full truncate rounded-sm border border-gray-700 bg-gray-800/60 text-gray-300 px-1.5 py-0.5 text-[11px]"
+                    title={circle.excluded_name_parts.join(', ')}>
+                    {t('Exclude by name', 'Исключить по имени')} · {circle.excluded_name_parts.join(', ')}
+                  </span>
+                )}
                 {(circle.excluded_node_ids?.length ?? 0) > 0 && (
                   <span
                     className="inline-flex items-center gap-1 rounded-sm border border-gray-700 bg-gray-800/60 text-gray-300 px-1.5 py-0.5 text-[11px]"
@@ -666,6 +784,7 @@ export function NodeCircles() {
                   </button>
                   <button
                     onClick={() => { setEditCircle(circle); setModal('edit') }}
+                    aria-label={t(`Edit ${circle.name}`, `Изменить ${circle.name}`)}
                     className="rounded-sm p-1.5 text-gray-500 hover:text-gray-200 hover:bg-gray-800 transition-colors"
                   >
                     <Pencil className="h-4 w-4" />
@@ -688,7 +807,7 @@ export function NodeCircles() {
               </div>
 
               {/* Current node + last rotated */}
-              <div className="mt-2 flex items-center gap-4 text-xs text-gray-500">
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
                 {circle.current_node_name && (
                   <span>
                     Active: <span className="text-brand-400 font-medium">{circle.current_node_name}</span>
@@ -706,6 +825,52 @@ export function NodeCircles() {
                   </span>
                 )}
               </div>
+
+              {circle.mode === 'speed' && (
+                <section aria-label={t('Standby order', 'Порядок резерва')} className="mt-3 rounded-lg border border-gray-700/70 bg-gray-950/40 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-medium text-gray-200">{t('Standby order', 'Порядок резерва')}</h3>
+                    <span className="text-xs text-gray-400">{t('Average speed · last 24 h', 'Средняя скорость · за сутки')}</span>
+                  </div>
+                  {!!circle.speed_top?.length ? (
+                    <ol className="mt-2 space-y-1">
+                      {circle.speed_top.map(([id, speed], i) => (
+                        <li key={id} className="flex items-center gap-2 text-xs">
+                          <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-brand-50 font-mono text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">{i + 1}</span>
+                          <span className="min-w-0 flex-1 truncate text-gray-300">{nodes.find(n => n.id === id)?.name ?? `#${id}`}</span>
+                          <span className="shrink-0 tabular-nums text-gray-400">{speed == null ? t('No recent test', 'Нет замера') : `${speed} ${t('Mbps', 'Мбит/с')}`}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p className="mt-2 text-xs text-gray-400">{t('No eligible standby nodes right now.', 'Сейчас нет подходящих резервных нод.')}</p>}
+                  {circle.enabled && settings && (
+                    <p className={clsx('mt-2 text-xs leading-relaxed', !settings.failover_enabled || settings.circle_http_probe === false
+                      ? 'text-amber-700 dark:text-amber-300' : 'text-gray-400')}>
+                      {settings.circle_http_probe === false
+                        ? t('Switching paused. Enable the circle internet check in Settings.', 'Переключение приостановлено. Включите проверку интернета для кругов в Настройках.')
+                        : settings.failover_enabled
+                          ? t('After repeated failures, PiTun tries these nodes in order. Failed nodes rest for 5 minutes.', 'При повторных сбоях PiTun проверит ноды по очереди. Ноды, которые не прошли проверку, пропускаются на 5 минут.')
+                          : t('Automatic failover is off. Only scheduled and manual rotations are active.', 'Автопереключение при сбое выключено. Работает только плановая и ручная смена ноды.')}
+                    </p>
+                  )}
+                  {circle.enabled && settings?.failover_enabled && settings.circle_http_probe !== false && (
+                    <details className="mt-2 text-xs leading-relaxed text-gray-400">
+                      <summary className="w-fit cursor-pointer text-brand-400">
+                        {t('How does PiTun detect a failing connection?', 'Как PiTun замечает сбои связи?')}
+                      </summary>
+                      <p className="mt-1">{t(
+                        'By default, three failed checks in a row trigger a search for a working backup. PiTun does not wait for the next scheduled rotation.',
+                        'По умолчанию после трёх неудачных проверок подряд PiTun начинает искать рабочую замену, не дожидаясь плановой ротации.',
+                      )}</p>
+                      <p className="mt-1">{['none', 'error'].includes(settings.log_level)
+                        ? t('For faster detection, set the Xray log level to warning, info or debug in Settings. Regular checks still run.',
+                          'Сейчас работают обычные проверки. Для ускоренной проверки выберите в Настройках уровень логов Xray warning, info или debug.')
+                        : t('If 6 TCP connections through the active node fail across at least 3 destinations in 15 seconds, PiTun checks two sites. It looks for a backup if at least 3 of 4 requests fail.',
+                          'Если за 15 секунд через активную ноду не удастся установить 6 TCP-соединений хотя бы с 3 разными адресами, PiTun проверит два сайта. Поиск резерва начнётся, если не пройдут хотя бы 3 из 4 запросов.')}</p>
+                    </details>
+                  )}
+                </section>
+              )}
 
               {/* Node chips */}
               {circle.node_ids.length > 0 && (
@@ -775,6 +940,10 @@ function FailoverToggle() {
   const update = useUpdateSettings()
   const { data: nodes = [] } = useNodes()
   const [fallbackQuery, setFallbackQuery] = useState('')
+  const fallbackList = React.useRef<HTMLDivElement>(null)
+  const subNames = useSubscriptionNames()
+  const fallbackTerms = fallbackQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const fallbackNodes = fallbackTerms.length ? nodes.filter(n => matchesNode(n, fallbackTerms, subNames)) : nodes
   const enabled = !!settings?.failover_enabled
   // failover_node_ids may come back as `number[]`, an empty list, or
   // (when the setting was never set) undefined. Normalise to `Set<number>`
@@ -816,23 +985,23 @@ function FailoverToggle() {
         <div className="flex-1">
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-medium text-gray-200">
-              {t('Auto-failover on health check fail', 'Авто-failover при падении health check')}
+              {t('Automatic failover', 'Автопереключение при сбое')}
             </span>
             <InfoTip position="bottom" text={t(
-              'When an active node fails its health checks repeatedly, automatically switch to a working sibling. Two-tier strategy: (1) if the failed node is in an enabled NodeCircle, rotate within the circle (pre-ping each candidate, pick first alive). (2) Otherwise (or if the circle has no live siblings), fall back to the manually-picked list below.',
-              'Когда активная нода стабильно проваливает health check, автоматически переключаемся на живую соседнюю. Двухтурная стратегия: (1) если упавшая нода в круге — recovery через круг (pre-ping каждого кандидата). (2) Иначе (или если в круге все мертвы) — список ниже.',
+              'Applies to the whole device. Top by speed requires successful web traffic and stays in the circle. Other modes can use the manual list.',
+              'Действует на всю коробку. «Топ по скорости» проверяет доступ в интернет и остаётся внутри круга. В других режимах доступен ручной список резерва.',
             )} />
           </div>
           <p className="mt-1 text-xs text-gray-500 leading-relaxed">
             {enabled ? (
               t(
-                'Active. When the active node fails, PiTun rotates within its NodeCircle (if any) or falls back to the list below.',
-                'Включено. При падении активной ноды PiTun ротирует в её NodeCircle (если есть) или к списку ниже.',
+                'For Top by speed, leave the fallback list empty. PiTun checks the backups shown on the circle card and stays within the linked subscriptions.',
+                'Для «Топа по скорости» оставьте список Fallback пустым. PiTun сам проверит ноды из «Порядка резерва» в карточке круга и останется в рамках его подписок.',
               )
             ) : (
               t(
-                'Disabled. Failed nodes stay active until you switch manually.',
-                'Выключено. Упавшие ноды остаются активными до ручного переключения.',
+                'A failed node stays active until a manual or scheduled switch.',
+                'При обрыве связи нода останется активной до ручного или планового переключения.',
               )
             )}
           </p>
@@ -844,13 +1013,13 @@ function FailoverToggle() {
           Hidden when toggle is off to reduce visual noise. */}
       {enabled && (
         <div className="border-t border-gray-800 pt-3">
-          <div className="flex items-center gap-1.5 mb-2">
+          <div className="flex flex-wrap items-center gap-1.5 mb-2">
             <span className="text-xs font-medium text-gray-400 uppercase tracking-wider">
-              {t('Fallback nodes', 'Fallback-ноды')}
+              {t('Fallback nodes (optional)', 'Fallback-ноды (необязательно)')}
             </span>
             <InfoTip position="bottom" text={t(
-              'Used only when the failed node is NOT in any enabled NodeCircle (or the circle has no live siblings). PiTun probes these in order; the first alive one becomes active. Leave empty if you only use circles.',
-              'Используются когда упавшая нода НЕ в круге (или в круге все мертвы). PiTun пробит их по порядку; первая живая становится активной. Можно оставить пустым если используешь только круги.',
+              'PiTun tries these nodes if the active node has no enabled circle or its circle runs out of candidates. Top by speed never uses this list.',
+              'PiTun проверит эти ноды по очереди, если активная нода вне включённого круга или в круге не осталось рабочих нод. Режим «Топ по скорости» этот список не использует.',
             )} />
             <span className="ml-auto text-[11px] text-gray-600">
               {fallbackIds.size} {t('selected', 'выбрано')}
@@ -863,36 +1032,47 @@ function FailoverToggle() {
           ) : (
             <div>
               <input
+                type="search"
+                aria-label={t('Search fallback nodes', 'Поиск резервных нод')}
                 value={fallbackQuery}
-                onChange={(e) => setFallbackQuery(e.target.value)}
-                placeholder={t('Filter nodes…', 'Фильтр нод…')}
+                onChange={e => {
+                  setFallbackQuery(e.target.value)
+                  if (fallbackList.current) fallbackList.current.scrollTop = 0
+                }}
+                placeholder={t('Node, subscription, @tag or #ID', 'Нода, подписка, @тег или #ID')}
                 className="w-full mb-2 rounded-lg bg-gray-900 border border-gray-800 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
               />
-              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
-              {nodes
-                .filter((n) => {
-                  const q = fallbackQuery.trim().toLowerCase()
-                  return !q || n.name.toLowerCase().includes(q)
-                })
-                .map((n) => {
-                const selected = fallbackIds.has(n.id)
-                return (
-                  <button
-                    key={n.id}
-                    onClick={() => toggleNode(n.id)}
-                    disabled={update.isPending}
-                    className={clsx(
-                      'rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50',
-                      selected
-                        ? 'bg-brand-50 dark:bg-brand-600/30 border border-brand-400/60 text-brand-700 dark:text-brand-200'
-                        : 'bg-gray-800 border border-gray-700 text-gray-400 hover:bg-gray-700 hover:text-gray-300',
-                    )}
-                    title={`${n.protocol} · ${n.address}:${n.port}`}
-                  >
-                    {n.name}
-                  </button>
-                )
-              })}
+              {/* Three rows of h-7 buttons with two gap-y-2 gaps. Search stays above the scroll area. */}
+              <div
+                ref={fallbackList}
+                role="group"
+                aria-label={t('Fallback nodes', 'Резервные ноды')}
+                className="flex flex-wrap content-start gap-x-1.5 gap-y-2 max-h-25 overflow-y-auto overscroll-contain pr-1"
+              >
+                {fallbackNodes.length === 0 && (
+                  <p className="text-xs text-gray-500">{t('No nodes match', 'Ноды не найдены')}</p>
+                )}
+                {fallbackNodes.map(n => {
+                  const selected = fallbackIds.has(n.id)
+                  return (
+                    <button
+                      type="button"
+                      key={n.id}
+                      aria-pressed={selected}
+                      onClick={() => toggleNode(n.id)}
+                      disabled={update.isPending}
+                      className={clsx(
+                        'h-7 max-w-full truncate rounded-full px-2.5 text-xs font-medium transition-colors disabled:opacity-50 focus-visible:outline-offset-[-2px]',
+                        selected
+                          ? 'bg-brand-50 dark:bg-brand-600/30 border border-brand-400/60 text-brand-700 dark:text-brand-200'
+                          : 'bg-gray-800 border border-gray-700 text-gray-400 hover:bg-gray-700 hover:text-gray-300',
+                      )}
+                      title={`${n.name} · ${n.protocol} · ${n.address}:${n.port}`}
+                    >
+                      {n.name}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           )}

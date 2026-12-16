@@ -331,8 +331,14 @@ export const SECTIONS: SectionDef[] = [
     title: { en: 'Additional SOCKS5 endpoints', ru: 'Дополнительные порты SOCKS5' },
     keywords: 'proxy endpoints dashboard порт прокси балансировщик',
     content: {
-      en: <P>Open Proxy Endpoints on the dashboard for an application that needs its own route. Add a listener, choose a node or balancer, check the port and select global or routing-set mode. Enter the box LAN address and this port in the application. Up to nine additional listeners run independently. Keep them private to the LAN.</P>,
-      ru: <P>Если приложению нужен отдельный маршрут, откройте блок прокси на главной странице. Добавьте порт, выберите ноду или балансировщик, проверьте номер порта и выберите глобальный режим или набор правил. Укажите в приложении LAN-адрес коробки и этот порт. Поддерживается до девяти дополнительных независимых портов. Ограничьте доступ локальной сетью.</P>,
+      en: <>
+        <P>Open Proxy Endpoints on the dashboard for an application that needs its own route. Add a listener, choose a node or balancer, check the port and select global or routing-set mode. Enter the box LAN address and this port in the application. Up to nine additional listeners run independently. Keep them private to the LAN.</P>
+        <P>Expand the TCP indicator on a port card to see errors for the last 15 seconds and the history for up to seven days. The counts include all nodes used by that port, including balancer and routing rules. A port has its own counters even if it uses the same node as another process. Its errors cannot trigger main-route failover or restart other processes. History remains available while the port is stopped. A newly created port starts with an empty history.</P>
+      </>,
+      ru: <>
+        <P>Если приложению нужен отдельный маршрут, откройте блок прокси на главной странице. Добавьте порт, выберите ноду или балансировщик, проверьте номер порта и выберите глобальный режим или набор правил. Укажите в приложении LAN-адрес коробки и этот порт. Поддерживается до девяти дополнительных независимых портов. Ограничьте доступ локальной сетью.</P>
+        <P>Раскройте индикатор TCP в карточке порта. Он показывает ошибки за последние 15 секунд и историю до семи дней по всем нодам, через которые работает этот порт, включая балансировщик и правила маршрутизации. Даже если два процесса используют одну ноду, их счётчики ведутся отдельно. Ошибки порта не вызывают смену основной ноды или перезапуск других процессов. После выключения порта история доступна. При удалении и повторном создании порта отсчёт начинается заново.</P>
+      </>,
     },
   },
   {
@@ -531,7 +537,7 @@ export const SECTIONS: SectionDef[] = [
             <li>xray outbound: <code className="text-gray-200">socks → 127.0.0.1:&lt;port&gt;</code> → naive sidecar → HTTPS to your server</li>
             <li>Sidecar auto-restarts on node edit; sync happens on backend startup</li>
           </Ul>
-          <P><B>Server side:</B> you need a Caddy server with the <code className="text-gray-200">forwardproxy</code> plugin and a real TLS certificate. A helper script <code className="text-gray-200">scripts/setup-naive-server.sh</code> is provided for VPS setup.</P>
+          <P><B>Server setup</B> — Add your VPS under <em>Servers</em>, select <em>Install</em> in its row and choose NaiveProxy. PiTun installs Caddy with the forwardproxy plugin and requests a TLS certificate for your domain.</P>
           <P><B>URI format:</B></P>
           <Code>naive+https://user:pass@example.com:443/?padding=1#MyNaive</Code>
           <P>
@@ -560,7 +566,7 @@ export const SECTIONS: SectionDef[] = [
             <li>xray outbound: <code className="text-gray-200">socks → 127.0.0.1:&lt;port&gt;</code> → naive sidecar → HTTPS до сервера</li>
             <li>Sidecar автоматически перезапускается при редактировании нода; синхронизация — на старте бэкенда</li>
           </Ul>
-          <P><B>На сервере:</B> нужен Caddy с плагином <code className="text-gray-200">forwardproxy</code> и валидным TLS-сертификатом. Скрипт <code className="text-gray-200">scripts/setup-naive-server.sh</code> автоматизирует развёртывание на VPS.</P>
+          <P><B>Настройка сервера.</B> Добавьте VPS в разделе «Серверы», нажмите «Установить» в его строке и выберите NaiveProxy. PiTun установит Caddy с модулем forwardproxy и запросит TLS-сертификат для вашего домена.</P>
           <P><B>Формат URI:</B></P>
           <Code>naive+https://user:pass@example.com:443/?padding=1#MyNaive</Code>
           <P>
@@ -892,23 +898,25 @@ export const SECTIONS: SectionDef[] = [
           <P><B>How it works:</B></P>
           <Ul>
             <li>Create a circle with a list of nodes and a rotation interval</li>
-            <li>PiTun uses xray's gRPC API to add the new outbound and remove the old one</li>
-            <li>Existing connections finish naturally — no disconnects</li>
+            <li>PiTun can select a preloaded node through the Xray balancer. Existing connections can finish on the previous node.</li>
+            <li>Open the circle editor and search by node name, subscription name, <code>@tag</code> or <code>#ID</code>. Bulk selection affects only visible rows.</li>
+            <li>Under <B>Exclude by name</B>, enter <code>MOBILE, VIDEO-CDN, BRIDGE</code> to skip any linked node whose name contains one of these fragments. Matching ignores case and survives ID changes. Clear a fragment and refresh the subscription to bring eligible nodes back. This only affects the current circle.</li>
             <li>If the gRPC API is unavailable, falls back to a full xray restart</li>
           </Ul>
           <P><B>Modes:</B></P>
           <Ul>
             <li><B>Sequential</B> — rotates nodes in order (1 &rarr; 2 &rarr; 3 &rarr; 1 &rarr; ...)</li>
             <li><B>Random</B> — picks a random node from the circle each time</li>
-            <li><B>Best</B> — picks the fastest eligible candidate from real speed data (lowest latency first, then highest measured speed), after applying the quality filters below</li>
+            <li><B>Best</B> tries low-latency nodes first and checks the speed target.</li>
+            <li><B>Top by speed</B> uses only checked members of linked subscriptions. It lists up to five backups in order of average download speed, using measurements from the last 24 hours. An equal speed is settled by lower latency. Older or missing measurements go last. Set up regular tests under Nodes → Auto-checks.</li>
           </Ul>
           <P><B>Interval:</B> set min/max minutes. In sequential mode, rotates every <code className="text-gray-400">interval_min</code> minutes. In random mode, picks a random interval between min and max.</P>
           <P><B>Quality filters (best mode):</B> <code className="text-gray-400">max_latency_ms</code> drops candidates whose RTT is above a ceiling; <code className="text-gray-400">min_speed_mbps</code> drops any whose last speed reading is below a floor (a never-tested node gets the benefit of the doubt). These read the per-node speed history kept fresh by <B>Auto-checks</B> — see the <em>Speed Tests &amp; Node Health</em> section.</P>
           <P><B>Smart-skip:</B> a scheduled rotation won't move off a node that's already healthy and low-latency — no point swapping a good exit for a random one. A manual "rotate now" always rotates regardless.</P>
-          <P><B>Pre-ping with retry:</B> Before switching to a candidate, PiTun probes it via TCP to <code className="text-gray-400">address:port</code> using SO_MARK=0xFF (so the probe bypasses the TPROXY layer). Each candidate gets <B>2 attempts</B> with a short delay between them — this absorbs transient SYN drops without getting stuck on a truly dead node. Disabled or removed nodes are skipped automatically. If every candidate fails after retries, the rotation aborts and the active node stays put.</P>
-          <P><B>Failover &harr; Circle integration:</B> When the active node fails its health checks repeatedly AND it belongs to an enabled circle, the failover handler delegates recovery to the circle by triggering an immediate <code className="text-gray-400">rotate_circle()</code> instead of using the legacy fallback list. If the circle has no live siblings, PiTun falls through to the Tier-2 fallback list configured in the NodeCircles page (Auto-failover toggle).</P>
-          <P><B>Auto-failover toggle (NodeCircles page):</B> Globally enables/disables the failover behavior. When ON you can also pick a <B>fallback nodes list</B> — used only when the failed node is NOT in any circle (or all siblings are dead). Leave the list empty if you only use circles.</P>
-          <P><B>Concurrency safety:</B> Each circle has its own <code className="text-gray-400">asyncio.Lock</code> so the scheduler tick and a manual "rotate now" can never race. A 20-second hard deadline prevents pathological probe times from blocking API responses.</P>
+          <P><B>Top by speed</B> needs the circle internet check in Settings. PiTun skips WireGuard, excluded nodes and countries, nodes reserved by another endpoint and measurements outside the limits. Before switching it opens a separate tunnel and tries two small web requests. One working destination is enough. An open port alone never qualifies.</P>
+          <P>Turn on <B>Automatic failover</B> above the circles to recover between scheduled rotations. By default, three consecutive failed checks on the live tunnel trigger a search. A failed candidate is skipped for five minutes. If none pass, PiTun keeps the current node and tries another batch while the outage continues.</P>
+          <P>The global manual fallback list is available to other modes. Top by speed always stays within the circle's linked subscriptions.</P>
+          <P><B>Faster detection.</B> In Top by speed, a burst of failed TCP connections can trigger an extra check between regular probes. See Health Checks &amp; Failover for thresholds. PiTun runs only one rotation per circle at a time.</P>
           <P><B>Use cases:</B></P>
           <Ul>
             <li>Distribute load across multiple VPN servers</li>
@@ -924,23 +932,25 @@ export const SECTIONS: SectionDef[] = [
           <P><B>Как работает:</B></P>
           <Ul>
             <li>Создайте circle со списком нод и интервалом ротации</li>
-            <li>PiTun использует gRPC API xray для добавления нового outbound и удаления старого</li>
-            <li>Существующие соединения завершаются штатно — без обрывов</li>
+            <li>PiTun выбирает заранее загруженную ноду через балансировщик Xray. Открытые соединения могут завершиться на прежней ноде.</li>
+            <li>В редакторе круга найдите ноды по имени, названию подписки, <code>@тегу</code> или <code>#ID</code>. Массовый выбор действует только на видимые строки.</li>
+            <li>В поле <B>Исключить по имени</B> введите <code>MOBILE, VIDEO-CDN, BRIDGE</code>. В этот круг не попадут ноды привязанных подписок, в названии которых есть хотя бы один фрагмент. Регистр и смена ID не важны. Чтобы вернуть ноды, удалите фрагмент, сохраните круг и обновите подписку.</li>
             <li>Если gRPC API недоступен, происходит полный перезапуск xray</li>
           </Ul>
           <P><B>Режимы:</B></P>
           <Ul>
             <li><B>Sequential</B> — ротация по порядку (1 &rarr; 2 &rarr; 3 &rarr; 1 &rarr; ...)</li>
             <li><B>Random</B> — случайный выбор ноды из круга каждый раз</li>
-            <li><B>Best</B> — выбирает самого быстрого подходящего кандидата по реальным данным скорости (сначала минимальный пинг, затем максимальная измеренная скорость), после применения фильтров качества ниже</li>
+            <li><B>Best</B> сначала проверяет ноды с низким пингом и учитывает целевую скорость.</li>
+            <li><B>Топ по скорости</B> берёт только отмеченные ноды привязанных подписок. В резерве видно до пяти кандидатов, отсортированных по средней скорости скачивания за последний замер не старше суток. При равной скорости выигрывает меньший пинг. Ноды без свежего замера идут в конце. Настройте регулярные замеры в Nodes → Автопроверки.</li>
           </Ul>
           <P><B>Интервал:</B> задайте мин/макс минуты. В sequential режиме ротация каждые <code className="text-gray-400">interval_min</code> минут. В random режиме — случайный интервал между min и max.</P>
           <P><B>Фильтры качества (режим best):</B> <code className="text-gray-400">max_latency_ms</code> отсекает кандидатов с RTT выше потолка; <code className="text-gray-400">min_speed_mbps</code> отсекает тех, чей последний замер скорости ниже порога (не тестированная нода получает презумпцию невиновности). Они читают историю скорости по нодам, которую держат свежей <B>Авто-проверки</B> — см. раздел <em>Speed-тесты и здоровье нод</em>.</P>
           <P><B>Smart-skip:</B> плановая ротация не уйдёт со здоровой ноды с низким пингом — нет смысла менять хороший выход на случайный. Ручная «rotate now» крутит всегда.</P>
-          <P><B>Pre-ping с повтором:</B> Перед переключением на кандидата PiTun проверяет TCP-доступность <code className="text-gray-400">address:port</code> с SO_MARK=0xFF (зонд минует TPROXY). На каждого кандидата даётся <B>2 попытки</B> с короткой паузой — это нивелирует случайные пропуски SYN, но не позволит зависнуть на реально мёртвой ноде. Отключённые или удалённые ноды пропускаются. Если все кандидаты падают — ротация отменяется, активная нода остаётся прежней.</P>
-          <P><B>Связь Failover &harr; Circle:</B> Когда активная нода стабильно падает по health check И она входит в активный circle, обработчик failover делегирует восстановление кругу — запускается немедленный <code className="text-gray-400">rotate_circle()</code> вместо старого списка fallback. Если в круге нет живых соседей, PiTun переходит к Tier-2 fallback-списку со страницы NodeCircles (тогл Auto-failover).</P>
-          <P><B>Тогл Auto-failover (страница NodeCircles):</B> Глобально включает/выключает поведение failover. При включении можно выбрать <B>список fallback-нод</B> — используется только когда упавшая нода НЕ входит ни в один круг (или все соседи мертвы). Если используете только круги — оставьте список пустым.</P>
-          <P><B>Безопасность параллелизма:</B> У каждого круга свой <code className="text-gray-400">asyncio.Lock</code>, чтобы тик планировщика и ручной "rotate now" не пересекались. Жёсткий дедлайн 20с защищает от зависших проверок.</P>
+          <P>Для режима <B>«Топ по скорости»</B> включите проверку интернета для кругов в Настройках. PiTun пропустит WireGuard, исключённые страны и ноды, ноды других точек входа и результаты вне заданных лимитов. Перед переключением коробка откроет отдельный туннель и проверит доступ в интернет по двум адресам. Достаточно одного успешного ответа. Открытого порта для перехода недостаточно.</P>
+          <P>Чтобы восстанавливать связь между плановыми ротациями, включите <B>«Автопереключение при сбое»</B> над списком кругов. По умолчанию поиск замены начинается после трёх последовательных неудачных проверок рабочего туннеля. Если кандидат не ответил, PiTun пропустит его на пять минут. Если весь резерв недоступен, останется текущая нода. При продолжающемся сбое PiTun проверит следующую группу кандидатов.</P>
+          <P>Режим «Топ по скорости» остаётся внутри привязанных подписок круга. В остальных режимах можно использовать общий список резервных нод.</P>
+          <P><B>Ускоренная проверка.</B> В режиме «Топ по скорости» серия ошибок TCP может запустить внеочередную проверку. Пороги описаны в разделе «Health Checks и Failover». PiTun выполняет только одну ротацию круга за раз.</P>
           <P><B>Случаи использования:</B></P>
           <Ul>
             <li>Распределение нагрузки между VPN-серверами</li>
@@ -1295,8 +1305,7 @@ export const SECTIONS: SectionDef[] = [
             <li><B>Provider metadata</B> — optional notes (provider, region, plan) just for human bookkeeping</li>
             <li><B>Tags</B> — free-form labels for filtering</li>
           </Ul>
-          <P><B>Deployments tab:</B> shows which protocols are currently set up on a server (e.g. VLESS+Reality on :443, NaiveProxy on :443, Hysteria2 on :8443). PiTun keeps these deployment records so you can re-issue clients without remembering which port belongs to what.</P>
-          <P><B>Manual scripts:</B> a server row can launch helper scripts (provision Caddy + naive, install xray, harden SSH, etc.) over its SSH connection. This is opt-in — nothing runs automatically.</P>
+          <P>After adding the server, check SSH connectivity and select <B>Install</B> in its row. Choose NaiveProxy, WireGuard or x-ui. Installation starts only when you select <B>Run install</B>. You can also save a NaiveProxy or WireGuard plan for later.</P>
           <P><B>JSON Export/Import:</B> Servers page has dedicated Export/Import JSON buttons. The bundle envelope is <code className="text-gray-400">{`{kind: "pitun-servers-export", version: 1, ...}`}</code>. Export defaults to <em>without secrets</em> (passwords and SSH key contents redacted); a checkbox lets you include them when migrating between trusted hosts. Dedup on import is keyed on <code className="text-gray-400">(name, host, port)</code>.</P>
         </>
       ),
@@ -1309,8 +1318,7 @@ export const SECTIONS: SectionDef[] = [
             <li><B>Метаданные провайдера</B> — опционально: провайдер, регион, план — чисто для человека</li>
             <li><B>Теги</B> — произвольные метки для фильтрации</li>
           </Ul>
-          <P><B>Вкладка Deployments:</B> показывает, какие протоколы сейчас развернуты на сервере (напр. VLESS+Reality на :443, NaiveProxy на :443, Hysteria2 на :8443). Чтобы не помнить, какой порт чему принадлежит — PiTun хранит эти записи и помогает переиздавать конфиги клиентов.</P>
-          <P><B>Manual scripts:</B> со строкой сервера можно запускать вспомогательные скрипты (поднять Caddy+naive, поставить xray, харднить SSH и т.п.) по его SSH-подключению. Только вручную — ничего не запускается само.</P>
+          <P>После добавления сервера проверьте SSH и нажмите <B>«Установить»</B> в его строке. Выберите NaiveProxy, WireGuard или x-ui. Установка начнётся только после нажатия <B>«Запустить установку»</B>. Настройки NaiveProxy и WireGuard можно сохранить в виде плана на будущее.</P>
           <P><B>JSON Export/Import:</B> на странице Servers есть отдельные кнопки Export/Import JSON. Конверт пакета — <code className="text-gray-400">{`{kind: "pitun-servers-export", version: 1, ...}`}</code>. Экспорт по умолчанию <em>без секретов</em> (пароли и содержимое ключей редактируются); чекбокс позволяет включить их для переноса между доверенными хостами. Дедуп при импорте по <code className="text-gray-400">(name, host, port)</code>.</P>
         </>
       ),
@@ -1321,34 +1329,22 @@ export const SECTIONS: SectionDef[] = [
   {
     id: 'install-on-server',
     title: {
-      en: 'Installing a proxy node on a Server',
-      ru: 'Установка прокси на Server',
+      en: 'Installing services on a VPS',
+      ru: 'Установка сервисов на VPS',
     },
     content: {
       en: (
         <>
-          <P>
-            Since <B>v1.3.0-beta.1</B>, PiTun can run an install script on a registered{' '}
-            <B>Server</B> over SSH and automatically create a Node from the
-            resulting URI. Supported protocols by beta.8:{' '}
-            <B>NaiveProxy</B> (Caddy+forwardproxy on :443),{' '}
-            <B>WireGuard</B> (multi-client; manage from the Servers tab),{' '}
-            <B>x-ui</B> (full 3x-ui / x-ui-pro panel, manages many VLESS / Trojan / SOCKS
-            inbounds — see <em>X-ui Panels</em> + <em>Proxy Chains</em> sections).
-          </P>
-
-          <P><B>Prerequisites:</B></P>
+          <P>Add your VPS under <B>Servers</B> and enter its SSH connection details. Check SSH connectivity, then click <B>Install</B> in the server row. If the server is marked offline, fix the connection and repeat the check.</P>
           <Ul>
-            <li>The Server is registered on the <em>Servers</em> page (host, port, user, password OR private key)</li>
-            <li>The SSH probe (Activity icon) succeeded at least once — auto-deploy is disabled for offline servers</li>
-            <li>For <em>naive</em>: a domain whose <code className="text-gray-400">A</code> record points at the VPS, plus an email address (Let's Encrypt registration)</li>
-            <li>The VPS is a fresh Debian 11+ / Ubuntu 22+ box with port 80 + 443 reachable from the Internet</li>
+            <li><B>NaiveProxy</B> sets up an HTTPS proxy. Point a domain at the VPS and allow inbound TCP ports 80 and 443 for certificate issuance and HTTPS.</li>
+            <li><B>WireGuard</B> creates a VPN tunnel. Allow the chosen UDP port. You can add clients, download their configuration files and export them to Nodes.</li>
+            <li><B>x-ui</B> installs an Xray management panel. Open the X-ui page to configure connections and export clients to Nodes.</li>
           </Ul>
-
-          <P><B>Flow (per click on the Rocket button on a Server row):</B></P>
+          <P><B>Example using NaiveProxy</B></P>
           <Ul>
-            <li>Modal opens — fill in <code className="text-gray-400">domain</code> / <code className="text-gray-400">email</code> (auto-prefilled if you already saved a deployment plan via "Configure & download"); username defaults to <code className="text-gray-400">pitun</code>; leave password blank to have the VPS auto-generate one</li>
-            <li>Click <B>Run install</B> → PiTun POSTs to <code className="text-gray-400">/api/servers/{'{id}'}/deploy</code>, which spawns a background <B>Job</B> and returns <code className="text-gray-400">202 + job_id</code> immediately</li>
+            <li>Enter the domain and email. Leave the password blank to generate one. <B>Save plan</B> stores the settings in PiTun without running the installer.</li>
+            <li>Choose <B>Run install</B> to start the background job on the VPS over SSH.</li>
             <li>The modal switches to a live log panel — every stdout/stderr line from the remote script streams in via WebSocket, with stderr highlighted red and auto-scroll</li>
             <li>On success: the Caddy + naive_forwardproxy bootstrap finishes, the script prints <code className="text-gray-400">URI=naive+https://...</code>, PiTun parses it and creates a <B>Node</B> automatically. The status banner flips green and a <em>Open Nodes</em> link appears.</li>
             <li>The corresponding <em>ServerDeployment</em> row is upserted with <code className="text-gray-400">status=deployed</code> + <code className="text-gray-400">last_node_id</code> so the badge under the server name shows "Naive deployed · linked to Node #N"</li>
@@ -1388,31 +1384,20 @@ export const SECTIONS: SectionDef[] = [
             </li>
           </Ul>
 
-          <P><B>Manual fallback:</B> the <em>Download .sh</em> button on the same row generates the same install script as a downloadable bash bootstrap — for users who don't want to give PiTun their SSH key, or for bulk provisioning via Ansible / cloud-init. The script prints the same <code className="text-gray-400">URI=</code> line; paste it into <em>Nodes → Import URI</em>.</P>
         </>
       ),
       ru: (
         <>
-          <P>
-            Начиная с <B>v1.3.0-beta.1</B>, PiTun умеет запускать установочный скрипт на зарегистрированном{' '}
-            <B>Server</B> по SSH и автоматически создавать Node из полученного URI. К beta.8 поддерживаются:{' '}
-            <B>NaiveProxy</B> (Caddy+forwardproxy на :443), <B>WireGuard</B> (мульти-клиент; управление с
-            вкладки Servers), <B>x-ui</B> (полная панель 3x-ui / x-ui-pro для управления множеством VLESS /
-            Trojan / SOCKS инбаундов — см. разделы <em>X-ui Panels</em> + <em>Proxy Chains</em>).
-          </P>
-
-          <P><B>Что нужно заранее:</B></P>
+          <P>В разделе <B>«Серверы»</B> добавьте VPS и укажите данные для входа по SSH. Проверьте подключение и нажмите <B>«Установить»</B> в строке сервера. Если сервер отмечен как недоступный, исправьте подключение и повторите проверку.</P>
           <Ul>
-            <li>Сервер добавлен на странице <em>Servers</em> (host, port, user, пароль ИЛИ приватный ключ)</li>
-            <li>SSH-проба (иконка Activity) хотя бы раз была успешной — для offline-серверов авто-деплой задизейблен</li>
-            <li>Для <em>naive</em>: домен с <code className="text-gray-400">A</code>-записью на VPS и email (для регистрации Let's Encrypt)</li>
-            <li>VPS — свежий Debian 11+ / Ubuntu 22+ с открытыми из интернета портами 80 и 443</li>
+            <li><B>NaiveProxy</B> создаёт HTTPS-прокси. Направьте домен на VPS и откройте входящие порты TCP 80 и 443 для выпуска сертификата и работы HTTPS.</li>
+            <li><B>WireGuard</B> создаёт VPN-туннель. Откройте выбранный UDP-порт. После установки можно добавлять клиентов, скачивать их настройки и экспортировать их в «Ноды».</li>
+            <li><B>x-ui</B> устанавливает панель управления Xray. В разделе X-ui можно настроить подключения и экспортировать клиентов в «Ноды».</li>
           </Ul>
-
-          <P><B>Что происходит по клику на Rocket-иконке в строке сервера:</B></P>
+          <P><B>Пример установки NaiveProxy</B></P>
           <Ul>
-            <li>Открывается модалка — заполняешь <code className="text-gray-400">domain</code> / <code className="text-gray-400">email</code> (предзаполнятся, если ты уже сохранял план через «Configure &amp; download»); username по умолчанию <code className="text-gray-400">pitun</code>; пароль можно оставить пустым — VPS сгенерирует сам</li>
-            <li>Жмёшь <B>Run install</B> → фронт POST-ит на <code className="text-gray-400">/api/servers/{'{id}'}/deploy</code>, бэкенд порождает фоновый <B>Job</B> и сразу отвечает <code className="text-gray-400">202 + job_id</code></li>
+            <li>Укажите домен и почту. Для автоматической генерации пароля оставьте поле пустым. Кнопка <B>«Сохранить план»</B> сохранит настройки в PiTun без запуска установки.</li>
+            <li>Нажмите <B>«Запустить установку»</B>. PiTun подключится к VPS по SSH и запустит фоновую задачу.</li>
             <li>Модалка переключается в live-лог: каждая строка stdout/stderr со скрипта приходит по WebSocket, stderr подсвечен красным, автоскролл</li>
             <li>На успехе: bootstrap Caddy + naive_forwardproxy завершается, скрипт печатает <code className="text-gray-400">URI=naive+https://...</code>, PiTun парсит его и создаёт <B>Node</B> автоматически. Status-баннер становится зелёным, появляется ссылка <em>Open Nodes</em>.</li>
             <li>Соответствующая запись <em>ServerDeployment</em> upsert-ится со <code className="text-gray-400">status=deployed</code> + <code className="text-gray-400">last_node_id</code>, поэтому под именем сервера появится бейдж «Naive развернут · привязан к Node #N»</li>
@@ -1452,7 +1437,6 @@ export const SECTIONS: SectionDef[] = [
             </li>
           </Ul>
 
-          <P><B>Ручной fallback:</B> кнопка <em>Download .sh</em> в той же строке генерирует тот же установочный скрипт в виде скачиваемого bash-bootstrap — для тех, кто не хочет давать PiTun SSH-ключ, или для массового provisioning через Ansible / cloud-init. Скрипт печатает ту же строку <code className="text-gray-400">URI=</code>; вставляй её в <em>Nodes → Import URI</em>.</P>
         </>
       ),
     },
@@ -1658,36 +1642,20 @@ export const SECTIONS: SectionDef[] = [
     content: {
       en: (
         <>
-          <P>PiTun performs background TCP health checks on all enabled nodes every 30 seconds.</P>
-          <Ul>
-            <li>Probes connect with SO_MARK=0xFF so they bypass the TPROXY interception layer</li>
-            <li>Nodes are marked online/offline based on TCP connectivity and measured latency</li>
-            <li>Latency is displayed on the Dashboard and Nodes page</li>
-            <li>Health check results feed into the <code className="text-gray-400">leastPing</code> balancer strategy</li>
-          </Ul>
-          <P><B>Two-tier automatic failover:</B> when the active node fails health checks repeatedly, PiTun decides recovery in this order:</P>
-          <Ul>
-            <li><B>Tier 1 — Circle-aware:</B> if the failed node belongs to an <em>enabled</em> NodeCircle, the failover handler delegates to <code className="text-gray-400">circle_scheduler.rotate_circle()</code>. This reuses the circle's pre-ping + retry logic so dead siblings are skipped automatically. Emits a <code className="text-gray-400">failover.via_circle</code> event.</li>
-            <li><B>Tier 2 — Fallback list:</B> if no circle owns the node (or the circle has no live siblings), PiTun probes the <em>fallback nodes</em> list configured on the NodeCircles page in order; the first alive one becomes active.</li>
-          </Ul>
-          <P><B>Master toggle:</B> the <em>Auto-failover</em> switch on the NodeCircles page enables/disables the entire failover machinery.</P>
+          <P>Enable <B>Automatic failover</B> above the list in NodeCircle. In Settings, keep the circle internet check on. By default, PiTun checks the active node every 30 seconds and starts looking for a replacement after three consecutive failures. The separate background scan of all enabled nodes runs every five minutes by default.</P>
+          <P><B>Top by speed</B> also watches for failed TCP connections through the active node. Six failures across at least three destinations in 15 seconds trigger an extra check. PiTun contacts two independent sites through the active tunnel, up to twice each. At least three of four requests must fail to start an early search. A single unreachable website cannot trigger this on its own. Extra checks are limited to one per minute.</P>
+          <P>When a problem is confirmed, PiTun checks up to five eligible backups from the linked subscriptions in order. It switches only after a successful web request. Failed backups are skipped for five minutes. Other modes can also use the manual fallback list.</P>
+          <P>The extra check works with Xray log levels warning, info and debug. At warning, PiTun reads additional messages in memory and filters them before the panel and DNS history. The detector stores no raw addresses. At error or none, the regular checks continue. UDP failures and a slow download alone do not trigger this extra check.</P>
+          <P>On the Dashboard, expand the activity strip below the current node. It shows TCP errors in the last 15 seconds, including in single-node mode. History covers all nodes by default so you can see errors before a switch. Choose the current node or open a card on Nodes to narrow the chart. The orange bars count errors. Select a blue marker for the time, reason and node IDs of a switch. PiTun keeps counts and switches for up to seven days without IP addresses or domains. An empty interval means no observations. The monitor alone does not enable failover.</P>
         </>
       ),
       ru: (
         <>
-          <P>PiTun выполняет фоновые TCP health checks всех включённых нод каждые 30 секунд.</P>
-          <Ul>
-            <li>Зонды соединяются с SO_MARK=0xFF, чтобы обходить TPROXY-слой</li>
-            <li>Ноды помечаются online/offline по TCP-подключению и замеренной задержке</li>
-            <li>Задержка отображается на Dashboard и странице Nodes</li>
-            <li>Результаты проверок используются стратегией <code className="text-gray-400">leastPing</code> балансировщика</li>
-          </Ul>
-          <P><B>Двухуровневый автоматический failover:</B> когда активная нода стабильно падает по health check, PiTun выбирает восстановление в таком порядке:</P>
-          <Ul>
-            <li><B>Tier 1 — Circle-aware:</B> если упавшая нода входит во <em>включённый</em> NodeCircle, failover делегирует восстановление в <code className="text-gray-400">circle_scheduler.rotate_circle()</code>. Это переиспользует pre-ping + retry круга — мёртвые соседи пропускаются автоматически. Записывается событие <code className="text-gray-400">failover.via_circle</code>.</li>
-            <li><B>Tier 2 — Fallback-список:</B> если никакой круг не «владеет» нодой (или в круге нет живых), PiTun по порядку зондирует список <em>fallback nodes</em> со страницы NodeCircles; первая живая становится активной.</li>
-          </Ul>
-          <P><B>Главный тогл:</B> переключатель <em>Auto-failover</em> на странице NodeCircles включает/выключает весь механизм failover.</P>
+          <P>Включите <B>«Автопереключение при сбое»</B> над списком кругов в NodeCircle. В Настройках оставьте включённой проверку интернета для кругов. По умолчанию PiTun проверяет активную ноду каждые 30 секунд и ищет замену после трёх неудач подряд. Отдельная фоновая проверка всех включённых нод по умолчанию проходит каждые пять минут.</P>
+          <P><B>«Топ по скорости»</B> также учитывает ошибки TCP-соединений через активную ноду. Если за 15 секунд произошло хотя бы шесть ошибок по трём разным адресам, PiTun дополнительно проверит два независимых сайта через рабочий туннель. Поиск замены начнётся, если не пройдут хотя бы три из четырёх запросов. Недоступность одного сайта сама по себе не вызовет переключения. Дополнительная проверка запускается не чаще раза в минуту.</P>
+          <P>Когда сбой подтверждён, PiTun по очереди проверит до пяти подходящих нод из привязанных подписок и переключится только после успешного веб-запроса. Неудачных кандидатов PiTun пропустит на пять минут. В остальных режимах можно использовать и ручной список резервных нод.</P>
+          <P>Ускоренная проверка работает при уровне логов Xray warning, info и debug. При warning PiTun разбирает дополнительные сообщения в памяти и отфильтровывает их до вывода в панель и записи истории DNS. Сам анализатор не сохраняет адреса в открытом виде. При error и none продолжат работать обычные проверки. Ошибки UDP и низкая скорость загрузки сами по себе ускоренную проверку не запустят.</P>
+          <P>На главной раскройте полоску под текущей нодой. Она показывает ошибки TCP за последние 15 секунд и работает в том числе для одиночной ноды. История по умолчанию охватывает все ноды, чтобы были видны ошибки до переключения. Для одной ноды включите фильтр или откройте её карточку на странице «Ноды». Оранжевые столбики показывают число ошибок. Нажмите синюю отметку, чтобы увидеть время, причину смены и номера нод. PiTun хранит счётчики и переключения до семи дней без IP-адресов и доменов. Пустой участок означает, что наблюдений нет. Сам монитор не включает автопереключение.</P>
         </>
       ),
     },
