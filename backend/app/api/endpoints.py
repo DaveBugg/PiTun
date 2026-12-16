@@ -292,11 +292,11 @@ async def update_endpoint(
 @router.delete("/{endpoint_id:int}", status_code=204)
 async def delete_endpoint(endpoint_id: int, session: AsyncSession = Depends(get_session)):
     ep = await _get_or_404(endpoint_id, session)
-    await endpoint_manager.stop(endpoint_id)
-    for name in (
-        f"{ep.id}.json", f"{ep.id}.json.prev", f"{ep.id}.tmp.json",
-    ):
-        (endpoint_config_path(endpoint_id).parent / name).unlink(missing_ok=True)
+    saved_id = persisted_id(ep)
+    await endpoint_manager.stop(saved_id)
+    config = endpoint_config_path(saved_id)
+    for path in (config, config.with_suffix(".json.prev"), config.with_suffix(".tmp.json")):
+        path.unlink(missing_ok=True)
     await session.delete(ep)
     await session.commit()
 

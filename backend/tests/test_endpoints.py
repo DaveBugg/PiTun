@@ -153,6 +153,28 @@ def test_toggle_disable_and_delete(client, session, admin_user, auth_headers):
     assert session.get(ProxyEndpoint, ep["id"]) is None
 
 
+def test_delete_removes_only_selected_endpoint_files(client, session, admin_user, auth_headers, tmp_path):
+    first = _create(client, auth_headers, node_id=_node(session, "first").id).json()
+    other = _create(client, auth_headers, name="other", node_id=_node(session, "other").id).json()
+    directory = tmp_path / "endpoints"
+    directory.mkdir()
+    main = tmp_path / "config.json"
+    main.write_text("main")
+    suffixes = (".json", ".json.prev", ".tmp.json")
+    for ep in (first, other):
+        for suffix in suffixes:
+            (directory / f"{ep['id']}{suffix}").write_text(ep["name"])
+
+    with patch("app.core.endpoint_manager.endpoints_dir", return_value=directory):
+        response = client.delete(f"/api/endpoints/{first['id']}", headers=auth_headers)
+
+    assert response.status_code == 204
+    assert main.read_text() == "main"
+    for suffix in suffixes:
+        assert not (directory / f"{first['id']}{suffix}").exists()
+        assert (directory / f"{other['id']}{suffix}").read_text() == "other"
+
+
 def test_update_reassigns_node_and_frees_the_old_one(client, session, admin_user, auth_headers):
     n1, n2, n3 = _node(session, "n1"), _node(session, "n2", port=444), _node(session, "n3", port=445)
     ep = _create(client, auth_headers, node_id=n1.id).json()
