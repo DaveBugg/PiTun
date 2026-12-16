@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 _CONTAINER_LABEL_KEY = "pitun"
 _CONTAINER_LABEL_VAL = "naive"
 _NODE_ID_LABEL = "pitun_node_id"
+_CONFIG_LABEL = "pitun_naive_config"
 
 
 class NaiveManagerError(RuntimeError):
@@ -142,6 +143,8 @@ class NaiveManager:
 
     @classmethod
     def _write_config_sync(cls, node: Node) -> None:
+        if node.id is None:
+            raise NaiveManagerError("Cannot write config for an unsaved node")
         path = cls.config_path(node.id)
         cfg_dir = os.path.dirname(path)
         os.makedirs(cfg_dir, exist_ok=True)
@@ -179,22 +182,70 @@ class NaiveManager:
 
     # ── Container lifecycle (sync helpers) ───────────────────────────────────
 
-    def _remove_container_sync(self, name: str) -> None:
-        import docker
+    def _container_sync(self, name: str) -> Any:
+        from docker import errors
 
-        client = self._get_client()
         try:
-            c = client.containers.get(name)
-        except docker.errors.NotFound:
+            return self._get_client().containers.get(name)
+        except errors.NotFound:
+            return None
+
+    def _remove_container_sync(self, name: str) -> None:
+        from docker import errors
+
+        c = self._container_sync(name)
+        if c is None:
             return
         try:
             c.remove(force=True)
-        except docker.errors.APIError as exc:
+        except errors.APIError as exc:
             raise NaiveManagerError(f"Failed to remove {name}: {exc}") from exc
 
-    def _run_container_sync(self, node: Node) -> None:
-        import docker
+    @staticmethod
+    def _config_generation(path: str) -> str:
+        # A file bind mount keeps the old inode across os.replace(). Track
+        # that generation without putting credentials or their hash in labels.
+        info = os.stat(path)
+        return f"1:{info.st_dev}:{info.st_ino}:{info.st_mtime_ns}"
 
+    def _can_reuse_sync(self, node: Node) -> bool:
+        if node.id is None:
+            return False
+        c = self._container_sync(self.container_name(node.id))
+        if (c is None or c.status != "running"
+                or c.labels.get(_CONTAINER_LABEL_KEY) != _CONTAINER_LABEL_VAL
+                or c.labels.get(_NODE_ID_LABEL) != str(node.id)):
+            return False
+        path = self.config_path(node.id)
+        try:
+            if c.labels.get(_CONFIG_LABEL) != self._config_generation(path):
+                return False
+            with open(path, encoding="utf-8") as f:
+                if json.load(f) != self._build_config(node):
+                    return False
+        except (FileNotFoundError, ValueError):
+            return False
+        return c.attrs["Image"] == self._get_client().images.get(settings.naive_image).id
+
+    def _exited_container_sync(self, node_id: int, container_id: str) -> Any:
+        c = self._container_sync(self.container_name(node_id))
+        if (c is None or c.id != container_id or c.status not in ("exited", "dead")
+                or c.labels.get(_CONTAINER_LABEL_KEY) != _CONTAINER_LABEL_VAL
+                or c.labels.get(_NODE_ID_LABEL) != str(node_id)):
+            return None
+        return c
+
+    async def needs_recovery(self, node_id: int, container_id: str) -> bool:
+        # Wait for any in-flight reconciliation before charging a retry.
+        async with self._lock_for(node_id):
+            failed = await asyncio.to_thread(self._exited_container_sync, node_id, container_id)
+            return failed is not None
+
+    def _run_container_sync(self, node: Node) -> None:
+        from docker import errors, types
+
+        if node.id is None:
+            raise NaiveManagerError("Cannot start a container for an unsaved node")
         client = self._get_client()
         name = self.container_name(node.id)
         cfg_host = self.config_path(node.id)
@@ -223,9 +274,10 @@ class NaiveManager:
                 labels={
                     _CONTAINER_LABEL_KEY: _CONTAINER_LABEL_VAL,
                     _NODE_ID_LABEL: str(node.id),
+                    _CONFIG_LABEL: self._config_generation(cfg_host),
                 },
-                log_config=docker.types.LogConfig(
-                    type=docker.types.LogConfig.types.JSON,
+                log_config=types.LogConfig(
+                    type=types.LogConfig.types.JSON,
                     config={"max-size": "10m", "max-file": "3"},
                 ),
                 # 96 MB. At 64 MB a cold start could `exit=137` (OOM
@@ -246,26 +298,26 @@ class NaiveManager:
                 cap_drop=["ALL"],
                 security_opt=["no-new-privileges"],
             )
-        except docker.errors.ImageNotFound as exc:
+        except errors.ImageNotFound as exc:
             raise NaiveManagerError(
                 f"Image {settings.naive_image} not found — "
                 f"run `docker build -t {settings.naive_image} docker/naive/` first"
             ) from exc
-        except docker.errors.APIError as exc:
+        except errors.APIError as exc:
             raise NaiveManagerError(
                 f"Failed to start {name}: {exc}"
             ) from exc
 
     # ── Public async API ─────────────────────────────────────────────────────
 
-    async def start_node(self, node: Node) -> None:
-        """Create config + start/restart the sidecar container (idempotent).
-
-        Safe to call on an already-running container: it will be recreated
-        with the current config.
-        """
+    async def start_node(
+        self, node: Node, *, reuse: bool = False, failed_container_id: Optional[str] = None,
+    ) -> bool:
+        """Return whether a new container was started. Explicit restarts always replace."""
         if node.protocol != "naive":
-            return
+            return False
+        if node.id is None:
+            raise NaiveManagerError("Save the Naive node before starting it")
         if not node.internal_port:
             raise NaiveManagerError(
                 f"Node {node.id} has no internal_port — call allocate_port first"
@@ -273,13 +325,23 @@ class NaiveManager:
 
         lock = self._lock_for(node.id)
         async with lock:
+            if reuse and await asyncio.to_thread(self._can_reuse_sync, node):
+                return False
+            if failed_container_id is not None:
+                # Another operation (or Docker itself) may have restored the
+                # node during backoff. Remove only the original, stopped ID.
+                failed = await asyncio.to_thread(self._exited_container_sync, node.id, failed_container_id)
+                if failed is None:
+                    return False
+                await asyncio.to_thread(failed.remove, force=False)
             await asyncio.to_thread(self._write_config_sync, node)
             name = self.container_name(node.id)
-            # Remove any existing container (stale config) then re-create
-            await asyncio.to_thread(self._remove_container_sync, name)
+            if failed_container_id is None:
+                await asyncio.to_thread(self._remove_container_sync, name)
             await asyncio.to_thread(self._run_container_sync, node)
             logger.info("Started naive sidecar for node %d (%s) on 127.0.0.1:%d",
                         node.id, node.name, node.internal_port)
+            return True
 
     async def stop_node(self, node_id: int) -> None:
         """Stop + remove sidecar container and delete its config file.
@@ -402,7 +464,7 @@ class NaiveManager:
                 )
                 continue
             try:
-                await self.start_node(node)
+                await self.start_node(node, reuse=True)
             except Exception as exc:
                 logger.warning(
                     "Failed to (re)start sidecar for node %d: %s", node.id, exc

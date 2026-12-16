@@ -24,6 +24,7 @@ import { clsx } from 'clsx'
 import { updateApi } from '@/api/client'
 import { apiErrorText } from '@/lib/apiError'
 import { useT } from '@/hooks/useT'
+import { useSystemStatus } from '@/hooks/useSystem'
 import { useConfirm } from '@/components/ConfirmModal'
 
 const ACTIVE_STATES = ['queued', 'running']
@@ -179,6 +180,22 @@ export function UpdateSection({ revealKey }: { revealKey?: string } = {}) {
   const fresh = Number.isFinite(finishedAt) && Date.now() - finishedAt < DONE_BANNER_MS
   const showDone = !busy && status.data?.state === 'done' && fresh && dismissed !== runKey
   const showFailed = !busy && status.data?.state === 'failed' && dismissed !== runKey
+  // The host agent records a terminal timeout even if the box recovers later.
+  // Layout already polls this query. Only verify the final health step, never
+  // reinterpret an installer failure or trust an older cached response alone.
+  const target = status.data?.to?.replace(/^v/, '')
+  const verifyHealth = showFailed && status.data?.step === 'health' && !!target
+  const live = useSystemStatus({ enabled: verifyHealth, refetchInterval: false, staleTime: 0 })
+  const verifying = verifyHealth && !live.isFetchedAfterMount && live.isFetching
+  const recovered = verifyHealth && !status.isError && live.isFetchedAfterMount && live.isSuccess
+    && live.data?.app_version?.replace(/^v/, '') === target
+    && live.data?.running === true && !live.data.last_xray_validation_error
+  const healthDetails = verifyHealth && status.data?.message && (
+    <details className="mt-1 text-xs">
+      <summary className="cursor-pointer">{t('Original update message', 'Сообщение при обновлении')}</summary>
+      <p className="mt-1 break-words">{status.data.message}</p>
+    </details>
+  )
   const dismiss = () => {
     setDismissed(runKey)
     try { localStorage.setItem(DISMISS_KEY, runKey) } catch { /* private mode */ }
@@ -295,18 +312,48 @@ ${base}` : base,
           </button>
         </div>
       )}
-      {showFailed && (
+      {verifying && (
+        <p role="status" className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {t('Checking the installed version and Xray…', 'Проверяем установленную версию и работу Xray…')}
+        </p>
+      )}
+      {recovered && (
+        <div role="status" className="rounded-lg border border-sky-200 dark:border-sky-800/50 bg-sky-50 dark:bg-sky-950/30 px-3 py-2 text-sm text-sky-900 dark:text-sky-200 flex items-start gap-2">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <p className="font-medium">{t(`PiTun ${target} is installed and Xray is running.`, `Версия PiTun ${target} установлена. Xray работает.`)}</p>
+            <p>{t(
+              'The update check timed out during startup. You do not need to install this version again.',
+              'При обновлении проверка не дождалась запуска служб. Повторно устанавливать эту версию не нужно.',
+            )}</p>
+            {healthDetails}
+          </div>
+          <button type="button" onClick={dismiss} aria-label={t('Dismiss', 'Закрыть')} className="ml-auto shrink-0 rounded p-1 hover:bg-sky-100 dark:hover:bg-sky-900">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {showFailed && !verifying && !recovered && (
         <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-2 text-sm text-red-800 dark:text-red-200 flex items-start gap-2">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            {t('Update failed: ', 'Обновление не удалось: ')}
-            {status.data?.message || t('see the agent log on the box', 'смотрите лог агента на коробке')}
-            {' — '}
-            {t(
-              'the pre-update database snapshot is kept under /opt/pitun/data-backup-pre-*.db.',
-              'снапшот базы, снятый перед обновлением, лежит в /opt/pitun/data-backup-pre-*.db.',
+          <div className="min-w-0 break-words">
+            {verifyHealth ? t(
+              'The post-update check timed out. Check the installed version and Xray status.',
+              'Проверка после обновления не дождалась запуска служб. Проверьте установленную версию и состояние Xray.',
+            ) : <>
+              {t('Update failed: ', 'Обновление не удалось: ')}
+              {status.data?.message || t('see the agent log on the box', 'смотрите лог агента на коробке')}
+            </>}
+            {verifyHealth && live.isSuccess && live.data?.last_xray_validation_error && (
+              <span className="block break-words">{live.data.last_xray_validation_error}</span>
             )}
-          </span>
+            <p>{t(
+              'Check /opt/pitun/data-backup-pre-*.db for a pre-update database backup.',
+              'Резервную копию базы перед обновлением можно проверить в /opt/pitun/data-backup-pre-*.db.',
+            )}</p>
+            {healthDetails}
+          </div>
           <button type="button" onClick={dismiss} aria-label={t('Dismiss', 'Закрыть')} className="ml-auto shrink-0 text-red-700/70 hover:text-red-600 dark:text-red-300/70 dark:hover:text-red-200">
             <X className="h-4 w-4" />
           </button>

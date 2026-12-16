@@ -51,6 +51,91 @@ fi
     return r.stdout.strip() == "DOWNGRADE"
 
 
+class TestGeoDataUpgrade:
+    """Run the actual download and install phases against a disposable filesystem."""
+
+    @staticmethod
+    def run(tmp_path, *, update=True, offline=False, dry_run=False):
+        assert BASH is not None
+        src = INSTALL_SH.read_text(encoding="utf-8")
+        download = src[src.index("download() {"):src.index("# Find the asset URL")]
+        stage = src[src.index('SRC_TARBALL="$STAGING_DIR/'):src.index('info "All downloads complete.')]
+        install = src[src.index("# ── Install GeoIP / GeoSite data"):src.index("# Migration cleanup:")]
+        body = r"""
+set -euo pipefail
+STAGING_DIR=cache
+INSTALL_DIR=app
+ARCH=amd64
+VERSION=v1.0.0
+GITHUB_REPO=example/test
+USE_BUILD=0
+info() { echo "$*"; }
+step() { echo "$*"; }
+error() { echo "$*" >&2; exit 1; }
+run() { if [[ "$DRY_RUN" == 0 ]]; then "$@"; fi; }
+curl() {
+    while [[ "$1" != -o ]]; do shift; done
+    echo "downloaded" > "$2"
+}
+mkdir -p cache
+touch cache/pitun-{src,backend,naive,frontend}.tar.gz
+if [[ -n "$OFFLINE_DIR" ]]; then OFFLINE_DIR="$PWD/offline"; fi
+"""
+        script = "\n".join((body, download, stage, install)).replace("/usr/local/share/xray", "assets")
+        return subprocess.run(
+            [BASH, "-s"], cwd=tmp_path, input=script, capture_output=True,
+            encoding="utf-8", timeout=30, env=dict(os.environ, IS_UPDATE=str(int(update)),
+                OFFLINE_DIR="offline" if offline else "", DRY_RUN=str(int(dry_run))),
+        )
+
+    @pytest.mark.parametrize("source", ["online", "cached", "offline", "db_without_env"])
+    def test_existing_profile_survives_upgrade(self, tmp_path, source):
+        for folder in ("assets", "offline", "cache", "app/data"):
+            (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / "app/data/pitun.db").write_bytes(b"existing")
+        profile = {"geoip.dat": b"custom-ip", "geosite.dat": b"RU-AVAILABLE-ONLY-INSIDE"}
+        for name, content in profile.items():
+            (tmp_path / "assets" / name).write_bytes(content)
+            if source != "online":
+                (tmp_path / ("offline" if source == "offline" else "cache") / name).write_bytes(b"default")
+        result = self.run(tmp_path, offline=source == "offline", update=source != "db_without_env")
+        assert result.returncode == 0, result.stderr
+        assert "Downloading" not in result.stdout
+        for name, content in profile.items():
+            assert (tmp_path / "assets" / name).read_bytes() == content
+
+    @pytest.mark.parametrize("empty", [False, True])
+    def test_incomplete_profile_stops_before_install(self, tmp_path, empty):
+        (tmp_path / "app/data").mkdir(parents=True)
+        (tmp_path / "app/data/pitun.db").write_bytes(b"existing")
+        (tmp_path / "assets").mkdir()
+        (tmp_path / "assets/geoip.dat").write_bytes(b"custom-ip")
+        if empty:
+            (tmp_path / "assets/geosite.dat").touch()
+        result = self.run(tmp_path)
+        assert result.returncode != 0 and "geosite.dat" in result.stderr
+        assert (tmp_path / "assets/geoip.dat").read_bytes() == b"custom-ip"
+        assert not (tmp_path / "cache/geosite.dat").exists()
+
+    @pytest.mark.parametrize("offline,env_only", [(False, False), (True, False), (False, True)])
+    def test_new_install_still_bootstraps_both_files(self, tmp_path, offline, env_only):
+        names = ("geosite.dat", "geoip.dat")
+        if offline:
+            (tmp_path / "offline").mkdir()
+            for name in names:
+                (tmp_path / "offline" / name).write_bytes(b"bundled")
+        result = self.run(tmp_path, update=env_only, offline=offline)
+        assert result.returncode == 0, result.stderr
+        for name in names:
+            expected = b"bundled" if offline else b"downloaded"
+            assert (tmp_path / "assets" / name).read_bytes().strip() == expected
+
+    def test_dry_run_does_not_install_geo_files(self, tmp_path):
+        result = self.run(tmp_path, update=False, dry_run=True)
+        assert result.returncode == 0, result.stderr
+        assert not (tmp_path / "assets").exists()
+
+
 class TestDowngradeDetection:
     def test_beta_to_its_own_release_is_an_upgrade(self):
         """The single most common upgrade there is, and it was refused:

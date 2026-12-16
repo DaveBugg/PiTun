@@ -50,12 +50,12 @@ class TestHandleEvent:
     def _run(self, coro):
         return asyncio.run(coro)
 
-    def _ev(self, node_id, exit_code="1", name="pitun-naive-5"):
+    def _ev(self, node_id, exit_code="1", container_id: str | None = "original"):
         return {
-            "Actor": {"Attributes": {
+            "Actor": {"ID": container_id, "Attributes": {
                 "pitun_node_id": str(node_id) if node_id is not None else None,
                 "exitCode": exit_code,
-                "name": name,
+                "name": f"pitun-naive-{node_id}",
             }},
         }
 
@@ -74,13 +74,51 @@ class TestHandleEvent:
 
     def test_dispatches_restart_for_valid_event(self):
         sup = sup_mod.NaiveSupervisor()
-        with patch.object(sup, "_restart_node", new=AsyncMock()) as m:
+        with patch.object(sup_mod.naive_manager, "needs_recovery", return_value=True), \
+             patch.object(sup, "_restart_node", new=AsyncMock()) as m:
+            self._run(sup._handle_event(self._ev(7, exit_code="137")))
+        m.assert_awaited_once_with(7, "original")
+
+    def test_no_container_id_no_recovery(self):
+        sup = sup_mod.NaiveSupervisor()
+        with patch.object(sup_mod.naive_manager, "needs_recovery") as check:
+            self._run(sup._handle_event(self._ev(7, container_id=None)))
+        check.assert_not_awaited()
+        assert not sup._restart_history
+
+    def test_stale_exit_never_delays_or_spends_budget(self):
+        sup = sup_mod.NaiveSupervisor()
+        with patch.object(sup_mod.naive_manager, "needs_recovery", return_value=False), \
+             patch.object(sup, "_backoff_delay") as delay, \
+             patch.object(sup, "_restart_node") as restart:
+            self._run(sup._handle_event(self._ev(7, exit_code="137")))
+        delay.assert_not_called()
+        restart.assert_not_awaited()
+        assert not sup._restart_history
+
+    def test_replacement_during_backoff_releases_budget(self):
+        sup = sup_mod.NaiveSupervisor()
+        with patch.object(sup_mod.naive_manager, "needs_recovery", return_value=True), \
+             patch.object(sup, "_backoff_delay", return_value=0), \
+             patch.object(sup, "_restart_node", return_value=False) as restart:
             self._run(sup._handle_event(self._ev(7)))
-        m.assert_awaited_once_with(7)
+        restart.assert_awaited_once_with(7, "original")
+        assert not sup._restart_history[7]
+
+    def test_inspect_failure_does_not_break_event_processing(self):
+        sup = sup_mod.NaiveSupervisor()
+        with patch.object(sup_mod.naive_manager, "needs_recovery", side_effect=[RuntimeError(), True]), \
+             patch.object(sup, "_backoff_delay", return_value=0), \
+             patch.object(sup, "_restart_node", return_value=True) as restart:
+            self._run(sup._handle_event(self._ev(7)))
+            self._run(sup._handle_event(self._ev(8)))
+        restart.assert_awaited_once_with(8, "original")
+        assert 7 not in sup._restart_history
 
     def test_rate_limited_event_does_not_restart(self):
         sup = sup_mod.NaiveSupervisor()
         with patch.object(sup_mod, "MAX_RESTARTS_PER_WINDOW", 1), \
+             patch.object(sup_mod.naive_manager, "needs_recovery", return_value=True), \
              patch.object(sup, "_restart_node", new=AsyncMock()) as m:
             # First event: allowed
             self._run(sup._handle_event(self._ev(9)))
@@ -104,7 +142,7 @@ class TestRestartNode:
              patch("app.database.get_async_engine"), \
              patch.object(sup_mod.naive_manager, "start_node",
                           new=AsyncMock()) as start:
-            self._run(sup._restart_node(42))
+            self._run(sup._restart_node(42, "original"))
         start.assert_not_awaited()
 
     def test_disabled_node_is_left_down(self):
@@ -119,7 +157,7 @@ class TestRestartNode:
              patch("app.database.get_async_engine"), \
              patch.object(sup_mod.naive_manager, "start_node",
                           new=AsyncMock()) as start:
-            self._run(sup._restart_node(1))
+            self._run(sup._restart_node(1, "original"))
         start.assert_not_awaited()
 
     def test_non_naive_node_skipped(self):
@@ -134,7 +172,7 @@ class TestRestartNode:
              patch("app.database.get_async_engine"), \
              patch.object(sup_mod.naive_manager, "start_node",
                           new=AsyncMock()) as start:
-            self._run(sup._restart_node(1))
+            self._run(sup._restart_node(1, "original"))
         start.assert_not_awaited()
 
     def test_enabled_naive_node_is_restarted(self):
@@ -149,8 +187,8 @@ class TestRestartNode:
              patch("app.database.get_async_engine"), \
              patch.object(sup_mod.naive_manager, "start_node",
                           new=AsyncMock()) as start:
-            self._run(sup._restart_node(1))
-        start.assert_awaited_once_with(fake_node)
+            self._run(sup._restart_node(1, "original"))
+        start.assert_awaited_once_with(fake_node, failed_container_id="original")
 
     def test_start_failure_is_swallowed(self):
         """naive_manager errors must not escape — they'd kill the task."""
@@ -166,4 +204,4 @@ class TestRestartNode:
              patch.object(sup_mod.naive_manager, "start_node",
                           new=AsyncMock(side_effect=RuntimeError("docker down"))):
             # Must not raise
-            self._run(sup._restart_node(1))
+            self._run(sup._restart_node(1, "original"))

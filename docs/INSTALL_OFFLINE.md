@@ -52,10 +52,10 @@ falls back to a normal HTTPS download.
 | `pitun-backend.tar.gz` | release asset `pitun-backend-<tag>-<arch>.tar.gz` | `docker load`-able image. Architecture must match the host (`arm64` for RPi, `amd64` for VPS). |
 | `pitun-naive.tar.gz` | release asset `pitun-naive-<tag>-<arch>.tar.gz` | Same `docker load` format, naive sidecar image. |
 | `pitun-frontend.tar.gz` | release asset `pitun-frontend-<tag>.tar.gz` | Plain tar of the Vite `dist/` output. No arch suffix — pure static files. |
-| `geoip.dat` | `Loyalsoldier/v2ray-rules-dat` latest release | Bind-mounted into the backend container. |
-| `geosite.dat` | `Loyalsoldier/v2ray-rules-dat` latest release | Same. |
+| `geoip.dat` | `Loyalsoldier/v2ray-rules-dat` latest release | Initial install only. |
+| `geosite.dat` | `Loyalsoldier/v2ray-rules-dat` latest release | Initial install only. |
 
-All six are independent — you can drop only `geoip.dat`/`geosite.dat`
+On a fresh install you can supply only `geoip.dat`/`geosite.dat`
 if those are the only ones the network refuses to fetch, and the
 script will download the rest as usual.
 
@@ -64,7 +64,7 @@ script will download the rest as usual.
 When `install.sh` starts, it resolves its own location (`${BASH_SOURCE[0]}`)
 and scans that directory for any of the six filenames above. The first
 hit promotes the directory to `OFFLINE_DIR`; the script then symlinks
-each present file into its temp staging area and emits an info log so
+each required file it finds into its staging area and emits an info log so
 you can see what was picked up.
 
 The auto-detect path is **skipped** when:
@@ -83,8 +83,8 @@ script itself:
 sudo bash install.sh --offline /mnt/usb/pitun-offline --non-interactive
 ```
 
-Same hybrid semantics as auto-detect: each file in `DIR` is used as-is,
-each missing file falls back to a download.
+As with auto-detection, the installer looks for required files in `DIR`
+and downloads any it cannot find.
 
 ## `--build` (build from source)
 
@@ -97,7 +97,7 @@ tarball:
 sudo bash install.sh --offline . --build --non-interactive
 ```
 
-You still need `pitun-src.tar.gz`, `geoip.dat`, `geosite.dat` locally
+You still need `pitun-src.tar.gz` and, on a fresh install, `geoip.dat` and `geosite.dat` locally
 (or accessible online) but you do **not** need any of the
 `pitun-backend.tar.gz` / `pitun-naive.tar.gz` / `pitun-frontend.tar.gz`
 image artefacts — they'll be built from `Dockerfile`s inside the source
@@ -106,11 +106,16 @@ fast VPS.
 
 ## Re-runs
 
-`install.sh` clears its staging directory on each run (it's a temp
-mount in `/tmp/pitun-install-*`), so the auto-detect logic re-scans
-the offline directory every time. Safe to leave a populated offline
-dir as your default install path — pulling in newer images is just
-a matter of replacing the four image tarballs and re-running.
+`install.sh` re-scans the offline directory on each run. For an upgrade,
+replace the installer and the four PiTun archives with files from the
+target release. The installer keeps the active GeoIP and GeoSite files
+in `/usr/local/share/xray/` even when the bundle or staging cache contains
+other copies. Use **GeoData** in the panel to refresh the selected profile.
+
+If PiTun already has a database and either GeoData file is missing or
+empty, the installer stops before restarting services. Restore the files
+from the selected profile or a matching backup before retrying. Other
+profiles may lack categories referenced by your routing rules.
 
 ## Uninstall (air-gapped or otherwise)
 

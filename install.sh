@@ -456,7 +456,8 @@ fi
 # drift between runs), wipe the PiTun-versioned artifacts. We
 # deliberately keep geoip.dat / geosite.dat — they come from a separate
 # repo's "latest" and are version-independent on PiTun's side, so
-# preserving them avoids re-downloading ~15 MB on every install.
+# preserving them saves a download on a fresh install. Upgrades keep
+# the databases already in use and never install these cached defaults.
 STAMP_FILE="$STAGING_DIR/.cached-for"
 CACHED_VERSION=""
 [[ -f "$STAMP_FILE" ]] && CACHED_VERSION=$(cat "$STAMP_FILE" 2>/dev/null || true)
@@ -660,8 +661,21 @@ SRC_TARBALL="$STAGING_DIR/pitun-src.tar.gz"
 BACKEND_IMG="$STAGING_DIR/pitun-backend.tar.gz"
 NAIVE_IMG="$STAGING_DIR/pitun-naive.tar.gz"
 FRONTEND_DIST="$STAGING_DIR/pitun-frontend.tar.gz"
-GEOIP_DAT="$STAGING_DIR/geoip.dat"
-GEOSITE_DAT="$STAGING_DIR/geosite.dat"
+
+# GeoData is live routing state. The cache and offline bundles contain the
+# factory profile, which may lack categories used by the installed rules.
+GEO_DIR=/usr/local/share/xray
+geo_bootstrap=()
+for geo in geoip.dat geosite.dat; do
+    if [[ "$IS_UPDATE" == 1 || -s "$INSTALL_DIR/data/pitun.db" ]] \
+            && [[ -f "$GEO_DIR/$geo" && -s "$GEO_DIR/$geo" ]]; then
+        info "Keeping installed $geo (managed by GeoData)"
+    elif [[ -s "$INSTALL_DIR/data/pitun.db" ]]; then
+        error "Missing or empty $GEO_DIR/$geo. Restore it from the configured GeoData profile before upgrading. Existing services have not been restarted."
+    else
+        geo_bootstrap+=("$geo")
+    fi
+done
 
 if [[ -n "$OFFLINE_DIR" ]]; then
     # Hybrid mode — symlink in any file the operator pre-staged, then
@@ -721,7 +735,7 @@ if [[ -n "$OFFLINE_DIR" ]]; then
         fi
     }
     for f in pitun-src.tar.gz pitun-backend.tar.gz pitun-naive.tar.gz \
-             pitun-frontend.tar.gz geoip.dat geosite.dat; do
+             pitun-frontend.tar.gz "${geo_bootstrap[@]}"; do
         _pick_offline "$f"
         if [[ -n "$_pick_offline_result" ]]; then
             ln -sf "$_pick_offline_result" "$STAGING_DIR/$f"
@@ -735,7 +749,7 @@ if [[ -n "$OFFLINE_DIR" ]]; then
     done
 fi
 
-if [[ -z "$OFFLINE_DIR" ]] || [[ ! -e "$SRC_TARBALL" ]] || [[ "$USE_BUILD" != "1" && ( ! -e "$BACKEND_IMG" || ! -e "$NAIVE_IMG" || ! -e "$FRONTEND_DIST" ) ]] || [[ ! -e "$GEOIP_DAT" ]] || [[ ! -e "$GEOSITE_DAT" ]]; then
+if [[ -z "$OFFLINE_DIR" ]] || [[ ! -e "$SRC_TARBALL" ]] || [[ "$USE_BUILD" != "1" && ( ! -e "$BACKEND_IMG" || ! -e "$NAIVE_IMG" || ! -e "$FRONTEND_DIST" ) ]]; then
     # Source tarball — always needed (we read docker-compose.yml + scripts/
     # from it). Three cases:
     #   - VERSION resolved to a real tag → archive of that tag
@@ -784,18 +798,12 @@ if [[ -z "$OFFLINE_DIR" ]] || [[ ! -e "$SRC_TARBALL" ]] || [[ "$USE_BUILD" != "1
             fi
         fi
     fi
-
-    # GeoIP / GeoSite databases (bind-mounted into the backend container
-    # for on-demand refresh from the UI). The xray binary itself is
-    # bundled inside the backend image as of v1.2.0 — no separate
-    # download for it here.
-    [[ -e "$GEOIP_DAT" ]] \
-        || download "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" \
-                    "$GEOIP_DAT" "geoip.dat"
-    [[ -e "$GEOSITE_DAT" ]] \
-        || download "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" \
-                    "$GEOSITE_DAT" "geosite.dat"
 fi
+
+for geo in "${geo_bootstrap[@]}"; do
+    download "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/$geo" \
+             "$STAGING_DIR/$geo" "$geo"
+done
 
 info "All downloads complete. Internet may go down now — install continues offline."
 
@@ -1005,11 +1013,12 @@ fi
 # As of v1.2.0 the xray binary is bundled inside the backend image, so this
 # step only places the geo databases (which stay on the host so the user
 # can refresh them from the UI without rebuilding the image).
-step "Installing GeoIP/GeoSite data"
-mkdir -p /usr/local/share/xray
-if [[ "$DRY_RUN" != "1" ]]; then
-    cp "$GEOIP_DAT"   /usr/local/share/xray/geoip.dat
-    cp "$GEOSITE_DAT" /usr/local/share/xray/geosite.dat
+if (( ${#geo_bootstrap[@]} )); then
+    step "Installing GeoIP/GeoSite data"
+    run mkdir -p "$GEO_DIR"
+    for geo in "${geo_bootstrap[@]}"; do
+        run install -m 0644 "$STAGING_DIR/$geo" "$GEO_DIR/$geo"
+    done
 fi
 
 # Migration cleanup: prior versions installed an xray binary at

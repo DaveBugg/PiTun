@@ -16,6 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
 vi.mock('@/api/client', () => ({
+  systemApi: { status: vi.fn() },
   updateApi: { check: vi.fn(), status: vi.fn(), start: vi.fn() },
 }))
 
@@ -25,7 +26,7 @@ vi.mock('@/components/ConfirmModal', () => ({
 }))
 
 import { UpdateSection } from '@/components/UpdateSection'
-import { updateApi } from '@/api/client'
+import { systemApi, updateApi } from '@/api/client'
 
 const IDLE = {
   state: 'idle' as const, pct: 0, step: '', message: '',
@@ -41,6 +42,8 @@ function wrap(ui: ReactNode) {
 
 beforeEach(() => {
   sessionStorage.clear()
+  vi.mocked(systemApi.status).mockReset()
+  vi.mocked(updateApi.start).mockClear()
   vi.mocked(updateApi.status).mockResolvedValue({ ...IDLE })
 })
 
@@ -162,7 +165,10 @@ describe('UpdateSection', () => {
     expect(await screen.findByText(/agent is not installed/i)).toBeInTheDocument()
   })
 
-  it('reports a failed update and that the rollback happened', async () => {
+  it('preserves the original error and points to the backup while Xray is down', async () => {
+    vi.mocked(systemApi.status).mockResolvedValue({
+      mode: 'rules', running: false, nftables_active: false, app_version: '1.4.8',
+    })
     vi.mocked(updateApi.status).mockResolvedValue({
       state: 'failed', pct: 100, step: 'health',
       message: 'backend did not become healthy',
@@ -170,7 +176,8 @@ describe('UpdateSection', () => {
     })
     render(wrap(<UpdateSection />))
 
-    expect(await screen.findByText(/backend did not become healthy/)).toBeInTheDocument()
+    await userEvent.setup().click(await screen.findByText(/Original update message|Сообщение при обновлении/))
+    expect(screen.getByText(/backend did not become healthy/)).toBeVisible()
     // The snapshot is taken, not auto-restored — promising a rollback
     // that never happens is worse than saying where the file is.
     expect(screen.getByText(/data-backup-pre-\*\.db/)).toBeInTheDocument()
@@ -219,6 +226,11 @@ describe('UpdateSection', () => {
 describe('UpdateSection result banner', () => {
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
   const base = { pct: 100, step: 'done', message: '', ok: true, request_pending: false, from: '1.6.6', to: '1.7.1' }
+  const timeout = {
+    ...base, state: 'failed' as const, to: 'v1.7.1', step: 'health', pct: 96, ok: false,
+    message: 'Backend did not report healthy after the update', updated_at: ago(3 * 3600_000),
+  }
+  const healthy = { mode: 'rules' as const, running: true, nftables_active: true, app_version: '1.7.1' }
 
   beforeEach(() => {
     localStorage.clear()
@@ -237,6 +249,45 @@ describe('UpdateSection result banner', () => {
     expect(screen.queryByText('1.7.1')).not.toBeInTheDocument()
   })
 
+  it('distinguishes a recovered health timeout from an installation failure', async () => {
+    vi.mocked(updateApi.status).mockResolvedValue(timeout)
+    vi.mocked(systemApi.status).mockResolvedValue(healthy)
+    const user = userEvent.setup()
+    render(wrap(<UpdateSection />))
+    expect(await screen.findByText(/PiTun 1\.7\.1 .*Xray/)).toBeInTheDocument()
+    expect(screen.queryByText(/data-backup-pre/)).not.toBeInTheDocument()
+    await user.click(screen.getByText(/Original update message|Сообщение при обновлении/))
+    expect(screen.getByText(timeout.message)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /Dismiss|Закрыть/ }))
+    expect(screen.queryByText(/PiTun 1\.7\.1 .*Xray/)).not.toBeInTheDocument()
+    expect(updateApi.start).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { running: false },
+    { app_version: '1.6.6' },
+    { app_version: undefined },
+    { last_xray_validation_error: 'Missing category' },
+  ])('keeps the warning if live status cannot confirm recovery %j', async (change) => {
+    vi.mocked(updateApi.status).mockResolvedValue(timeout)
+    vi.mocked(systemApi.status).mockResolvedValue({ ...healthy, ...change })
+    render(wrap(<UpdateSection />))
+    await waitFor(() => expect(systemApi.status).toHaveBeenCalled())
+    expect(await screen.findByText(/data-backup-pre/)).toBeInTheDocument()
+    expect(screen.queryByText(/PiTun 1\.7\.1 .*Xray/)).not.toBeInTheDocument()
+  })
+
+  it('does not trust cached health if the live check fails', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+    qc.setQueryData(['system', 'status'], healthy)
+    vi.mocked(updateApi.status).mockResolvedValue(timeout)
+    vi.mocked(systemApi.status).mockRejectedValue(new Error('offline'))
+    render(<QueryClientProvider client={qc}><UpdateSection /></QueryClientProvider>)
+    await waitFor(() => expect(systemApi.status).toHaveBeenCalled())
+    expect(await screen.findByText(/data-backup-pre/)).toBeInTheDocument()
+    expect(screen.queryByText(/PiTun 1\.7\.1 .*Xray/)).not.toBeInTheDocument()
+  })
+
   it('keeps a failure however old until it is closed, and keeps it closed', async () => {
     vi.mocked(updateApi.status).mockResolvedValue({
       ...base, state: 'failed', ok: false, message: 'Installer exited with code 1', updated_at: ago(3 * 3600_000),
@@ -244,6 +295,7 @@ describe('UpdateSection result banner', () => {
     const user = userEvent.setup()
     const first = render(wrap(<UpdateSection />))
     expect(await screen.findByText(/Installer exited with code 1/)).toBeInTheDocument()
+    expect(systemApi.status).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: /Dismiss|Закрыть/ }))
     expect(screen.queryByText(/Installer exited with code 1/)).not.toBeInTheDocument()
     first.unmount()

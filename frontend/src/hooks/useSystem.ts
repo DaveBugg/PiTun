@@ -2,11 +2,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { systemApi } from '@/api/client'
 import type { ProxyMode, SystemSettingsPatch } from '@/types'
 
-export function useSystemStatus() {
+export function useSystemStatus(opts?: { enabled?: boolean; refetchInterval?: number | false; staleTime?: number }) {
   return useQuery({
     queryKey: ['system', 'status'],
     queryFn: () => systemApi.status(),
     refetchInterval: 5_000,
+    ...opts,
   })
 }
 

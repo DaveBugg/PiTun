@@ -4,6 +4,26 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.8.6 — 2026-12-16
+
+PiTun 1.8.6 keeps your selected **GeoData** files during upgrades, prevents repeated **NaiveProxy** restarts and shows when **Xray** has recovered after an update timeout.
+
+### 🛠️ Install / UX polish
+
+- Online and offline upgrades leave the active GeoIP and GeoSite files in place. Routing rules can keep using categories from the selected profile, even when the installer cache contains another provider's files.
+- If an existing PiTun database is present and either file is missing or empty, setup stops before restarting services. Restore the matching files from your selected profile or backup and retry.
+- After a startup timeout, **Settings → Updates** checks the running PiTun version and Xray status. When both confirm recovery, the panel explains that reinstalling is unnecessary. The original message remains available under details.
+
+### 🔧 Under the hood
+
+- A backend restart reuses the running NaiveProxy client when its image and configuration still match. Delayed Docker exit events for an old container can no longer restart its replacement or consume its retry budget.
+
+### ⚠️ Notes on upgrading
+
+- If an earlier upgrade already replaced your GeoData, refresh your chosen profile in **GeoData** or restore a matching backup. This release preserves the files currently on disk.
+- Existing NaiveProxy clients may be recreated once to record the configuration they use. Subsequent backend restarts keep matching clients running.
+- No breaking changes or new database migrations. Xray-core stays at `26.11.9`.
+
 ## v1.8.4 — 2026-12-16
 
 PiTun 1.8.4 adds **Top by speed** to NodeCircle, shows TCP connection failures on the dashboard and individual proxy ports, and updates the **NaiveProxy** installer.

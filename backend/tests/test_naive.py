@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -317,6 +317,104 @@ class TestNaiveLifecycle:
         # Read-only + no-new-privileges hardening present
         assert kwargs["read_only"] is True
         assert "no-new-privileges" in kwargs["security_opt"]
+
+    def _running(self, tmp_path, monkeypatch):
+        import asyncio
+        from app.models import Node
+
+        mgr, client, docker = self._patched_manager(tmp_path, monkeypatch)
+        node = Node(id=7, name="test", protocol="naive", address="proxy.example.test",
+                    port=443, internal_port=20851, enabled=True)
+        client.containers.get.side_effect = docker.errors.NotFound
+        asyncio.run(mgr.start_node(node))
+        current = MagicMock(id="original", status="running", attrs={"Image": "image-1"},
+                            labels=client.containers.run.call_args.kwargs["labels"])
+        client.containers.get.side_effect = None
+        client.containers.get.return_value = current
+        client.images.get.return_value.id = "image-1"
+        client.containers.run.reset_mock()
+        return mgr, client, node, current
+
+    @pytest.mark.parametrize("change", ["none", "image", "port", "config", "stopped", "legacy"])
+    def test_boot_sync_only_replaces_outdated_sidecars(self, tmp_path, monkeypatch, change):
+        import asyncio
+
+        mgr, client, node, current = self._running(tmp_path, monkeypatch)
+        if change == "image":
+            client.images.get.return_value.id = "image-2"
+        elif change == "port":
+            node.internal_port = 20852
+        elif change == "config":
+            # Atomic rewrite with identical bytes still leaves the old bind mount.
+            mgr._write_config_sync(node)
+        elif change == "stopped":
+            current.status = "exited"
+        elif change == "legacy":
+            current.labels.pop("pitun_naive_config")
+        before = (tmp_path / "7.json").stat()
+        session = AsyncMock()
+        session.exec.return_value = MagicMock()
+        session.exec.return_value.all.return_value = [node]
+        client.containers.list.return_value = [current]
+        asyncio.run(mgr.sync_all(session))
+        if change == "none":
+            current.remove.assert_not_called()
+            client.containers.run.assert_not_called()
+            assert (tmp_path / "7.json").stat().st_ino == before.st_ino
+        else:
+            current.remove.assert_called_once_with(force=True)
+            client.containers.run.assert_called_once()
+
+    @pytest.mark.parametrize("state", ["running", "restarting", "replaced", "removed", "foreign", "other-node"])
+    def test_recovery_rechecks_identity_under_lock(self, tmp_path, monkeypatch, state):
+        import asyncio
+
+        mgr, client, node, current = self._running(tmp_path, monkeypatch)
+        current.status = "exited"
+        assert asyncio.run(mgr.needs_recovery(7, "original"))
+        if state == "replaced":
+            current.id = "successor"
+        elif state == "removed":
+            client.containers.get.side_effect = sys.modules["docker"].errors.NotFound
+        elif state == "foreign":
+            current.labels["pitun"] = "other"
+        elif state == "other-node":
+            current.labels["pitun_node_id"] = "8"
+        else:
+            current.status = state
+        assert not asyncio.run(mgr.start_node(node, failed_container_id="original"))
+        current.remove.assert_not_called()
+        client.containers.run.assert_not_called()
+
+    def test_real_exit_recovers_once_then_ignores_duplicate(self, tmp_path, monkeypatch):
+        import asyncio
+
+        mgr, client, node, current = self._running(tmp_path, monkeypatch)
+        current.status = "exited"
+        assert asyncio.run(mgr.start_node(node, failed_container_id="original"))
+        current.remove.assert_called_once_with(force=False)
+        client.containers.get.return_value = MagicMock(id="successor", status="running")
+        assert not asyncio.run(mgr.needs_recovery(7, "original"))
+        assert not asyncio.run(mgr.start_node(node, failed_container_id="original"))
+        client.containers.run.assert_called_once()
+
+    def test_planned_restart_during_event_processing(self, tmp_path, monkeypatch):
+        import asyncio
+
+        mgr, client, node, current = self._running(tmp_path, monkeypatch)
+
+        async def race():
+            async with mgr._lock_for(7):
+                current.status = "exited"
+                event = asyncio.create_task(mgr.needs_recovery(7, "original"))
+                await asyncio.sleep(0)
+                assert not event.done()
+                client.containers.get.return_value = MagicMock(id="successor", status="running")
+            assert not await event
+
+        asyncio.run(race())
+        current.remove.assert_not_called()
+        client.containers.run.assert_not_called()
 
     def test_start_node_recreates_existing_container(self, tmp_path, monkeypatch):
         import asyncio

@@ -3,8 +3,8 @@ Naive sidecar supervisor.
 
 Listens to Docker events for `label=pitun=naive` containers in a worker
 thread, and on `die` pushes a restart request onto an asyncio queue. The
-event loop task drains the queue and calls `naive_manager.start_node()`
-to bring the sidecar back up.
+event loop checks the container ID before scheduling recovery. A delayed
+event from a replacement must never tear down its successor.
 
 Why this exists
 ---------------
@@ -26,8 +26,8 @@ retry on its own. But Docker's restart policy doesn't:
 Rate limiting
 -------------
 If a node dies more than `MAX_RESTARTS_PER_WINDOW` times inside
-`RESTART_WINDOW_SEC`, the supervisor logs a warning and stops restarting
-that node. The user can manually restart via the API to reset the counter.
+`RESTART_WINDOW_SEC`, the supervisor logs a warning and skips recovery
+until the oldest attempt ages out. Manual restarts remain available.
 """
 from __future__ import annotations
 
@@ -72,11 +72,7 @@ _NODE_ID_LABEL = "pitun_node_id"
 class NaiveSupervisor:
     """Docker events → restart orchestrator for naive sidecars."""
 
-    # Don't surface sidecar restart events during the first N seconds after
-    # the supervisor starts: container reboots / backend deploys generate
-    # a flurry of "died" events that aren't actually crashes the user
-    # cares about, just churn from `naive_manager.sync_all` reconciling
-    # state on boot.
+    # Boot grace affects notifications only. Recovery starts immediately.
     _BOOT_GRACE_SEC = 30
 
     def __init__(self) -> None:
@@ -213,12 +209,22 @@ class NaiveSupervisor:
             return
         try:
             node_id = int(label)
-        except ValueError:
+        except (TypeError, ValueError):
             logger.debug("NaiveSupervisor: non-integer node_id label %r", label)
             return
 
+        container_id = actor.get("ID") or event.get("id")
+        if not isinstance(container_id, str) or not container_id:
+            return
+        try:
+            if not await naive_manager.needs_recovery(node_id, container_id):
+                return
+        except Exception as exc:
+            logger.warning("Cannot check Naive container for node %d: %s", node_id, exc)
+            return
+
         exit_code = attrs.get("exitCode", "?")
-        name = attrs.get("name", f"node-{node_id}")
+        name = naive_manager.container_name(node_id)
         logger.info(
             "Naive sidecar for node %d died (name=%s exit=%s) — attempting restart",
             node_id, name, exit_code,
@@ -226,7 +232,7 @@ class NaiveSupervisor:
 
         if not self._should_restart(node_id):
             logger.warning(
-                "Naive node %d restarted too many times in %ds — giving up until manual intervention",
+                "Naive node %d reached the restart limit in %ds — skipping this attempt",
                 node_id, RESTART_WINDOW_SEC,
             )
             in_boot_window = (
@@ -266,7 +272,10 @@ class NaiveSupervisor:
                 # Supervisor stopping mid-backoff — propagate cancellation
                 raise
 
-        await self._restart_node(node_id)
+        if not await self._restart_node(node_id, container_id):
+            # The queue has one consumer. Release the reservation if the
+            # container was replaced or the node disabled during backoff.
+            self._restart_history[node_id].pop()
 
     def _should_restart(self, node_id: int) -> bool:
         """Sliding-window rate limiter. Returns False if this node has
@@ -302,10 +311,8 @@ class NaiveSupervisor:
         jitter = 1.0 + random.uniform(-_RESTART_BACKOFF_JITTER, _RESTART_BACKOFF_JITTER)
         return max(0.0, base * jitter)
 
-    async def _restart_node(self, node_id: int) -> None:
-        """Fetch the node from the DB and call naive_manager.start_node().
-        Respects 'disabled' state: a disabled node is left down.
-        """
+    async def _restart_node(self, node_id: int, container_id: str) -> bool:
+        """Return whether recovery was attempted, including failed attempts."""
         from app.database import get_async_engine
         from app.models import Node
         from sqlmodel.ext.asyncio.session import AsyncSession
@@ -315,21 +322,19 @@ class NaiveSupervisor:
                 node = await session.get(Node, node_id)
             if node is None:
                 logger.info("Node %d no longer exists — not restarting", node_id)
-                return
+                return False
             if not node.enabled:
                 logger.info("Node %d is disabled — leaving container down", node_id)
-                return
+                return False
             if node.protocol != "naive":
                 logger.info(
                     "Node %d protocol is %r, not naive — skipping restart",
                     node_id, node.protocol,
                 )
-                return
-            await naive_manager.start_node(node)
+                return False
+            if not await naive_manager.start_node(node, failed_container_id=container_id):
+                return False
             logger.info("Naive sidecar for node %d restarted", node_id)
-            # Skip the event during the boot grace window — backend
-            # restarts trigger a churn of die events from sync_all that
-            # aren't real crashes worth alerting on.
             in_boot_window = (
                 self._started_at is not None
                 and (time.monotonic() - self._started_at) < self._BOOT_GRACE_SEC
@@ -349,6 +354,7 @@ class NaiveSupervisor:
                 )
         except Exception as exc:
             logger.warning("NaiveSupervisor: restart of node %d failed: %s", node_id, exc)
+        return True
 
 
 # Singleton used by app lifespan
