@@ -1,6 +1,7 @@
 """Main-process Xray failure correlation and accelerated speed-circle checks."""
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,7 +9,7 @@ import pytest
 from sqlmodel import select
 
 from app.config import settings
-from app.core import events, speedtest, xray, xray_api
+from app.core import config_gen, events, speedtest, xray, xray_api
 from app.core.circle_scheduler import CircleScheduler
 from app.core.healthcheck import HealthChecker
 from app.core.xray_failures import FailureBurst, XrayFailureWindow
@@ -114,6 +115,13 @@ def circle(client, session, monkeypatch, tmp_path):
     monkeypatch.setattr(speedtest, "confirm_live_degradation", probes.confirm)
     monkeypatch.setattr(speedtest, "reachability_check", probes.standby)
     monkeypatch.setattr(settings, "xray_config_path", str(tmp_path / "test.json"))
+    # The suite's /bin/false exists only on Unix. Exercise the validation
+    # path on every OS, replacing only the external Xray invocation.
+    binary = tmp_path / "xray"
+    binary.touch()
+    monkeypatch.setattr(settings, "xray_binary", str(binary))
+    probes.validate = AsyncMock(return_value=None)
+    monkeypatch.setattr(config_gen, "test_file", probes.validate)
     return probes
 
 
@@ -130,6 +138,7 @@ async def test_real_log_reader_wakes_health_loop_and_skips_failed_reserve(circle
 
     async with AsyncSession(get_async_engine()) as s:
         await system._regenerate_and_write(s)
+    circle.validate.assert_awaited_once()
     with open(settings.xray_config_path) as f:
         assert json.load(f)["log"]["loglevel"] == "info"
     hc = HealthChecker()
@@ -263,3 +272,19 @@ def test_toggle_keeps_passive_counting_without_restarting_xray(
     reload_xray.assert_awaited_once()
     with open(settings.xray_config_path) as f:
         assert json.load(f)["log"]["loglevel"] == "error"
+
+
+def test_rejected_log_level_change_preserves_live_config(circle, client, auth_headers, monkeypatch):
+    live = Path(settings.xray_config_path)
+    previous = b'{"log":{"loglevel":"warning"}}'
+    live.write_bytes(previous)
+    circle.validate.return_value = "configuration rejected"
+    reload_xray = AsyncMock()
+    monkeypatch.setattr(xray.XrayManager, "reload", reload_xray)
+    monkeypatch.setattr(xray.XrayManager, "is_running", property(lambda self: True))
+
+    client.patch("/api/system/settings", headers=auth_headers, json={"log_level": "error"})
+
+    circle.validate.assert_awaited_once()
+    reload_xray.assert_not_awaited()
+    assert live.read_bytes() == previous
