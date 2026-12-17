@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -206,6 +208,7 @@ def redact(conf: str) -> str:
 # 3's watchdog is what makes it recoverable.
 
 BRIDGE_NAME = "br-lan"
+_SYS_NET = Path("/sys/class/net")
 
 
 def _ip(*args: str, timeout: float = 10.0):
@@ -236,6 +239,46 @@ def _set_nm_managed(iface: str, managed: bool) -> None:
                   "yes" if managed else "no"], timeout=10)
     except Exception as exc:  # noqa: BLE001 — not every host runs NM
         logger.debug("nmcli managed=%s for %s: %s", managed, iface, exc)
+
+
+def prepare_radio(iface: str, *, timeout: float = 8.0) -> None:
+    """Wait for the selected LAN radio to leave client mode before starting an AP."""
+    from app.core.network_config import host_run
+
+    if not _IFACE_RE.fullmatch(iface) or iface.startswith("-"):
+        raise WifiConfigError("Invalid WiFi interface")
+    try:
+        result = host_run(["nmcli", "device", "set", iface, "managed", "no"], timeout=5)
+        # NetworkManager is optional (8 = daemon not running, 127 = no nmcli).
+        has_nm = result.returncode not in (8, 127)
+    except FileNotFoundError:
+        has_nm = False
+
+    # NM reports UNMANAGED before wpa_supplicant finishes its nl80211 teardown.
+    # Some systems use iwd or have no per-device control socket at all.
+    deadline = time.monotonic() + timeout
+    released = 0
+    while time.monotonic() < deadline:
+        unmanaged = True
+        if has_nm:
+            state = host_run(["nmcli", "-g", "GENERAL.STATE", "device", "show", iface], timeout=2)
+            unmanaged = state.returncode == 0 and state.stdout.split()[:1] == ["10"]
+        if unmanaged and host_run(["test", "-S", f"/run/wpa_supplicant/{iface}"], timeout=2).returncode == 1:
+            released += 1
+            if released >= 3:
+                logger.info("WiFi radio %s released for access point", iface)
+                return
+        else:
+            released = 0
+        time.sleep(0.25)
+    raise WifiConfigError(f"NetworkManager or wpa_supplicant did not release {iface}")
+
+
+def restore_radio_address(iface: str, address_cidr: str) -> None:
+    if not _IFACE_RE.fullmatch(iface) or not _CIDR_RE.fullmatch(address_cidr):
+        raise WifiConfigError("Invalid wireless LAN address or interface")
+    if _ip("addr", "replace", address_cidr, "dev", iface).returncode:
+        raise WifiConfigError(f"Could not restore the LAN address on {iface}")
 
 
 def create_lan_bridge(wired_lan, address_cidr: str,
@@ -296,7 +339,9 @@ def create_lan_bridge(wired_lan, address_cidr: str,
                 _ip("link", "set", m, "up")
                 steps.append(f"{m} already/now enslaved to {name}")
         # The bridge itself may have lost the address along the way.
-        _ip("addr", "replace", address_cidr, "dev", name)
+        if (_ip("addr", "replace", address_cidr, "dev", name).returncode or
+                _ip("link", "set", name, "up").returncode):
+            raise WifiConfigError(f"Could not restore bridge {name}")
         return {"bridge": name, "members": members, "steps": steps, "created": False}
 
     if _ip("link", "add", "name", name, "type", "bridge").returncode != 0:
@@ -334,7 +379,8 @@ def create_lan_bridge(wired_lan, address_cidr: str,
 
     if _ip("addr", "add", address_cidr, "dev", name).returncode != 0:
         _undo(f"Could not move {address_cidr} onto {name}")
-    _ip("link", "set", name, "up")
+    if _ip("link", "set", name, "up").returncode:
+        _undo(f"Could not bring up bridge {name}")
     steps.append(f"{name} holds {address_cidr}")
     logger.info("LAN bridge ready: %s", steps)
     return {"bridge": name, "members": members, "steps": steps, "created": True}
@@ -440,7 +486,7 @@ def _docker_client():
 
 
 def _start_sync(cfg: WifiConfig) -> dict:
-    from docker.errors import ImageNotFound, NotFound
+    from docker.errors import ImageNotFound
 
     conf = render_hostapd_conf(cfg)      # validates before anything runs
     write_conf(conf)
@@ -448,17 +494,13 @@ def _start_sync(cfg: WifiConfig) -> dict:
 
     client = _docker_client()
     try:
-        client.containers.get(CONTAINER_NAME).remove(force=True)
-    except NotFound:
-        pass
-
-    try:
         c = client.containers.run(
             image=settings.hostapd_image,
             name=CONTAINER_NAME,
             detach=True,
             network_mode="host",
-            restart_policy={"Name": "unless-stopped"},
+            # Retry a daemon crash, but never race router reconciliation at boot.
+            restart_policy={"Name": "on-failure", "MaximumRetryCount": 3},
             # NET_ADMIN to drive the radio and the bridge port.
             cap_add=["NET_ADMIN", "NET_RAW"],
             volumes={CONF_DIR: {"bind": "/etc/hostapd", "mode": "ro"}},
@@ -493,46 +535,53 @@ def _start_sync(cfg: WifiConfig) -> dict:
     # running — the container looks healthy and no client can see an SSID.
     # Ask the radio instead: it reports AP mode only once the AP is actually
     # on the air, which is what the caller's rollback needs to know.
-    if not _radio_is_ap(cfg.interface, timeout=15.0):
+    if not _radio_is_ap(cfg.interface, bridge=cfg.bridge, timeout=15.0):
         tail = ""
         try:
             tail = c.logs(tail=25).decode(errors="replace").strip()
         except Exception:  # noqa: BLE001
             pass
         try:
-            c.remove(force=True)
+            c.stop(timeout=5)
+            c.remove()
         except Exception:  # noqa: BLE001
             pass
         raise WifiConfigError(
-            f"hostapd is running but {cfg.interface} never entered AP mode, so "
-            "no network is being broadcast. Its own output:\n" + tail
+            f"{cfg.interface} never entered AP mode with a ready LAN link. "
+            "hostapd output:\n" + tail
         )
 
     logger.info("Access point started on %s (%s GHz)", cfg.interface, cfg.band)
     return {"running": True, "interface": cfg.interface}
 
 
-def _radio_is_ap(interface: str, *, timeout: float = 15.0) -> bool:
-    """True once `iw` reports the interface in AP mode, else False on timeout."""
-    import time as _time
+def _radio_is_ap(interface: str, *, bridge: str = "", timeout: float = 15.0) -> bool:
+    """Require an operating AP, including a forwarding port for a bridged LAN."""
     from app.core.network_config import host_run
 
-    deadline = _time.monotonic() + timeout
-    while _time.monotonic() < deadline:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
             proc = host_run(["iw", "dev", interface, "info"], timeout=5)
-            if proc.returncode == 0 and "type AP" in (proc.stdout or ""):
-                return True
+            lines = [line.strip() for line in (proc.stdout or "").splitlines()]
+            if proc.returncode == 0 and "type AP" in lines and any(s.startswith("channel ") for s in lines):
+                radio = _SYS_NET / interface
+                state = (radio / "operstate").read_text().strip()
+                if state == "up" or (state == "unknown" and (radio / "carrier").read_text().strip() == "1"):
+                    if not bridge or (_SYS_NET / bridge / "brif" / interface / "state").read_text().strip() == "3":
+                        return True
         except Exception:  # noqa: BLE001 — probing must never raise
             pass
-        _time.sleep(1.0)
+        time.sleep(1.0)
     return False
 
 
 def _stop_sync() -> dict:
     from docker.errors import NotFound
     try:
-        _docker_client().containers.get(CONTAINER_NAME).remove(force=True)
+        c = _docker_client().containers.get(CONTAINER_NAME)
+        c.stop(timeout=5)
+        c.remove()
         return {"running": False}
     except NotFound:
         return {"running": False}

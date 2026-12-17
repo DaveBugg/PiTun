@@ -162,10 +162,51 @@ def test_outage_does_not_redirect_api_to_html():
     request.send.assert_called_once_with(503)
 
 
+def test_link_timeout_retries_without_renewing_or_widening_access(monkeypatch):
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(host.time, "monotonic", clock)
+    executor = Mock()
+    lease = host.NetworkLease(executor)
+    pending = Future()
+    executor.submit.return_value = pending
+    assert lease.poll() == ([], False)
+    bindings = [("lan0", "192.0.2.1", "192.0.2.0/24")]
+    pending.set_result(bindings)
+    assert lease.poll() == (bindings, True)
+    clock.return_value = 110
+    expired = Future()
+    expired.set_exception(subprocess.TimeoutExpired("ip", 2))
+    executor.submit.return_value = expired
+    assert lease.poll() == (bindings, False)
+    clock.return_value = 113
+    pending = Future()
+    executor.submit.return_value = pending
+    assert lease.poll() == (bindings, False)
+    clock.return_value = 120
+    assert lease.poll() == ([], False)
+    assert executor.submit.call_count == 3
+    clock.return_value = 150
+    pending.set_result(bindings)
+    assert lease.poll() == ([], False)  # late success cannot reopen 911
+    executor.submit.return_value = Future()
+    executor.submit.return_value.set_result(bindings)
+    assert lease.poll() == (bindings, True)
+    clock.return_value = 160
+    executor.submit.return_value = Future()
+    executor.submit.return_value.set_result([])
+    assert lease.poll() == ([], True)  # confirmed removal takes effect immediately
+
+
+@pytest.mark.parametrize("error", [OSError(), subprocess.TimeoutExpired("nft", 1)])
+def test_withdraw_does_not_crash_when_firewall_is_unavailable(monkeypatch, error):
+    monkeypatch.setattr(host.subprocess, "run", Mock(side_effect=error))
+    host.withdraw()
+
+
 def test_corrupt_database_only_uses_previously_known_management_network(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "STATE", tmp_path)
     monkeypatch.setattr(host, "read_settings", Mock(side_effect=sqlite3.DatabaseError))
-    monkeypatch.setattr(host, "cmd", lambda *args: json.dumps([
+    monkeypatch.setattr(host, "cmd", lambda *args, **kwargs: json.dumps([
         link("lan0", "10.40.1.1"), link("wan0", "10.60.1.1")]))
     assert host.network() == []
     (tmp_path / "interfaces.json").write_text(json.dumps({

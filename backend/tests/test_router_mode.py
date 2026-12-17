@@ -623,6 +623,26 @@ class TestOrchestration:
                         for k, v in self._m.items()]
             return type("Res", (), {"all": lambda self: rows})()
 
+    def test_radio_only_lan_does_not_need_a_bridge(self, monkeypatch):
+        rm, calls, aio = self._mod(monkeypatch)
+        radio = "wlx001122334455"
+        monkeypatch.setattr(nc, "list_interfaces", lambda: [{"name": "eth0"}, {"name": radio}])
+        monkeypatch.setattr(nc, "is_wireless", lambda n: n == radio)
+        monkeypatch.setattr(nc, "read_interface_address", lambda n: ("192.0.2.1", 24))
+        prepare, restore, start = mock.Mock(), mock.Mock(), mock.AsyncMock()
+        monkeypatch.setattr(rm.wifi_mod, "prepare_radio", prepare)
+        monkeypatch.setattr(rm.wifi_mod, "restore_radio_address", restore)
+        monkeypatch.setattr(rm.wifi_mod, "start", start)
+        monkeypatch.setattr(rm.wifi_mod, "create_lan_bridge", mock.Mock(side_effect=AssertionError))
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": radio, "wifi_enabled": "true"})
+        aio.run(rm.apply(session))
+        prepare.assert_called_once_with(radio)
+        restore.assert_called_once_with(radio, "192.0.2.1/24")
+        assert ("dhcp_start", radio) in calls
+        assert start.await_args.args[0].bridge == ""
+        assert not rm.ipv6.network_lock.locked()
+
     def test_wifi_starts_from_saved_lan_profile_without_ethernet_carrier(self, monkeypatch):
         import ipaddress
         import subprocess
@@ -636,9 +656,14 @@ class TestOrchestration:
         saved = mock.Mock(return_value=ipaddress.IPv4Interface("192.0.2.1/24"))
         monkeypatch.setattr(nc, "offline_lan_address", saved)
         monkeypatch.setattr(rm.wifi_mod, "bridge_exists", lambda: False)
-        bridge = mock.Mock()
+        def prepare(iface):
+            assert rm.ipv6.network_lock.locked()
+            calls.append(("release", iface))
+
+        monkeypatch.setattr(rm.wifi_mod, "prepare_radio", prepare)
+        bridge = mock.Mock(side_effect=lambda *a, **k: calls.append(("bridge",)))
         monkeypatch.setattr(rm.wifi_mod, "create_lan_bridge", bridge)
-        start = mock.AsyncMock()
+        start = mock.AsyncMock(side_effect=lambda cfg: calls.append(("start", cfg.interface)))
         monkeypatch.setattr(rm.wifi_mod, "start", start)
         session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
                                  "lan_interface": "eth1", "lan_extra_interfaces": "wlan0",
@@ -648,6 +673,8 @@ class TestOrchestration:
         bridge.assert_called_once_with(["eth1"], "192.0.2.1/24", also_flush=["wlan0"])
         assert ("dhcp_start", rm.wifi_mod.BRIDGE_NAME) in calls
         assert start.await_args.args[0].bridge == rm.wifi_mod.BRIDGE_NAME
+        assert calls.index(("wifi_stop",)) < calls.index(("release", "wlan0")) < calls.index(("bridge",))
+        assert calls.index(("bridge",)) < calls.index(("dhcp_start", "br-lan")) < calls.index(("start", "wlan0"))
         assert result["lan_address"] == "192.0.2.1"
         saved.side_effect = subprocess.TimeoutExpired("nmcli", 5)
         with pytest.raises(rm.RouterModeError, match="saved LAN address"):
@@ -1013,12 +1040,15 @@ class TestAccessPointReallyOnTheAir:
     stuck channel selection looks like: healthy container, no SSID. The
     orchestrator rolls back on failure, so it has to be told."""
 
-    def test_radio_probe_reports_ap_mode(self, monkeypatch):
+    def test_radio_probe_reports_ap_mode(self, monkeypatch, tmp_path):
         from app.core import wifi as w
+        monkeypatch.setattr(w, "_SYS_NET", tmp_path)
+        (tmp_path / "wlan0").mkdir()
+        (tmp_path / "wlan0" / "operstate").write_text("up")
 
         def fake_run(argv, **kw):
             assert argv[:2] == ["iw", "dev"]
-            return mock.Mock(returncode=0, stdout="\ttype AP\n\tssid PiTun\n")
+            return mock.Mock(returncode=0, stdout="\ttype AP\n\tssid PiTun\n\tchannel 36 (5180 MHz)\n")
 
         monkeypatch.setattr("app.core.network_config.host_run", fake_run)
         assert w._radio_is_ap("wlan0", timeout=2.0) is True
@@ -1050,6 +1080,10 @@ class TestAccessPointReallyOnTheAir:
                            band="2.4", channel=6)
         with pytest.raises(w.WifiConfigError, match="never entered AP mode"):
             w._start_sync(cfg)
+        assert client.containers.run.call_args.kwargs["restart_policy"] == {
+            "Name": "on-failure", "MaximumRetryCount": 3,
+        }
+        container.stop.assert_called_once()
         # A half-started AP must not be left behind for the next attempt.
         container.remove.assert_called_once()
 

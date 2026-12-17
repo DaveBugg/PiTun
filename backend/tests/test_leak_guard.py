@@ -154,6 +154,12 @@ async def test_watcher_repairs_missing_rules_but_never_protects_the_new_wan(monk
     monkeypatch.setattr(guard, "_settings", AsyncMock(return_value=cfg))
     sample = Mock(return_value={"interface": "eth0", "status": "quiet", "routers": []})
     monkeypatch.setattr(guard.ipv6_probe, "_lan", sample)
+    await guard.reconcile(probe=False)
+    async with guard.ipv6.network_lock:
+        await guard.reconcile()
+    assert appliance.call_count == 2
+    sample.assert_not_called()
+    appliance.reset_mock()
     await guard.reconcile()
     await guard.reconcile()
     assert appliance.call_count == 2  # fixture simulates an empty ruleset every time

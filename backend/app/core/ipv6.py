@@ -16,6 +16,8 @@ JOURNAL = Path("data/ipv6-profiles")
 _METHODS = {"auto", "dhcp", "link-local"}
 _UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 _lock = threading.Lock()
+# Router setup and NM profile changes must not take ownership of the same link.
+network_lock = asyncio.Lock()
 _profile_errors: list[str] = []
 
 
@@ -217,7 +219,12 @@ def profile_errors() -> list[str]:
     return _profile_errors.copy()
 
 
-async def watch() -> None:
+async def apply_async(settings: dict, *, explicit: bool = False, drift_only: bool = False) -> bool:
+    async with network_lock:
+        return await asyncio.to_thread(apply, settings, explicit=explicit, drift_only=drift_only)
+
+
+async def watch(boot: asyncio.Task | None = None) -> None:
     """Heal late changes without restarting network services or the dataplane."""
     from sqlmodel import col, select
     from sqlmodel.ext.asyncio.session import AsyncSession
@@ -226,7 +233,7 @@ async def watch() -> None:
 
     while True:
         await asyncio.sleep(15)
-        if not CONF.is_dir():
+        if (boot is not None and not boot.done()) or network_lock.locked() or not CONF.is_dir():
             continue
         try:
             if await asyncio.to_thread(lambda: effective(flags()) is True):
@@ -237,6 +244,6 @@ async def watch() -> None:
                     "lan_interface", "lan_extra_interfaces", "wan_vlan_id",
                 ])))).all()
                 settings = {row.key: row.value for row in rows}
-            await asyncio.to_thread(apply, settings, drift_only=True)
+            await apply_async(settings, drift_only=True)
         except Exception as exc:
             log.warning("IPv6 recheck failed (%s)", type(exc).__name__)

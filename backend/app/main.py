@@ -237,6 +237,14 @@ async def _start_network(app: FastAPI) -> None:
     finally:
         app.state.network_booting = False
 
+    # Its first tick may bring up a missing router. Do not retry while boot
+    # is still waiting for the radio, but keep retries after a failed boot.
+    try:
+        from app.core.router_watchdog import router_watchdog
+        router_watchdog.start()
+    except Exception as exc:
+        logger.warning("Router watchdog failed to start: %s", exc)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -300,16 +308,6 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 — cosmetic, never blocks startup
         logger.warning("Country-flag enrichment not installed: %s", exc)
 
-    # Started separately, and deliberately NOT inside the try above: a boot
-    # reconcile that raised is exactly when the watchdog matters most, and
-    # sharing the try meant the only thing able to rescue a wedged box was
-    # disabled precisely on the boxes that were already misbehaving.
-    try:
-        from app.core.router_watchdog import router_watchdog as _watchdog
-        _watchdog.start()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Router watchdog failed to start: %s", exc)
-
     # Supervise naive sidecars: react to docker `die` events within ms,
     # rather than waiting for the 30 s HealthChecker tick.
     try:
@@ -347,8 +345,8 @@ async def lifespan(app: FastAPI):
     app.state.recovery_lock = asyncio.Lock()
     boot = asyncio.create_task(_start_network(app), name="network-startup")
     from app.core import ipv6, leak_guard
-    ipv6_watch = asyncio.create_task(ipv6.watch(), name="ipv6-policy")
-    leak_watch = asyncio.create_task(leak_guard.watch(), name="lan-leak-protection")
+    ipv6_watch = asyncio.create_task(ipv6.watch(boot), name="ipv6-policy")
+    leak_watch = asyncio.create_task(leak_guard.watch(boot), name="lan-leak-protection")
 
     from pathlib import Path as FleetPath
     app.state.fleet_enabled = settings.fleet_enabled or FleetPath("data/fleet/enabled").is_file()

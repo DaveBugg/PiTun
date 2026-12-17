@@ -4,6 +4,28 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.1 — 2026-12-17
+
+PiTun starts Wi-Fi in a predictable order after a reboot and keeps **Recovery** responsive when the host is slow to report network addresses. This release also brings **Recovery** and optional **LAN leak protection** to users upgrading from v1.8.7.
+
+### ✨ What's new
+
+- **Wi-Fi startup.** PiTun waits for the selected radio to leave client mode and prepares the LAN before starting the access point. It checks the channel, link state and bridge forwarding where applicable. A wireless-only LAN keeps its gateway address.
+- **Recovery during a network fault.** A slow address check runs separately from the emergency page. Recovery stops listening on removed addresses and expires unverified bindings after 20 seconds. Confirming the network again restores access.
+- **Coming from v1.8.7?** Repair invalid Xray configurations from the dashboard. If Docker or the panel fails, use the independent Recovery service at `https://<box-ip>:911/` on the trusted LAN. Settings also offers DNS redirection, IPv6 forwarding protection and optional controls for encrypted DNS.
+
+### 🔧 Under the hood
+
+- The backend starts the access point once during boot. Docker can retry a crashed `hostapd` up to three times. The router watchdog waits for the initial network attempt to finish.
+- Background IPv6 checks wait for interface setup. LAN firewall rules apply immediately.
+
+### ⚠️ Notes on upgrading
+
+- No database migration or manual Wi-Fi driver changes are required. Expect a brief network interruption while router services restart.
+- Download the recovery key from **Settings** over local HTTPS before an outage. Change the factory password first and keep the key offline.
+- LAN leak protection is opt-in. It covers traffic that passes through PiTun, including devices excluded from proxying. Blocking port 853 can interrupt strict Private DNS. The optional DoH address list covers selected resolvers only.
+- Xray stays at `26.11.9`.
+
 ## v1.9.0 — 2026-12-17
 
 PiTun 1.9.0 adds **Recovery** and optional **LAN leak protection**. You can repair an invalid Xray configuration from the dashboard, reach a separate recovery page if Docker is down, and check whether clients are receiving IPv6 DNS settings from another router.

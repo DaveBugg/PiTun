@@ -22,6 +22,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import dhcp as dhcp_mod
+from app.core import ipv6
 from app.core import nftables as nft
 from app.core import wifi as wifi_mod
 from app.core import wan as wan_mod
@@ -317,7 +318,7 @@ async def teardown() -> dict:
         # After hostapd, so the radio has already left the bridge, and after
         # the firewall, which matched on the bridge name. Leaving the bridge
         # behind would strand the LAN address on an interface nothing routes.
-        steps["lan_bridge"] = wifi_mod.dissolve_lan_bridge()["removed"]
+        steps["lan_bridge"] = (await asyncio.to_thread(wifi_mod.dissolve_lan_bridge))["removed"]
     except Exception as exc:  # noqa: BLE001
         logger.warning("Teardown: could not dissolve the LAN bridge: %s", exc)
         steps["lan_bridge"] = f"error: {exc}"
@@ -333,6 +334,11 @@ async def apply(session: AsyncSession) -> dict:
     Returns a summary. Raises RouterModeError if router mode was requested but
     could not be brought up — the box is left in gateway mode in that case.
     """
+    async with ipv6.network_lock:
+        return await _apply_locked(session)
+
+
+async def _apply_locked(session: AsyncSession) -> dict:
     m = await _settings_map(session)
     if m.get("operating_mode", "gateway") != "router":
         return await teardown()
@@ -356,7 +362,7 @@ async def apply(session: AsyncSession) -> dict:
     wired_lan = [p for p in lan_members if not nc.is_wireless(p)]
     offline = None
     try:
-        lan_address, lan_prefix = _lan_addressing(lan_members[0], m)
+        lan_address, lan_prefix = await asyncio.to_thread(_lan_addressing, lan_members[0], m)
     except RouterModeError:
         # NetworkManager waits for a cable. Wi-Fi clients need the bridge first.
         if not (m.get("wifi_enabled", "false").lower() == "true"
@@ -477,6 +483,16 @@ async def apply(session: AsyncSession) -> dict:
             raise RouterModeError("Could not enable IPv4 forwarding on the host.")
         applied.append("ip_forward")
 
+        wifi_enabled = (m.get("wifi_enabled") or "false").lower() == "true"
+        radio = next((p for p in lan_members if p not in wired_lan), "")
+        if wifi_enabled and radio:
+            # Retire legacy auto-starting containers before changing the link.
+            await wifi_mod.stop()
+            await asyncio.to_thread(wifi_mod.prepare_radio, radio)
+            if not bridged:
+                # NM can drop the static address when relinquishing a standalone AP.
+                await asyncio.to_thread(wifi_mod.restore_radio_address, radio, f"{lan_address}/{lan_prefix}")
+
         # Checked against the interface we actually ended up on: with PPPoE or
         # a VLAN the address lives somewhere other than the port in the config,
         # and the public/private question is about the address that faces out.
@@ -484,8 +500,8 @@ async def apply(session: AsyncSession) -> dict:
         # interface NAME, and dnsmasq and hostapd both have to be handed the
         # bridge rather than a port that is about to become a bridge member.
         if bridged:
-            wifi_mod.create_lan_bridge(
-                wired_lan, f"{lan_address}/{lan_prefix}",
+            await asyncio.to_thread(
+                wifi_mod.create_lan_bridge, wired_lan, f"{lan_address}/{lan_prefix}",
                 # The radio keeps no address of its own: hostapd will put it
                 # in the bridge, and until then the gateway address must live
                 # in exactly one place.
@@ -515,8 +531,7 @@ async def apply(session: AsyncSession) -> dict:
         # WiFi last: it's the only step that can take the LAN interface down
         # while reconfiguring the radio, so everything else is already up if
         # it fails and the rollback has less to undo.
-        if (m.get("wifi_enabled") or "false").lower() == "true":
-            radio = next((p for p in lan_members if nc.is_wireless(p)), "")
+        if wifi_enabled:
             if not radio:
                 raise RouterModeError(
                     f"WiFi is enabled but no LAN port is a wireless adapter "

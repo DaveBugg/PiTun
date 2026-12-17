@@ -126,7 +126,46 @@ def network():
         raw = json.dumps(settings, sort_keys=True).encode()
         if not cache.exists() or cache.read_bytes() != raw:
             atomic(cache, raw)
-    return trusted(settings, json.loads(cmd("ip", "-j", "-4", "addr", "show")), upstream_address())
+    links = json.loads(cmd("ip", "-j", "-4", "addr", "show", timeout=2))
+    return trusted(settings, links, upstream_address())
+
+
+class NetworkLease:
+    """Keep one link query in flight, separate from the repair worker and HTTPS."""
+
+    def __init__(self, executor):
+        self.executor = executor
+        self.pending = None
+        self.addresses = []
+        self.expiry = self.next_check = 0
+
+    def poll(self):
+        """Return (permitted bindings, freshly verified). Never extend a stale grant."""
+        now = time.monotonic()
+        if self.pending is None and now >= self.next_check:
+            self.started = now
+            self.pending = self.executor.submit(network)
+        if self.pending is not None and self.pending.done():
+            query, self.pending = self.pending, None
+            try:
+                addresses = query.result()
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                LOG.warning("Address check unavailable (%s)", type(exc).__name__)
+                self.next_check = now + 2
+            except (ValueError, KeyError, TypeError, AttributeError):
+                # Malformed configuration is not evidence of a trusted LAN.
+                self.addresses = []
+                self.next_check = now + 5
+            else:
+                # Discard late results, including a query stalled inside the kernel.
+                if now < self.started + 20:
+                    self.addresses = addresses
+                    self.expiry = self.started + 20
+                    self.next_check = now + (10 if addresses else 2)
+                    return addresses, True
+        if now >= self.expiry:
+            self.addresses = []
+        return self.addresses, False
 
 
 def refresh_home_access(addresses):
@@ -140,7 +179,7 @@ def refresh_home_access(addresses):
         # A rule that survives a service crash cannot admit new connections
         # once the address lease expires. Never change the FORWARD chain.
         try:
-            chain = cmd("nft", "list", "chain", "inet", "pitun_router", "input")
+            chain = cmd("nft", "list", "chain", "inet", "pitun_router", "input", timeout=1)
             rules = [
                 'add set inet pitun_router rescue_home { type ipv4_addr; flags timeout; timeout 30s; }',
                 'flush set inet pitun_router rescue_home',
@@ -149,7 +188,7 @@ def refresh_home_access(addresses):
             if "@rescue_home" not in chain:
                 rules.append(f'insert rule inet pitun_router input iifname "{dev}" ip saddr {cidr} '
                              f'ip daddr @rescue_home tcp dport {PORT} ct state new accept')
-            cmd("nft", "-f", "-", data="\n".join(rules) + "\n")
+            cmd("nft", "-f", "-", data="\n".join(rules) + "\n", timeout=1)
             # A home gateway may forward the private panel zone to this box.
             # Authorizing Recovery alone must never expose a DNS resolver.
             if upstream_address("home-dns") == home:
@@ -163,7 +202,7 @@ def refresh_home_access(addresses):
                 if f"@{lease} " not in chain:
                     dns.append(f'insert rule inet pitun_router input iifname "{dev}" ip saddr {cidr} '
                                f'ip daddr @{lease} meta l4proto {{ tcp, udp }} th dport 53 ct state new counter accept')
-                cmd("nft", "-f", "-", data="\n".join(dns) + "\n")
+                cmd("nft", "-f", "-", data="\n".join(dns) + "\n", timeout=1)
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             # Docker can be down without a router table. The listener still
             # enforces the interface, destination and client subnet itself.
@@ -223,8 +262,10 @@ table ip pitun_rescue {{
 
 
 def withdraw():
-    subprocess.run(["nft", "delete", "table", "ip", "pitun_rescue"],
-                   capture_output=True, timeout=4)
+    # The redirect also expires in the kernel if nft is temporarily blocked.
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(["nft", "delete", "table", "ip", "pitun_rescue"],
+                       capture_output=True, timeout=1)
 
 
 def probe(port, path, *, ui=False):
@@ -470,7 +511,7 @@ def export_to_panel(conn, addresses, secret):
     conn.send(json.dumps(reply).encode())
 
 
-def serve(addresses, control):
+def serve(addresses, control, lease):
     certificate(addresses)
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with parent, child, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as panel:
@@ -490,17 +531,17 @@ def serve(addresses, control):
                 raise RuntimeError("HTTPS listener failed")
             parent.settimeout(0.5)
             rule = Failover()
-            refresh = next_probe = retry_route = 0
+            next_probe = retry_route = 0
             status = {}
             renew = time.monotonic() + 86400
             routed = False
             while proc.poll() is None:
                 now = time.monotonic()
-                if now >= refresh:
-                    if network() != addresses:
-                        return
+                current, verified = lease.poll()
+                if current != addresses:
+                    return
+                if verified:
                     refresh_home_access(addresses)
-                    refresh = now + 10
                 if now >= renew:
                     renew = now + 86400
                     if certificate(addresses):
@@ -515,7 +556,7 @@ def serve(addresses, control):
                     if rule.observe(status["ready"]):
                         if now >= retry_route:
                             try:
-                                cmd("nft", "-f", "-", data=fallback_script(addresses))
+                                cmd("nft", "-f", "-", data=fallback_script(addresses), timeout=1)
                                 routed = True
                             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                                 LOG.warning("Automatic redirect unavailable, HTTPS 911 remains active")
@@ -554,14 +595,22 @@ def main():
     if not re.fullmatch(rb"[A-Za-z0-9_-]{32,64}", secret):
         raise SystemExit("Invalid recovery key")
     withdraw()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=1) as links:
         control = Control(secret, pool)
+        lease = NetworkLease(links)
         while True:
-            addresses = network()
-            if addresses:
-                serve(addresses, control)
-            else:
-                time.sleep(5)
+            addresses, verified = lease.poll()
+            if not addresses or not verified:
+                time.sleep(0.5)
+                continue
+            refresh_home_access(addresses)
+            try:
+                serve(addresses, control, lease)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                LOG.warning("Recovery listener retry (%s)", type(exc).__name__)
+                time.sleep(2)
+            lease.next_check = 0
 
 
 if __name__ == "__main__":

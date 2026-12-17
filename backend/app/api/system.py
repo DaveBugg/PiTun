@@ -103,7 +103,7 @@ async def apply_system_toggles_on_boot() -> None:
             rows = (await session.exec(select(DBSettings))).all()
             m = {r.key: r.value for r in rows}
 
-        if not await asyncio.to_thread(ipv6.apply, m):
+        if not await ipv6.apply_async(m):
             _log.warning("Check host IPv6 policy in Diagnostics")
 
         # DNS over TCP
@@ -1460,7 +1460,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
 
     if patches.get("disable_ipv6") is not None:
         policy = await _load_settings_map(session)
-        if not await asyncio.to_thread(ipv6.apply, policy, explicit=True):
+        if not await ipv6.apply_async(policy, explicit=True):
             raise HTTPException(503, "Settings saved, but IPv6 policy is incomplete. Check Diagnostics.")
 
     # Apply DNS over TCP toggle via bind-mounted host /etc/resolv.conf

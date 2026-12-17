@@ -297,7 +297,7 @@ async def report(session: AsyncSession) -> dict:
     return await asyncio.to_thread(_snapshot, settings, list(rules))
 
 
-async def reconcile() -> None:
+async def reconcile(*, probe: bool = True) -> None:
     """Refresh after boot, interface changes, and external firewall reloads."""
     async with _lock:
         async with AsyncSession(get_async_engine()) as session:
@@ -306,11 +306,15 @@ async def reconcile() -> None:
         link = client_port(settings)
         # If a LAN becomes a WAN, never leave the old interface protected.
         await asyncio.to_thread(_ensure, policy if link else OFF, link)
+    # Firewall rules apply immediately, even while the LAN is being built.
+    if not probe or ipv6.network_lock.locked():
+        return
     now = time.monotonic()
     if not policy.enabled or not link or (_monitor.link == link and _monitor.last and now - _monitor.last < 120):
         return
     before = _monitor.recent(link, now)
-    sample = await asyncio.to_thread(ipv6_probe._lan, link)
+    async with ipv6.network_lock:
+        sample = await asyncio.to_thread(ipv6_probe._lan, link)
     _monitor.record(sample, now)
     if set(_monitor.recent(link, now)) - set(before):
         from app.core.events import record_event
@@ -318,10 +322,10 @@ async def reconcile() -> None:
                            title="IPv6 router or DNS announced on the client LAN", dedup_window_sec=600)
 
 
-async def watch() -> None:
+async def watch(boot: asyncio.Task | None = None) -> None:
     while True:
         try:
-            await reconcile()
+            await reconcile(probe=boot is None or boot.done())
         except Exception as exc:
             log.warning("LAN leak protection reconciliation failed (%s)", type(exc).__name__)
         await asyncio.sleep(15)
