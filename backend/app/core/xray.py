@@ -104,6 +104,10 @@ class XrayManager:
         # explicit stop (a crash keeps it), so a reload can bring a crashed
         # xray back without starting one the operator stopped on purpose.
         self.wanted = False
+        self.user_stopped = False
+        self.recovered = False
+        self._stopping = None
+        self._snapshot_task = None
 
     @property
     def is_running(self) -> bool:
@@ -178,6 +182,7 @@ class XrayManager:
     async def stop(self) -> None:
         await self._acquire_lock_or_raise("stop")
         try:
+            self.user_stopped = True
             self.wanted = False
             await self._stop_unlocked()
         finally:
@@ -221,6 +226,8 @@ class XrayManager:
         from app.core.resource_limits import xray_env
         env.update(await xray_env())          # GOMEMLIMIT, only if the operator set one
 
+        from app.core.recovery import remember, stamp
+        signature = stamp()
         self._process = await asyncio.create_subprocess_exec(
             xray_bin, "run", "-config", str(config_path),
             stdout=asyncio.subprocess.PIPE,
@@ -229,6 +236,9 @@ class XrayManager:
         )
         self._start_time = time.time()
         self.wanted = True
+        self.user_stopped = False
+        self.recovered = False
+        self._snapshot_task = asyncio.create_task(remember(self, self._process.pid, signature))
         logger.info("xray started (pid=%d)", self._process.pid)
 
         self._log_task = asyncio.create_task(self._read_logs())
@@ -247,6 +257,7 @@ class XrayManager:
         if not self.is_running:
             return
 
+        self._stopping = self._process
         logger.info("Stopping xray (pid=%d)", self._process.pid)
         try:
             self._process.send_signal(signal.SIGTERM)
@@ -259,6 +270,7 @@ class XrayManager:
                 pass
         finally:
             self._process = None
+            self._stopping = None
             self._start_time = None
             if self._log_task:
                 self._log_task.cancel()
@@ -314,9 +326,16 @@ class XrayManager:
             if connection_history.monitor_pid == process.pid:
                 connection_history.monitor_pid = None
 
-        if self._process and self._process.returncode not in (None, 0):
+        # stdout EOF can precede delivery of the child's exit status.
+        if self._process is process and self.wanted and self._stopping is not process:
+            await process.wait()
+            if self._process is not process or not self.wanted or self._stopping is process:
+                return
             logger.error("xray process died unexpectedly (rc=%s)", self._process.returncode)
-            await _apply_kill_switch_if_enabled()
+            async with self._lock:
+                if self._process is not process or not self.wanted:
+                    return
+                await _apply_kill_switch_if_enabled()
             delay = crash_backoff.next_delay()
             if delay > 3:
                 logger.warning("xray keeps crashing; next restart in %d s", delay)
@@ -333,7 +352,7 @@ class XrayManager:
             await asyncio.sleep(max(0.0, delay - 3))
             if self.is_running:
                 return
-            async with self._lock:
+            if self.wanted and self._process is process:
                 await _auto_restart_if_enabled()
 
 
@@ -369,29 +388,24 @@ async def _auto_restart_if_enabled(*, from_boot: bool = False) -> None:
 
         logger.info("Auto-restarting xray after crash (waiting 3s)...")
         await asyncio.sleep(3)
+        if xray_manager.user_stopped or xray_manager.is_running:
+            return
 
         from app.api.system import _apply_nftables, _load_settings_map, _regenerate_and_write
 
         async with AsyncSession(get_async_engine()) as session:
             await _regenerate_and_write(session)
 
-        config_path = settings.xray_config_path
-        if Path(config_path).exists():
-            proc = await asyncio.create_subprocess_exec(
-                settings.xray_binary, "run", "-test", "-config", config_path,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
-            if proc.returncode != 0:
-                logger.error("Auto-restart aborted: config verification failed:\n%s",
-                             (stderr.decode(errors="replace") + stdout.decode(errors="replace"))[-500:])
-                return
-
+        # _regenerate_and_write validated the candidate before publishing.
         # Match manual start/reload. The local resolver may need xray itself
         # to answer DNS for NaiveProxy. Resolving earlier can leave the
         # sidecar's upstream out of bypass_dst4 until the next reload.
-        await xray_manager._start_unlocked()
+        # Always acquire the process lock AFTER generation. A GeoData restore
+        # can hold the config lock while restarting the process.
+        async with xray_manager._lock:
+            if xray_manager.user_stopped or xray_manager.is_running:
+                return
+            await xray_manager._start_unlocked()
         async with AsyncSession(get_async_engine()) as session:
             await _apply_nftables(session, await _load_settings_map(session))
         logger.info("xray auto-restarted successfully")
@@ -437,7 +451,8 @@ async def _apply_kill_switch_if_enabled() -> None:
             nodes = (await session.exec(select(Node).where(Node.enabled == True))).all()
             vpn_ips = list({n.address for n in nodes if n.address})
 
-        await nftables_manager.apply_kill_switch(vpn_server_ips=vpn_ips)
+        if not await nftables_manager.apply_kill_switch(vpn_server_ips=vpn_ips):
+            logger.error("Could not install kill switch")
     except Exception as exc:
         logger.error("Failed to apply kill switch on crash: %s", exc)
 

@@ -1,4 +1,6 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
+import { IPv6Check } from '@/components/IPv6Check'
+import { LeakDiagnostics } from '@/components/LeakProtection'
 import * as React from 'react'
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -753,6 +755,8 @@ export function Diagnostics() {
       </div>
 
       <HealthChecks />
+      <IPv6Check />
+      <LeakDiagnostics />
       <RouteExplainer />
       <Resources />
       <ProcessesCard />

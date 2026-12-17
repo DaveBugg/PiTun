@@ -86,14 +86,34 @@ async def _download_file(
         raise
 
 
+async def update_pair(sources: dict[str, Optional[str]]) -> None:
+    """Download only the requested members. Commit both under one validation."""
+    from tempfile import TemporaryDirectory
+    from app.core.recovery import install_downloads
+    from app.core.config_gen import ConfigRejected
+
+    defaults = {"geoip": settings.geoip_url, "geosite": settings.geosite_url}
+    with TemporaryDirectory(prefix="pitun-geo-") as tmp:
+        folder = Path(tmp)
+        results = await asyncio.gather(*(
+            _download_file(url or defaults[key], str(folder / (key + ".dat")), progress_name=key)
+            for key, url in sources.items()
+        ), return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        try:
+            await install_downloads(folder, {key + ".dat" for key in sources})
+        except (ValueError, OSError, asyncio.TimeoutError) as exc:
+            raise ConfigRejected("GeoData verification failed. The previous pair was kept.") from exc
+
+
 async def update_geoip(url: Optional[str] = None) -> None:
-    target_url = url or settings.geoip_url
-    await _download_file(target_url, settings.xray_geoip_path, progress_name="geoip")
+    await update_pair({"geoip": url})
 
 
 async def update_geosite(url: Optional[str] = None) -> None:
-    target_url = url or settings.geosite_url
-    await _download_file(target_url, settings.xray_geosite_path, progress_name="geosite")
+    await update_pair({"geosite": url})
 
 
 async def update_mmdb(url: Optional[str] = None) -> None:
@@ -229,6 +249,8 @@ def _parse_top_level_country_codes(data: bytes) -> set[str]:
             # Group-start/end (3/4) deprecated in proto3 — stop the world.
             raise ValueError(f"unsupported wire type {wire_type} at pos {pos}")
         length, pos = _read_varint(data, pos)
+        if length > n - pos:
+            raise ValueError("truncated GeoData entry")
         entry = data[pos:pos + length]
         pos += length
         if field_num != 1:
@@ -249,8 +271,10 @@ def _parse_top_level_country_codes(data: bytes) -> set[str]:
                 ipos += 4
                 continue
             if iwire != 2:
-                break
+                raise ValueError("invalid GeoData entry")
             ilen, ipos = _read_varint(entry, ipos)
+            if ilen > len(entry) - ipos:
+                raise ValueError("truncated GeoData field")
             if ifield == 1:
                 code = entry[ipos:ipos + ilen].decode("utf-8", errors="replace")
                 if code:
@@ -262,6 +286,10 @@ def _parse_top_level_country_codes(data: bytes) -> set[str]:
                 # Keep scanning to be safe; cheap.
             else:
                 ipos += ilen
+        if ipos > len(entry):
+            raise ValueError("truncated fixed-size GeoData field")
+    if pos > n:
+        raise ValueError("truncated fixed-size GeoData entry")
     return tags
 
 

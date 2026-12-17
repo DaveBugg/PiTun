@@ -160,6 +160,9 @@ async def _trim_loop() -> None:
             raise
         except Exception as exc:
             log.warning("event trim loop error: %s", exc)
+        # A cancelled SQL transaction may finish cleanup without re-raising.
+        if asyncio.current_task().cancelling():
+            return
         await asyncio.sleep(EVENTS_TRIM_INTERVAL_SEC)
 
 

@@ -25,6 +25,51 @@ bundle building, maintenance, uninstall.
 
 ---
 
+## Host recovery
+
+`rescue/install.sh` installs `pitun-rescue.service` outside Docker. It requires
+systemd, Python 3.9+ with SQLite and SSL, OpenSSL, iproute2 and nftables. After
+the initial configuration, open **Settings → PiTun Recovery · 911** from the LAN.
+Bookmark `https://<LAN-IP>:911/` and verify certificate trust in advance. The
+administrator can download the key from the local HTTPS settings after replacing
+the factory password and confirming the current password. Keep the file in a
+password manager. A host owner can retrieve the same key with
+`sudo cat /var/lib/pitun-rescue/access.key`.
+Never post the key in chat or expose port 911 to the internet.
+
+Router mode defaults to LAN only. Access from a trusted private upstream network
+requires WAN panel access and a root-owned `/var/lib/pitun-rescue/home-network`
+containing the exact private interface IPv4 and prefix length as `IP/prefix`.
+The exception expires when the host address or subnet changes.
+
+If a home gateway forwards the panel DNS zone to this box, opt in separately
+with a root-owned `/var/lib/pitun-rescue/home-dns` file matching `home-network`.
+This permits TCP and UDP port 53 from that private subnet for **all** DNS names.
+Use it only on a trusted network. Recovery access alone leaves DNS closed.
+Removing the DNS file expires the exception for new connections within 30 seconds.
+
+In PiTun’s Group, open `/_pitun_recovery/` on the box's panel origin. This route
+requires the existing browser certificate and device permissions. Downloads of
+the recovery key are disabled over the group. Reconnect older agents to mount
+the socket. When Docker is down, use a local address instead.
+
+If Docker or the panel stops responding, open the normal LAN address. After
+two failed checks, new requests on ports 80 and 443 switch to Recovery. Use
+the direct link if necessary. Enter the key and select **Восстановить панель**
+to start Docker and check the backend, frontend and nginx. Recreating a missing
+container requires a local image. Automatic redirects return to the panel
+once it responds reliably.
+
+If startup fails and the backend is still unavailable, you can separately
+confirm restoring the latest pre-update database. Later changes will be lost.
+The old files remain in `data/.rescue-*`. Recovery attempts to roll back the
+swap if the restored backend fails its readiness check. You still need the
+original `SECRET_KEY` in `.env` to decrypt settings.
+
+The host must be running with a known private LAN IPv4 address. A cable and
+static address on the same subnet may be necessary if DHCP or Wi-Fi is down.
+If only Xray is down, use the recovery controls in the main panel.
+
 ## Script inventory
 
 ### Host install (the "everything" path lives one level up)

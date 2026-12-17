@@ -155,6 +155,9 @@ async def _trim_loop() -> None:
             raise
         except Exception as exc:
             log.warning("dns log trim loop error: %s", exc)
+        # A cancelled SQL transaction may finish cleanup without re-raising.
+        if asyncio.current_task().cancelling():
+            return
         await asyncio.sleep(DNS_LOG_TRIM_INTERVAL_SEC)
 
 

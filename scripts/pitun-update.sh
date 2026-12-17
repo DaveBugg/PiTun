@@ -404,9 +404,6 @@ apply_update() {
         return 1
     fi
 
-    status_write running 92 cleanup "Removing superseded images"
-    prune_old_images
-
     # Wait for the freshly-restarted backend to answer before calling it
     # a success — "installer exited 0" is not the same as "it came back".
     status_write running 96 health "Waiting for the backend to come back"
@@ -418,12 +415,18 @@ apply_update() {
     done
 
     if [[ -z "$now" ]]; then
+        if curl -fsS -m 5 "${API_URL}/health/ready" >/dev/null 2>&1; then
+            status_write failed 96 health "Panel is ready but the proxy is unavailable. Open PiTun Recovery." false
+            return 1
+        fi
         status_write failed 96 health "Backend did not report healthy after the update" false
         log "Backend never came back healthy — check 'docker compose ps'."
         return 1
     fi
 
     # Healthy — only now is it safe to drop the older snapshots.
+    status_write running 98 cleanup "Removing superseded images"
+    prune_old_images
     prune_old_snapshots
 
     STATE_TO="$now"

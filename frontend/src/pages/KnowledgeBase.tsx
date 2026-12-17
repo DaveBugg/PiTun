@@ -82,7 +82,7 @@ interface SectionDef {
   content: Record<Lang, React.ReactNode>
 }
 
-const openWrtOptions = '3,192.168.50.10\n6,192.168.50.10'
+const openWrtOptions = '3,192.0.2.10\n6,192.0.2.10'
 
 export const SECTIONS: SectionDef[] = [
   {
@@ -108,9 +108,9 @@ export const SECTIONS: SectionDef[] = [
         </div>
         <P><B>Check Settings → General → Network.</B> These examples assume an existing home router. Use the actual addresses from your network.</P>
         <Ul>
-          <li><B>PiTun IP</B> (192.168.50.10) is the box’s LAN address. It is read-only. Check the selected interface if the address looks wrong.</li>
-          <li><B>LAN CIDR</B> (192.168.50.0/24) describes the whole network. Here the mask is 255.255.255.0. Use the network address with its prefix.</li>
-          <li><B>Router IP</B> (192.168.50.1) identifies the existing router for reference. Check the actual route under <B>Default gateway</B> below. Editing Router IP does not change it. In Router mode configure the uplink under WAN.</li>
+          <li><B>PiTun IP</B> (192.0.2.10) is the box’s LAN address. It is read-only. Check the selected interface if the address looks wrong.</li>
+          <li><B>LAN CIDR</B> (192.0.2.0/24) describes the whole network. Here the mask is 255.255.255.0. Use the network address with its prefix.</li>
+          <li><B>Router IP</B> (192.0.2.1) identifies the existing router for reference. Check the actual route under <B>Default gateway</B> below. Editing Router IP does not change it. In Router mode configure the uplink under WAN.</li>
         </Ul>
         <P>To use a proxy, add a node or subscription, select a working node and check Diagnostics. For a single app, you can configure its SOCKS5 or HTTP proxy and leave the network unchanged.</P>
       </>,
@@ -132,9 +132,9 @@ export const SECTIONS: SectionDef[] = [
         </div>
         <P><B>Проверьте «Настройки» → «Основные» → «Сеть».</B> Ниже пример для сети с домашним роутером. Подставьте свои адреса.</P>
         <Ul>
-          <li><B>PiTun IP</B> (192.168.50.10) — адрес коробки в локальной сети. Поле только для чтения. Если адрес неожиданный, проверьте выбранный интерфейс.</li>
-          <li><B>LAN CIDR</B> (192.168.50.0/24) — адрес всей сети с длиной префикса. Здесь маска 255.255.255.0. Для коробки с адресом 192.168.50.10 и такой маской сеть начинается с 192.168.50.0.</li>
-          <li><B>Router IP</B> (192.168.50.1) — справочный адрес основного роутера. Фактический шлюз коробки виден ниже в <B>Default gateway</B>. Изменение Router IP его не меняет. В режиме роутера подключение к провайдеру настраивается в WAN.</li>
+          <li><B>PiTun IP</B> (192.0.2.10) — адрес коробки в локальной сети. Поле только для чтения. Если адрес неожиданный, проверьте выбранный интерфейс.</li>
+          <li><B>LAN CIDR</B> (192.0.2.0/24) — адрес всей сети с длиной префикса. Здесь маска 255.255.255.0. Для коробки с адресом 192.0.2.10 и такой маской сеть начинается с 192.0.2.0.</li>
+          <li><B>Router IP</B> (192.0.2.1) — справочный адрес основного роутера. Фактический шлюз коробки виден ниже в <B>Default gateway</B>. Изменение Router IP его не меняет. В режиме роутера подключение к провайдеру настраивается в WAN.</li>
         </Ul>
         <P>Для работы через прокси добавьте ноду или подписку, выберите рабочую ноду и откройте «Диагностику». Если прокси нужен только одному приложению, можно указать в нём SOCKS5 или HTTP и оставить настройки сети как есть.</P>
       </>,
@@ -148,11 +148,11 @@ export const SECTIONS: SectionDef[] = [
       en: <>
         <P>Your router keeps providing DHCP and NAT. Connect PiTun to a LAN port on that router. Leave the router’s internet (WAN) settings in place.</P>
         <ol className="list-decimal space-y-2 pl-5">
-          <li><B>Keep the address stable.</B> Reserve the box’s IPv4 address by MAC in the router’s LAN/DHCP settings, or assign a free static address outside the dynamic pool. In this example the box is 192.168.50.10 and the router is 192.168.50.1.</li>
-          <li><B>Check the box.</B> Select Gateway on the Router page. In Settings → General → Network → Configure Gateway LAN, choose the port facing your devices. Verify PiTun IP and LAN CIDR (192.168.50.0/24) and save. This reads the port’s current address. It does not assign a new one.</li>
-          <li><B>Test one phone or PC.</B> Record its original settings. Use 192.168.50.10 as both IPv4 gateway and DNS. If manual setup requires an address, give the client its own unique address and the correct mask. Reconnect and check the panel, name resolution and a site that should use the proxy.</li>
-          <li><B>Avoid a loop.</B> The box’s own Default gateway must remain 192.168.50.1. A DHCP reservation fixes its IP only. Before changing the whole pool, exclude PiTun from the new gateway option or configure its network statically with the original gateway.</li>
-          <li><B>For more devices</B>, set the router’s LAN DHCP options for those clients. Set gateway (option 3) and DNS (option 6) to 192.168.50.10. Renew the leases or reconnect. Verify the values on a client. DNS alone does not route traffic. If the router cannot supply a different gateway, keep per-device settings.</li>
+          <li><B>Keep the address stable.</B> Reserve the box’s IPv4 address by MAC in the router’s LAN/DHCP settings, or assign a free static address outside the dynamic pool. In this example the box is 192.0.2.10 and the router is 192.0.2.1.</li>
+          <li><B>Check the box.</B> Select Gateway on the Router page. In Settings → General → Network → Configure Gateway LAN, choose the port facing your devices. Verify PiTun IP and LAN CIDR (192.0.2.0/24) and save. This reads the port’s current address. It does not assign a new one.</li>
+          <li><B>Test one phone or PC.</B> Record its original settings. Use 192.0.2.10 as both IPv4 gateway and DNS. If manual setup requires an address, give the client its own unique address and the correct mask. Reconnect and check the panel, name resolution and a site that should use the proxy.</li>
+          <li><B>Avoid a loop.</B> The box’s own Default gateway must remain 192.0.2.1. A DHCP reservation fixes its IP only. Before changing the whole pool, exclude PiTun from the new gateway option or configure its network statically with the original gateway.</li>
+          <li><B>For more devices</B>, set the router’s LAN DHCP options for those clients. Set gateway (option 3) and DNS (option 6) to 192.0.2.10. Renew the leases or reconnect. Verify the values on a client. DNS alone does not route traffic. If the router cannot supply a different gateway, keep per-device settings.</li>
         </ol>
         <a className="inline-block text-brand-400 hover:underline" href="#openwrt">OpenWrt users — set up DHCP options 3 and 6 in LuCI →</a>
         <P><B>To undo</B>, restore the previous gateway and DNS on the router or the test device and renew the lease. Verify the internet works before disconnecting PiTun.</P>
@@ -160,11 +160,11 @@ export const SECTIONS: SectionDef[] = [
       ru: <>
         <P>Домашний роутер продолжает выдавать адреса по DHCP и выполнять NAT. Подключите PiTun к его LAN-порту. Настройки интернета (WAN) на основном роутере оставьте как есть.</P>
         <ol className="list-decimal space-y-2 pl-5">
-          <li><B>Закрепите адрес.</B> В разделе LAN или DHCP роутера зарезервируйте IPv4 коробки по её MAC-адресу либо назначьте коробке свободный постоянный адрес вне диапазона выдачи. В примере PiTun — 192.168.50.10, роутер — 192.168.50.1.</li>
-          <li><B>Проверьте коробку.</B> На странице «Роутер» выберите «Шлюз». Откройте «Настройки» → «Основные» → «Сеть» → «Настроить LAN шлюза». Выберите порт со стороны клиентов, сверьте PiTun IP и LAN CIDR (192.168.50.0/24), сохраните. Эта кнопка берёт уже назначенный порту адрес.</li>
-          <li><B>Начните с одного телефона или ПК.</B> Запишите исходные настройки. Укажите 192.168.50.10 как шлюз IPv4 и DNS. Если нужен ручной ввод IP, выделите устройству собственный свободный адрес и укажите маску сети. Переподключитесь, проверьте доступ к панели и открытие по имени сайта, который должен идти через прокси.</li>
-          <li><B>Как избежать петли.</B> У самой коробки в Default gateway должен остаться 192.168.50.1. Резервирование по MAC закрепляет только IP. До изменения DHCP для всей сети сделайте исключение для коробки по шлюзу или настройте её сеть статически с исходным шлюзом.</li>
-          <li><B>Чтобы подключить другие устройства</B>, в настройках DHCP локальной сети роутера задайте для них шлюз (опция 3) и DNS (опция 6) равными 192.168.50.10. Обновите аренду DHCP или переподключитесь к сети. Проверьте полученные значения на клиенте. Одной смены DNS недостаточно. Если роутер не позволяет менять шлюз, оставьте ручную настройку на устройствах.</li>
+          <li><B>Закрепите адрес.</B> В разделе LAN или DHCP роутера зарезервируйте IPv4 коробки по её MAC-адресу либо назначьте коробке свободный постоянный адрес вне диапазона выдачи. В примере PiTun — 192.0.2.10, роутер — 192.0.2.1.</li>
+          <li><B>Проверьте коробку.</B> На странице «Роутер» выберите «Шлюз». Откройте «Настройки» → «Основные» → «Сеть» → «Настроить LAN шлюза». Выберите порт со стороны клиентов, сверьте PiTun IP и LAN CIDR (192.0.2.0/24), сохраните. Эта кнопка берёт уже назначенный порту адрес.</li>
+          <li><B>Начните с одного телефона или ПК.</B> Запишите исходные настройки. Укажите 192.0.2.10 как шлюз IPv4 и DNS. Если нужен ручной ввод IP, выделите устройству собственный свободный адрес и укажите маску сети. Переподключитесь, проверьте доступ к панели и открытие по имени сайта, который должен идти через прокси.</li>
+          <li><B>Как избежать петли.</B> У самой коробки в Default gateway должен остаться 192.0.2.1. Резервирование по MAC закрепляет только IP. До изменения DHCP для всей сети сделайте исключение для коробки по шлюзу или настройте её сеть статически с исходным шлюзом.</li>
+          <li><B>Чтобы подключить другие устройства</B>, в настройках DHCP локальной сети роутера задайте для них шлюз (опция 3) и DNS (опция 6) равными 192.0.2.10. Обновите аренду DHCP или переподключитесь к сети. Проверьте полученные значения на клиенте. Одной смены DNS недостаточно. Если роутер не позволяет менять шлюз, оставьте ручную настройку на устройствах.</li>
         </ol>
         <a className="inline-block text-brand-400 hover:underline" href="#openwrt">Для OpenWrt — как задать опции DHCP 3 и 6 в LuCI →</a>
         <P><B>Как вернуть всё обратно.</B> Восстановите прежние шлюз и DNS на роутере или тестовом устройстве, обновите аренду. Убедитесь, что интернет работает, прежде чем отключать PiTun.</P>
@@ -207,36 +207,52 @@ export const SECTIONS: SectionDef[] = [
   {
     id: 'openwrt',
     title: { en: 'OpenWrt integration', ru: 'Интеграция с OpenWrt' },
-    keywords: 'LuCI DHCP-Options dnsmasq DHCPv4 static leases MAC опция 3 опция 6 параметры DHCP статическая аренда',
+    keywords: 'LuCI DHCP-Options dnsmasq DHCPv4 static leases MAC опция 3 опция 6 параметры DHCP статическая аренда IPv6 DNS leak утечка RDNSS DHCPv6 RA-Service NDP-Proxy',
     content: {
       en: <>
         <P>Use this when OpenWrt is your main router and PiTun runs in <B>Gateway</B> mode. OpenWrt still assigns addresses. Devices in this LAN will use PiTun for IPv4 traffic and DNS. Leave the WAN settings alone.</P>
+        <P>Addresses in 192.0.2.0/24 are examples for documentation. Replace them with your LAN addresses before you save.</P>
         <ol className="list-decimal space-y-3 pl-5">
-          <li><B>Give PiTun a fixed address.</B> Suppose OpenWrt is 192.168.50.1 and DHCP hands out .100 to .199. Set a free address such as 192.168.50.10/24 on the box itself. Keep its default gateway at 192.168.50.1 and use a working upstream DNS server. Check PiTun IP, LAN CIDR (192.168.50.0/24) and Router IP (192.168.50.1) in PiTun.</li>
+          <li><B>Give PiTun a fixed address.</B> Suppose OpenWrt is 192.0.2.1 and DHCP hands out .100 to .199. Set a free address such as 192.0.2.10/24 on the box itself. Keep its default gateway at 192.0.2.1 and use a working upstream DNS server. Check PiTun IP, LAN CIDR (192.0.2.0/24) and Router IP (192.0.2.1) in PiTun.</li>
           <li><B>Prevent a loop.</B> If you use Network → DHCP and DNS → Static Leases, a MAC reservation fixes only the address. Exclude the box from options 3 and 6 or set its network manually before applying them to all clients. PiTun must never receive itself as its gateway.</li>
-          <li><B>Test one device first.</B> Set its IPv4 gateway and DNS to 192.168.50.10. Keep its own IP unique. Check the PiTun panel and a website.</li>
+          <li><B>Test one device first.</B> Set its IPv4 gateway and DNS to 192.0.2.10. Keep its own IP unique. Check the PiTun panel and a website.</li>
           <li><B>Open LuCI</B> → Network → Interfaces → LAN → Edit → DHCP Server. Look for <B>DHCP-Options</B> under Advanced Settings or General Setup, depending on the version. Record the current values.</li>
           <li><B>Add two separate entries.</B> Replace the sample IP with your PiTun IP. Option 3 sets the gateway. Option 6 sets DNS. Replace existing entries for these numbers and leave other options intact.
             {'\n'}<Code>{openWrtOptions}</Code>
           </li>
           <li><B>Save &amp; Apply.</B> Return the test device to automatic settings and renew its DHCP lease or reconnect to Wi-Fi. Check that the gateway and DNS both show the PiTun IP. IPv6 and private DNS have separate settings.</li>
         </ol>
-        <P><B>To undo</B>, restore the old entries or remove the two you added. Apply and renew client leases before disconnecting PiTun.</P>
+        <P><B>Keeping clients on IPv4.</B> DHCP options 3 and 6 only affect IPv4. A phone may still use the router’s IPv6 DNS, even without an IPv6 internet route. The PiTun switch only controls the box. If the entire LAN should use IPv4, record the old settings and open LuCI over IPv4.</P>
+        <ol className="list-decimal space-y-3 pl-5">
+          <li>Go to <B>Network → Interfaces → LAN → Edit → DHCP Server → IPv6 Settings</B>. Set <B>RA-Service</B>, <B>DHCPv6-Service</B> and <B>NDP-Proxy</B> to Disabled. Keep DHCPv4 and the two options above.</li>
+          <li>To stop assigning IPv6 prefixes to this LAN, set <B>Advanced Settings → IPv6 assignment length</B> on LAN to Disabled. Leave WAN and WAN6 alone, especially if your ISP requires IPv6.</li>
+          <li>For extra protection against clients with an old or manual gateway, add a forwarding rule under <B>Network → Firewall → Traffic Rules</B>. Choose source lan, destination the internet zone (usually wan), protocol Any, action Reject and <B>Advanced Settings → Restrict to address family → IPv6 only</B>. Place it above matching allow rules. Check the family before applying so IPv4 keeps working.</li>
+          <li>Save &amp; Apply, reconnect Wi-Fi and check the gateway and DNS on a client. Old advertisements may persist until they expire. Run <a href="/diagnostics" className="text-brand-400 hover:underline">Diagnostics → IPv6 leak check</a>. When PiTun is behind another private router, use Check upstream router to inspect that network separately. Check encrypted DNS on each device.</li>
+        </ol>
+        <P><B>To undo</B>, restore the old DHCP and IPv6 values and remove any rule you added. Apply and renew client leases before disconnecting PiTun.</P>
         <P><B>Other routers.</B> If LAN DHCP has Gateway and Primary DNS fields, enter the PiTun IP in both. If it only offers DNS, set the gateway and DNS on each device. Changing DNS alone leaves the route unchanged.</P>
       </>,
       ru: <>
         <P>Этот способ подходит, если основной роутер работает на OpenWrt, а PiTun — в режиме «Шлюз». Адреса по-прежнему выдаёт OpenWrt. Устройства в этой LAN будут отправлять IPv4-трафик и DNS-запросы через PiTun. Настройки WAN оставьте как есть.</P>
+        <P>Сеть 192.0.2.0/24 используется только для примеров. Перед сохранением подставьте адреса своей локальной сети.</P>
         <ol className="list-decimal space-y-3 pl-5">
-          <li><B>Назначьте PiTun постоянный адрес.</B> Допустим, адрес OpenWrt — 192.168.50.1, а DHCP выдаёт адреса от .100 до .199. На самой коробке задайте свободный адрес вне этого диапазона, например 192.168.50.10/24. Оставьте ей шлюз 192.168.50.1 и рабочий внешний DNS. В PiTun сверьте PiTun IP, LAN CIDR (192.168.50.0/24) и Router IP (192.168.50.1).</li>
+          <li><B>Назначьте PiTun постоянный адрес.</B> Допустим, адрес OpenWrt — 192.0.2.1, а DHCP выдаёт адреса от .100 до .199. На самой коробке задайте свободный адрес вне этого диапазона, например 192.0.2.10/24. Оставьте ей шлюз 192.0.2.1 и рабочий внешний DNS. В PiTun сверьте PiTun IP, LAN CIDR (192.0.2.0/24) и Router IP (192.0.2.1).</li>
           <li><B>Исключите петлю.</B> В LuCI в разделе «Сеть» → «DHCP и DNS» → «Постоянная аренда» (Static Leases) можно закрепить IP по MAC. Шлюз и DNS при этом по-прежнему выдаёт DHCP. До применения опций 3 и 6 ко всей сети исключите из них коробку или задайте ей параметры вручную. Шлюзом самой коробки должен остаться OpenWrt.</li>
-          <li><B>Проверьте на одном устройстве.</B> Укажите ему 192.168.50.10 как шлюз IPv4 и DNS. У самого устройства должен быть свой IP. Откройте панель PiTun и любой сайт.</li>
+          <li><B>Проверьте на одном устройстве.</B> Укажите ему 192.0.2.10 как шлюз IPv4 и DNS. У самого устройства должен быть свой IP. Откройте панель PiTun и любой сайт.</li>
           <li><B>Откройте LuCI</B> → «Сеть» → «Интерфейсы» → LAN → «Изменить» → «DHCP-сервер». Найдите поле <B>«Параметры DHCP» (DHCP-Options)</B>. В разных версиях оно находится в дополнительных или основных настройках. Запишите исходные значения.</li>
           <li><B>Добавьте две строки по отдельности.</B> Подставьте вместо адреса из примера свой PiTun IP. Опция 3 задаёт шлюз, опция 6 — DNS. Если эти номера уже есть, замените их значения. Остальные опции сохраните.
             {'\n'}<Code>{openWrtOptions}</Code>
           </li>
           <li><B>Нажмите «Сохранить и применить».</B> На тестовом устройстве верните автоматическое получение настроек. Обновите аренду DHCP или переподключитесь к Wi-Fi. Убедитесь, что шлюз и DNS совпадают с адресом PiTun. IPv6 и частный DNS настраиваются отдельно.</li>
         </ol>
-        <P><B>Как отменить.</B> Верните прежние значения или удалите две добавленные строки. Примените изменения и обновите аренду на устройствах до отключения PiTun.</P>
+        <P><B>Как оставить клиентам только IPv4.</B> Опции 3 и 6 действуют только для IPv4. Телефон может обращаться к DNS роутера по IPv6 даже без выхода в интернет по IPv6. Переключатель PiTun действует на саму коробку. Если вся LAN должна работать по IPv4, запишите прежние значения и откройте LuCI по IPv4.</P>
+        <ol className="list-decimal space-y-3 pl-5">
+          <li>Откройте <B>Сеть → Интерфейсы → LAN → Изменить → DHCP-сервер → Настройки IPv6</B>. Для <B>RA-Service</B>, <B>DHCPv6-Service</B> и <B>NDP-Proxy</B> выберите «Отключено» (Disabled). Сохраните DHCPv4 и обе опции выше.</li>
+          <li>Чтобы роутер перестал назначать этой LAN префиксы IPv6, в дополнительных настройках самого интерфейса LAN отключите <B>IPv6 assignment length</B> (длину назначаемого префикса). Оставьте WAN и WAN6 без изменений, особенно если провайдеру нужен IPv6.</li>
+          <li>Для защиты от старого или вручную заданного шлюза можно добавить правило пересылки в <B>Сеть → Межсетевой экран → Правила трафика</B>. Источник lan, назначение — зона интернета (обычно wan), протокол «Любой», действие «Отклонить» (Reject). В дополнительных настройках ограничьте семейство адресов значением <B>IPv6 only</B>. Поставьте правило выше разрешающих. Перед применением проверьте семейство, чтобы сохранить доступ по IPv4.</li>
+          <li>Нажмите «Сохранить и применить». Переподключите Wi-Fi и проверьте шлюз и DNS на устройстве. Старые объявления могут действовать до истечения срока. Откройте <a href="/diagnostics" className="text-brand-400 hover:underline">Диагностика → Проверка утечек IPv6</a>. Если PiTun стоит за другим роутером в частной сети, нажмите «Проверить основной роутер». Зашифрованный DNS проверяйте на самом устройстве.</li>
+        </ol>
+        <P><B>Как отменить.</B> Верните прежние параметры DHCP и IPv6 и удалите добавленное правило, если создавали его. Примените изменения и обновите аренду на устройствах до отключения PiTun.</P>
         <P><B>На других роутерах</B> в настройках DHCP для LAN укажите IP коробки в полях «Шлюз» и «Основной DNS». Если доступен только DNS, задайте шлюз и DNS на каждом устройстве вручную. Одна смена DNS не меняет маршрут.</P>
       </>,
     },
@@ -1974,13 +1990,13 @@ export const SECTIONS: SectionDef[] = [
     keywords: 'network architecture сетевая архитектура NAT TPROXY маршрут',
     content: {
       en: <>
-        <P><B>Gateway.</B> A phone and PiTun share the existing LAN. The phone sends off-network IPv4 traffic to PiTun (192.168.50.10). PiTun sends outbound traffic to the home router (192.168.50.1). A TV using the home router as its gateway skips PiTun unless an explicit proxy or a separate rule sends it there.</P>
+        <P><B>Gateway.</B> A phone and PiTun share the existing LAN. The phone sends off-network IPv4 traffic to PiTun (192.0.2.10). PiTun sends outbound traffic to the home router (192.0.2.1). A TV using the home router as its gateway skips PiTun unless an explicit proxy or a separate rule sends it there.</P>
         <P><B>Router.</B> The phone connects to the PiTun LAN. PiTun routes traffic out via WAN and handles NAT. A Wi-Fi access point on the LAN simply connects wireless clients to that network.</P>
         <P><B>Which traffic uses a proxy?</B> For intercepted traffic, device policies and routing rules determine whether PiTun connects directly, sends the request to a node or blocks it. A direct route still uses the uplink. An unchanged public IP alone does not prove that the device skipped PiTun.</P>
         <P>Check the route for the specific device and domain in Diagnostics. DNS resolves names. Setting the DNS server alone does not change the default gateway.</P>
       </>,
       ru: <>
-        <P><B>Шлюз.</B> Телефон и PiTun находятся в одной домашней сети. Телефон отправляет IPv4-трафик за пределы сети через PiTun (192.168.50.10). Сама коробка выходит в интернет через домашний роутер (192.168.50.1). Телевизор со шлюзом 192.168.50.1 обходит PiTun, если трафик не направлен на коробку отдельным правилом или явным прокси.</P>
+        <P><B>Шлюз.</B> Телефон и PiTun находятся в одной домашней сети. Телефон отправляет IPv4-трафик за пределы сети через PiTun (192.0.2.10). Сама коробка выходит в интернет через домашний роутер (192.0.2.1). Телевизор со шлюзом 192.0.2.1 обходит PiTun, если трафик не направлен на коробку отдельным правилом или явным прокси.</P>
         <P><B>Роутер.</B> Телефон подключён к локальной сети PiTun. Коробка отправляет трафик через WAN и выполняет NAT. Точка доступа Wi-Fi в LAN просто подключает беспроводные устройства к этой сети.</P>
         <P><B>Что пойдёт через прокси?</B> Для перехваченных соединений политики устройств и правила маршрутизации определяют, куда пойдёт запрос — напрямую, через ноду или в блокировку. При прямом выходе внешний IP может остаться прежним, даже если трафик идёт через PiTun.</P>
         <P>Проверьте маршрут конкретного устройства и домена в «Диагностике». DNS отвечает за поиск адресов по имени. Смена DNS сама по себе не меняет шлюз.</P>

@@ -1,5 +1,6 @@
 """nftables TPROXY rules management for Linux transparent proxy."""
 import asyncio
+import ipaddress
 import logging
 import re
 from dataclasses import dataclass
@@ -47,7 +48,13 @@ def _validate_mac(mac: str) -> bool:
 
 
 def _validate_cidr(cidr: str) -> bool:
-    return bool(_CIDR_RE.match(cidr.strip()))
+    if not _CIDR_RE.fullmatch(cidr):
+        return False
+    try:
+        ipaddress.IPv4Network(cidr, strict=False)
+    except ValueError:
+        return False
+    return True
 
 
 async def _run_exec(*args: str) -> tuple[int, str, str]:
@@ -74,6 +81,25 @@ async def _nft(script: str) -> bool:
         logger.error("nft error: %s", stderr.decode())
         return False
     return True
+
+
+# These short-circuit only PiTun interception. Host and WAN input policy still runs.
+_LOCAL_PANEL = """
+        ip saddr @bypass_dst4 fib daddr type local tcp dport { 80, 443 } return
+        ip6 saddr { fc00::/7, fe80::/10, ::1 } fib daddr type local tcp dport { 80, 443 } return
+"""
+_PANEL_REPLY = """
+        ip6 daddr { fc00::/7, fe80::/10, ::1 } tcp sport { 80, 443 } ct direction reply ct status dnat return
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } return
+"""
+_PANEL_DNAT = """
+        meta l4proto tcp ct status dnat ct original proto-dst { 80, 443 } ip6 saddr { fc00::/7, fe80::/10 } return
+"""
+
+
+async def _replace_table(script: str) -> bool:
+    # One transaction. A syntax or set error must leave the previous guard intact.
+    return await _nft(f"add table inet {_TABLE}\ndelete table inet {_TABLE}\n" + script)
 
 
 class NftablesManager:
@@ -110,7 +136,7 @@ class NftablesManager:
         """
         if inbound_mode == "tun":
             if kill_switch:
-                await self.apply_tun_fallback(bypass_dst_cidrs=bypass_dst_cidrs)
+                return await self.apply_tun_fallback(bypass_dst_cidrs=bypass_dst_cidrs)
             else:
                 await self.flush()
             logger.info("TUN mode: kill_switch=%s", kill_switch)
@@ -125,6 +151,7 @@ class NftablesManager:
             tproxy_udp=tproxy_udp,
             dns_port=dns_port,
             block_quic=block_quic,
+            kill_switch=kill_switch,
             routing_set_specs=routing_set_specs,
         )
 
@@ -139,6 +166,7 @@ class NftablesManager:
         tproxy_udp: Optional[int] = None,
         dns_port: Optional[int] = None,
         block_quic: bool = True,
+        kill_switch: bool = False,
         routing_set_specs: Optional[Sequence[RoutingSetSpec]] = None,
     ) -> bool:
         """
@@ -195,6 +223,7 @@ class NftablesManager:
     set proxy_src4 {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {src_list} }}
     }}"""
             proxy_src_match = "        ip saddr != @proxy_src4 return\n"
@@ -258,12 +287,13 @@ table inet {_TABLE} {{
     set bypass_dst4 {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {bypass_dst_elements} }}
     }}{include_set}{proxy_src_elements}{per_set_definitions}
 
     chain prerouting {{
         type filter hook prerouting priority mangle - 1; policy accept;
-        # Skip already-marked traffic (our own outbound)
+{_LOCAL_PANEL}        # Skip already-marked traffic (our own outbound)
         meta mark 255 return
 {mac_match}{include_match}{proxy_src_match}        # Skip private / bypass destinations
         ip daddr @bypass_dst4 return
@@ -285,9 +315,11 @@ table inet {_TABLE} {{
         # set members get redirected into their own xray inbound
         # (matched there by xray router via `inboundTag`).
 {per_set_matches}        # TCP TPROXY (default — all other devices)
-        ip protocol tcp tproxy ip to 127.0.0.1:{tcp_port} meta mark set 1
+        ip protocol tcp tproxy ip to 127.0.0.1:{tcp_port} meta mark set 1 accept
         # UDP TPROXY (non-QUIC)
-        ip protocol udp tproxy ip to 127.0.0.1:{udp_port} meta mark set 1
+        ip protocol udp tproxy ip to 127.0.0.1:{udp_port} meta mark set 1 accept
+        # A TPROXY miss (listener just died) breaks its rule. Do not forward directly.
+        {"ip protocol { tcp, udp } counter drop" if kill_switch else ""}
     }}
 
     chain output {{
@@ -299,9 +331,7 @@ table inet {_TABLE} {{
     }}
 }}
 """
-        # Delete existing table first (idempotent)
-        await _run_exec("nft", "delete", "table", "inet", _TABLE)
-        ok = await _nft(script)
+        ok = await _replace_table(script)
         if ok:
             # ip rule for TPROXY: packets with mark 1 go to local routing table 100
             await _run_exec("ip", "rule", "del", "fwmark", "1", "lookup", "100")
@@ -328,12 +358,13 @@ table inet {_TABLE} {{
         vpn_elements = ""
         vpn_match = ""
         if vpn_server_ips:
-            valid_ips = [ip for ip in vpn_server_ips if _validate_cidr(ip)]
+            valid_ips = [ip for ip in vpn_server_ips if "/" not in ip and _validate_cidr(ip)]
             if valid_ips:
                 vpn_elements = f"""
     set vpn_servers {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {", ".join(valid_ips)} }}
     }}"""
                 vpn_match = "        ip daddr @vpn_servers accept\n"
@@ -343,26 +374,29 @@ table inet {_TABLE} {{
     set bypass_dst4 {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {bypass_elements} }}
     }}{vpn_elements}
+    counter guard_drops {{ }}
 
     chain prerouting {{
         type filter hook prerouting priority mangle - 1; policy accept;
-        # Kill switch: allow local, drop everything else
+{_LOCAL_PANEL}{_PANEL_REPLY}        # Kill switch: allow local, drop everything else
         ip daddr @bypass_dst4 accept
-{vpn_match}        # DROP all other traffic — kill switch active
-        drop
+        # Only the host (output) needs to reconnect to a node.
+        counter name "guard_drops" drop
     }}
 
     chain output {{
         type route hook output priority mangle; policy accept;
+        ip6 daddr {{ fc00::/7, fe80::/10, ::1 }} tcp sport {{ 80, 443 }} ct direction reply return
+        icmpv6 type {{ nd-neighbor-solicit, nd-neighbor-advert }} return
         ip daddr @bypass_dst4 accept
-{vpn_match}        drop
+{vpn_match}        counter name "guard_drops" drop
     }}
 }}
 """
-        await _run_exec("nft", "delete", "table", "inet", _TABLE)
-        ok = await _nft(script)
+        ok = await _replace_table(script)
         if ok:
             logger.warning("KILL SWITCH ACTIVE — all non-local traffic blocked")
         return ok
@@ -389,12 +423,13 @@ table inet {_TABLE} {{
     set bypass_dst4 {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {bypass_elements} }}
     }}
 
     chain forward {{
         type filter hook forward priority filter; policy accept;
-        # Allow LAN / private destinations
+{_PANEL_DNAT}{_PANEL_REPLY}        # Allow LAN / private destinations
         ip daddr @bypass_dst4 accept
         # If tun0 exists, xray handles routing — let it through
         iifname "xray0" accept
@@ -404,8 +439,7 @@ table inet {_TABLE} {{
     }}
 }}
 """
-        await _run_exec("nft", "delete", "table", "inet", _TABLE)
-        ok = await _nft(script)
+        ok = await _replace_table(script)
         if ok:
             logger.info("TUN fallback kill switch applied (forward chain)")
         return ok
@@ -452,6 +486,7 @@ table inet {_TABLE} {{
     set bypass_dst4 {{
         type ipv4_addr
         flags interval
+        auto-merge
         elements = {{ {elements} }}
     }}
 }}

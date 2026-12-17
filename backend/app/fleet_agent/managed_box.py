@@ -132,6 +132,7 @@ def install(directory, origin, profile):
                               network=network, cap_add=["NET_ADMIN"], labels={"pitun.group": origin},
                               sysctls={"net.ipv4.ip_forward": "0"}, volumes={
                                   mounts["/app/app"]: {"bind": "/app/app", "mode": "ro"},
+                                  "/etc/pitun/rescue-web": {"bind": "/run/pitun-rescue", "mode": "ro"},
                                   **{str(host_dir / filename): {"bind": "/membership/" + filename, "mode": "ro"}
                                      for filename in ("identity.json", "registration.json", "profile.json", "group.crt",
                                                       "panel/server.crt", "panel/server.key")}})

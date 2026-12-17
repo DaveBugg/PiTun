@@ -4,6 +4,34 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.0 — 2026-12-17
+
+PiTun 1.9.0 adds **Recovery** and optional **LAN leak protection**. You can repair an invalid Xray configuration from the dashboard, reach a separate recovery page if Docker is down, and check whether clients are receiving IPv6 DNS settings from another router.
+
+### ✨ What's new
+
+- **Recover from a proxy failure.** The panel starts independently of Xray. See the failed check, disable an invalid rule, validate the configuration and restart the proxy. The kill switch continues to protect forwarded traffic while you repair the configuration.
+- **Reach Recovery on port 911.** A separate host service can start Docker and repair the panel when the normal page is unavailable. Use `https://<box-ip>:911/` on a trusted LAN. The normal local address temporarily leads to Recovery during a sustained outage and returns to the panel after recovery.
+- **Protect LAN clients.** Turn on leak protection in Settings to redirect ordinary IPv4 DNS to PiTun and stop forwarded IPv6. You can block DoT and DoQ on port 853 and separately block HTTPS to selected public resolver addresses.
+- **Check the network.** Diagnostics and the network setup wizard check the actual IPv6 state and listen for router advertisements. Diagnostics also shows the host and container DNS servers, rule counters and possible unencrypted upstreams.
+
+### 🛠️ Installation and recovery
+
+- Download your per-box recovery key in **Settings** over local HTTPS before an outage. Change the factory password first. Keep the key offline. Recovery requires a working host, a reachable management address and LAN connectivity.
+- The installer preserves an existing recovery key. Database restoration requires a usable local snapshot. Keep a separate backup of your database and the matching `.env` file.
+- Recovery can check GeoData against the current configuration and help restore compatible local files. The updater distinguishes a proxy failure from an unavailable management service.
+
+### 🔧 Under the hood
+
+- The IPv6 switch checks individual interfaces and handles automatic NetworkManager profiles. A background check detects new interfaces and configuration drift.
+- Dedicated firewall rules keep DNS protection independent of the proxy lifecycle. They prevent double interception by TPROXY and block stale DNS flows before a gateway can send a route redirect.
+
+### ⚠️ Notes on upgrading
+
+- LAN leak protection is off by default. When enabled it also applies to devices excluded from proxying. Strict Private DNS may stop working if you block port 853. The optional DoH IP list covers selected resolvers only.
+- PiTun can enforce policy only on traffic that reaches the box. In a shared LAN, clients may reach another router directly. Check the dashboard for IPv6 gateway and DNS warnings.
+- The bundled Xray version remains `26.11.9`.
+
 ## v1.8.7 — 2026-12-17
 
 PiTun 1.8.7 replaces **Domains** with **Statistics**. See which destinations a device tried to reach, which route Xray selected and where connection errors occurred.

@@ -152,16 +152,14 @@ class GeoScheduler:
         await self._update_all(settings_map)
 
     async def _update_all(self, settings_map: dict[str, str]) -> None:
-        from app.core.geo import update_geoip, update_geosite, update_mmdb
-        # Run them in parallel; if one fails, the others still try.
-        results = await asyncio.gather(
-            update_geoip(settings_map.get("geoip_url")),
-            update_geosite(settings_map.get("geosite_url")),
+        from app.core.geo import update_pair, update_mmdb
+        pair, mmdb = await asyncio.gather(
+            update_pair({"geoip": settings_map.get("geoip_url"), "geosite": settings_map.get("geosite_url")}),
             update_mmdb(settings_map.get("geoip_mmdb_url")),
             return_exceptions=True,
         )
+        results = (pair, pair, mmdb)
         names = ("geoip", "geosite", "mmdb")
-        any_success = False
         succeeded = []
         failed = []
         for name, r in zip(names, results):
@@ -170,7 +168,6 @@ class GeoScheduler:
                 failed.append(name)
             else:
                 logger.info("Geo scheduler: %s updated", name)
-                any_success = True
                 succeeded.append(name)
 
         # Single rollup event per scheduler run (3 files share the same
@@ -198,20 +195,6 @@ class GeoScheduler:
                 details=f"Failed: {', '.join(failed)}",
                 dedup_window_sec=3600,
             )
-
-        # Reload xray if it's running and at least one file refreshed.
-        # xray reads geoip.dat / geosite.dat at startup AND when a config
-        # reload pulls new rule lookups; without a reload the new ranges
-        # don't take effect until the next manual restart. Reload is much
-        # cheaper than a full restart — old connections aren't dropped.
-        if any_success:
-            try:
-                from app.core.xray import xray_manager
-                if xray_manager.is_running:
-                    await xray_manager.reload()
-                    logger.info("Geo scheduler: xray reloaded to pick up new geo data")
-            except Exception as exc:
-                logger.warning("Geo scheduler: xray reload failed: %s", exc)
 
 
 geo_scheduler = GeoScheduler()

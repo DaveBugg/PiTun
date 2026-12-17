@@ -837,7 +837,7 @@ if [[ "$SKIP_HOST_PREP" != "1" ]]; then
         curl wget ca-certificates gnupg lsb-release \
         nftables iproute2 net-tools iptables \
         arp-scan dnsutils unzip jq cron \
-        sqlite3 git
+        sqlite3 git python3 openssl
 
     # avahi-daemon binds UDP/5353 — same port xray uses for DNS forwarding.
     # Stopping the service is not enough: the SOCKET unit re-activates it, and
@@ -1306,6 +1306,11 @@ if [[ "$DRY_RUN" != "1" ]]; then
             || warn "Certificate generation failed — nginx will not start and the panel will be unreachable on 80 and 443. Run scripts/gen-cert.sh manually, then: docker compose up -d"
     else
         warn "scripts/gen-cert.sh missing — nginx cannot start without a TLS cert."
+    fi
+
+    if [[ -f "$INSTALL_DIR/scripts/rescue/install.sh" ]]; then
+        bash "$INSTALL_DIR/scripts/rescue/install.sh" "$INSTALL_DIR" \
+            || warn "Host Recovery unavailable. Check pitun-rescue.service."
     fi
 
     if [[ "$USE_BUILD" == "1" ]]; then

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiTun Recovery</title><link rel="stylesheet" href="./rescue.css"><script defer src="./rescue.js"></script>
+</head><body>
+<main>
+<header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2 3.5 5.3v6C3.5 17 9 21 12 22c3-1 8.5-5 8.5-10.7v-6Z"/><path d="m8 12 3 3 5-6"/></svg><strong>PiTun Recovery</strong><small>Порт 911</small></header>
+<section>
+<h1 id="title">Проверяем коробку…</h1>
+<p id="lead">Аварийная панель работает на самом устройстве. Для проверки не нужен интернет.</p>
+<div class="checks">
+<div>Docker<span id="docker">…</span></div>
+<div>Сервер панели<span id="backend">…</span></div>
+<div>Веб-интерфейс<span id="ui">…</span></div>
+<div>Панель целиком<span id="edge">…</span></div>
+</div>
+<p id="message" role="status"></p>
+<a id="back" class="button" href="/" hidden>Открыть основную панель <span>→</span></a>
+<form hidden id="form">
+<label for="key">Аварийный ключ этой коробки</label>
+<input id="key" type="password" maxlength="64" required autocomplete="off" placeholder="Из файла PiTun Recovery">
+<p class="hint">Введите ключ из файла PiTun Recovery, который вы скачали в настройках. Пароль от основной панели здесь не подойдёт.</p>
+<button type="submit" id="repair">Восстановить панель</button>
+<details id="restore" hidden>
+<summary>Восстановление базы из копии</summary>
+<p>Обычный запуск не помог. Если проблема в базе, можно вернуть данные на момент перед обновлением. Изменения после создания копии будут потеряны. Текущие файлы сохранятся на коробке.</p>
+<code id="backup"></code>
+<label for="confirm">Для подтверждения введите RESTORE</label>
+<input id="confirm" autocomplete="off" maxlength="7">
+<button id="database" class="danger" type="button" disabled>Вернуть базу данных</button>
+</details>
+</form>
+</section>
+<details class="help"><summary>Как это работает</summary>
+<p>Кнопка запустит Docker, если он остановлен, и проверит службы PiTun. Не отвечающие службы могут перезапуститься. Связь на это время может прерваться. Правила, ноды и настройки останутся на месте.</p>
+<p>Если доступна обычная панель, а интернет не работает, откройте её и проверьте Xray. Аварийный режим не отключает защиту kill switch.</p>
+<p>Пока основная панель доступна, скачайте ключ в разделе «Настройки → PiTun Recovery · 911». Если панель уже недоступна, обратитесь к владельцу коробки.</p>
+</details>
+<footer>Локальное подключение · HTTPS</footer>
+</main></body></html>

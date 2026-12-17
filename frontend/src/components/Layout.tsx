@@ -35,9 +35,10 @@ import { useAppStore } from '@/store'
 import { useSystemStatus } from '@/hooks/useSystem'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { authApi, updateApi } from '@/api/client'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { VersionPopover } from '@/components/VersionPopover'
 import PanelUnreachableBanner from '@/components/PanelUnreachableBanner'
+import { RecoveryPanel } from '@/components/RecoveryPanel'
 import RouterConfirmBanner from '@/components/RouterConfirmBanner'
 import { AssistantPanel } from '@/components/AssistantPanel'
 import { SubscriptionRefreshTracker } from '@/components/SubscriptionRefreshTracker'
@@ -155,6 +156,7 @@ export function Layout() {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
 
+  const queryClient = useQueryClient()
   const [showChangePw, setShowChangePw] = useState(false)
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
@@ -189,6 +191,7 @@ export function Layout() {
     setPwLoading(true)
     try {
       await authApi.changePassword({ current_password: currentPw, new_password: newPw })
+      void queryClient.invalidateQueries({ queryKey: ['recovery-host'] })
       setPwSuccess('Password changed successfully')
       setCurrentPw('')
       setNewPw('')
@@ -485,36 +488,8 @@ export function Layout() {
            timer can't live inside one settings section. */}
         <PanelUnreachableBanner />
         <RouterConfirmBanner />
-        {/* Validation-error banner — shown at the top of every page when
-            the most recent xray config write failed validation. The hint
-            string is composed by `config_gen._explain_xray_stderr()` and
-            stored in the `last_xray_validation_error` Settings key.
-            Tapping "Routing" jumps to the rules table where v1.2.7's
-            self-healing banner identifies the offending rule(s). */}
-        {status?.last_xray_validation_error && (
-          <div
-            role="alert"
-            className="mx-4 mt-4 mb-0 rounded-lg border border-red-200 dark:border-red-700/60 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-200"
-          >
-            <div className="flex items-start gap-3">
-              <span className="text-lg leading-none mt-0.5">⚠</span>
-              <div className="flex-1 min-w-0">
-                <div className="font-semibold text-red-100">
-                  {t('Xray configuration validation failed', 'Валидация конфигурации Xray не прошла')}
-                </div>
-                <div className="mt-1 leading-snug wrap-break-word">
-                  {status.last_xray_validation_error}
-                </div>
-                <div className="mt-2 flex gap-3 text-xs">
-                  <Link to="/routing" className="text-red-700 dark:text-red-300 hover:text-red-100 underline">
-                    {t('Open Routing →', 'Открыть Routing →')}
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-        <Outlet />
+        <RecoveryPanel hint={status?.last_xray_validation_error} />
+        <Outlet context={{ openChangePw }} />
       </main>
 
       {/* Floating menu button — mobile-only entry point for the

@@ -289,7 +289,9 @@ class TestRegenerateAndWriteRecursion:
         )
         monkeypatch.setattr("app.core.config_gen.write_config", fake_write_config)
 
-        await _drive_regenerate()
+        from app.core.config_gen import ConfigRejected
+        with pytest.raises(ConfigRejected):
+            await _drive_regenerate()
 
         # Initial call + 5 retries = 6 max
         assert call_counter["count"] <= 6
@@ -315,7 +317,9 @@ class TestRegenerateAndWriteRecursion:
         )
         monkeypatch.setattr("app.core.config_gen.write_config", fake_write_config)
 
-        await _drive_regenerate()
+        from app.core.config_gen import ConfigRejected
+        with pytest.raises(ConfigRejected):
+            await _drive_regenerate()
 
         # Single call — no rules to disable, so no retry
         assert call_counter["count"] == 1

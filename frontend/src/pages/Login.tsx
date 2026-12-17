@@ -16,7 +16,11 @@ export function Login() {
     try {
       const data = await authApi.login({ username, password })
       localStorage.setItem('pitun_token', data.access_token)
-      window.location.href = '/'
+      if (window.location.pathname === '/settings' && window.location.hash === '#recovery-key') {
+        window.location.reload()
+      } else {
+        window.location.href = '/'
+      }
     } catch {
       setError(t('Invalid username or password', 'Неверное имя пользователя или пароль'))
     } finally {

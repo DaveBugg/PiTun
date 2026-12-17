@@ -9,6 +9,7 @@ import { useConfirm } from '@/components/ConfirmModal'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import WanSection from '@/components/WanSection'
 import { NetworkPorts, linkLabel } from '@/components/NetworkPorts'
+import { IPv6Check } from '@/components/IPv6Check'
 import { useT } from '@/hooks/useT'
 import { apiErrorText } from '@/lib/apiError'
 import { rememberLanPanel } from '@/lib/panelReachability'
@@ -366,6 +367,7 @@ export function NetworkSetup() {
             )}
             {issues.length > 0 && <Link className="inline-block text-brand-400 hover:underline" to={router || snapshot.settings.operating_mode === 'router' ? '/router' : '/settings'}>{t('Open advanced settings', 'Открыть расширенные настройки')} →</Link>}
           </section>
+          <IPv6Check wizard />
         </>}
         {error && <p role="alert" className="break-words text-red-600 dark:text-red-400">{error}</p>}
         <div className="flex flex-wrap justify-between gap-2">

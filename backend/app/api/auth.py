@@ -26,8 +26,14 @@ def _as_utc(dt: datetime) -> datetime:
 
 @router.post("/login", response_model=TokenResponse)
 async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)):
-    now = datetime.now(timezone.utc)
     user = (await session.exec(select(User).where(User.username == body.username))).first()
+    username = await check_credentials(user, body.password, session)
+    return TokenResponse(access_token=create_access_token(username), token_type="bearer")
+
+
+async def check_credentials(user: User | None, password: str, session: AsyncSession, *, failure=401) -> str:
+    """Share the account lockout between login and sensitive actions."""
+    now = datetime.now(timezone.utc)
 
     # Reject a currently-locked account before touching the password — the
     # response never reveals whether the password was right, and a locked
@@ -44,7 +50,7 @@ async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)
         user.failed_attempts = 0
         user.lock_until = None
 
-    if not user or not verify_password(body.password, user.password_hash):
+    if not user or not verify_password(password, user.password_hash):
         # Count the miss (only for a real account — never create lockout
         # state for unknown usernames, and the 401 is identical either way
         # so existence isn't leaked).
@@ -55,12 +61,10 @@ async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)
                 user.failed_attempts = 0  # the lock is the state now
             session.add(user)
             await session.commit()
-        raise HTTPException(status_code=401, detail="Invalid username or password")
+        raise HTTPException(status_code=failure, detail="Invalid username or password")
 
-    # Mint the token BEFORE any commit — `await session.commit()` expires
-    # the ORM attributes, and reading `user.username` afterwards would trip
-    # a lazy load on the async session (MissingGreenlet).
-    token = create_access_token(user.username)
+    # Save the name before commit expires the ORM attributes.
+    username = user.username
 
     # Success — drop any accumulated failures / lock.
     if user.failed_attempts or user.lock_until:
@@ -69,7 +73,7 @@ async def login(body: LoginRequest, session: AsyncSession = Depends(get_session)
         session.add(user)
         await session.commit()
 
-    return TokenResponse(access_token=token, token_type="bearer")
+    return username
 
 
 @router.post("/change-password", status_code=204)

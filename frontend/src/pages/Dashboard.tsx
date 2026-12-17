@@ -1,4 +1,5 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
+import { LeakAlert } from '@/components/LeakProtection'
 import { formatBytes, formatUptime } from '@/lib/trafficFormat'
 import { useState, useRef, useEffect } from 'react'
 import {
@@ -518,6 +519,7 @@ function DashboardContent() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {services.map((s) => <ServiceStatusTile key={s.label} {...s} />)}
       </div>
+      <LeakAlert />
 
       {/* Mode switcher */}
       <div>

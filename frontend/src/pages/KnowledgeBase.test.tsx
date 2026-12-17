@@ -52,12 +52,24 @@ it('opens the OpenWrt guide with separate entries for DHCP gateway and DNS', () 
     render(<QueryClientProvider client={client}><KnowledgeBase /></QueryClientProvider>)
     const section = document.getElementById('openwrt')!
     expect(within(section).getByRole('button', { expanded: true }).textContent).toContain('OpenWrt')
-    expect(section.querySelector('pre')?.textContent).toBe('3,192.168.50.10\n6,192.168.50.10')
+    expect(section.querySelector('pre')?.textContent).toBe('3,192.0.2.10\n6,192.0.2.10')
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'OpenWrt LuCI DHCP-Options' } })
     expect(document.getElementById('openwrt')).toBeTruthy()
     expect(document.getElementById('router-setup')).toBeNull()
   } finally {
     window.history.replaceState(null, '', '/')
+  }
+})
+
+it('explains LAN IPv6 controls and links to the leak check in both languages', () => {
+  const guide = SECTIONS.find(s => s.id === 'openwrt')!
+  for (const lang of ['en', 'ru'] as const) {
+    const view = render(guide.content[lang])
+    for (const field of ['RA-Service', 'DHCPv6-Service', 'NDP-Proxy', 'IPv6 only']) {
+      expect(view.container).toHaveTextContent(field)
+    }
+    expect(view.getByRole('link', { name: /IPv6/ })).toHaveAttribute('href', '/diagnostics')
+    view.unmount()
   }
 })
 

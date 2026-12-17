@@ -1727,21 +1727,6 @@ def _explain_xray_stderr(stderr: str) -> str | None:
     return None
 
 
-def _restore_previous_config() -> bool:
-    """Put back the config xray ran with before the last write (if any)."""
-    path = Path(settings.xray_config_path)
-    prev = path.with_suffix(path.suffix + ".prev")
-    if not prev.exists():
-        return False
-    try:
-        os.replace(prev, path)
-    except OSError as exc:
-        logger.error("Could not restore the previous xray config: %s", exc)
-        return False
-    logger.error("New xray config was rejected; the previous working config is kept")
-    return True
-
-
 async def _persist_validation_error(message: str | None) -> None:
     """Save (or clear) the last xray validation error in the Settings
     table so the UI can surface it on the Diagnostics / Dashboard page.
@@ -1790,152 +1775,85 @@ def _parse_geo_heal_target(stderr: str) -> Optional[tuple[str, str]]:
     return None
 
 
-async def write_config(
-    config: Dict[str, Any], *, validate: bool = True,
-    settings_map: Optional[Dict[str, str]] = None,
-) -> Optional[tuple[str, str]]:
-    """Serialize + validate the xray config, serialized against itself.
-
-    Several independent writers exist (API reload, circle rotation,
-    failover, crash watchdog). Overlapping runs used to truncate the same
-    file in place and validate each other's half-written JSON. The lock
-    covers write AND `xray run -test`, since the test re-reads the path.
-    """
-    async with _write_lock():
-        return await _write_config_unlocked(
-            config, validate=validate, settings_map=settings_map,
-        )
+class ConfigRejected(ValueError):
+    """The candidate must not replace the live configuration."""
 
 
-async def _write_config_unlocked(
-    config: Dict[str, Any], *, validate: bool = True,
-    settings_map: Optional[Dict[str, str]] = None,
-) -> Optional[tuple[str, str]]:
-    """Serialize config to JSON, write to disk, then (when `validate`)
-    run a pre-flight `xray run -test` to catch obviously-invalid configs
-    (typically a routing rule referencing a geosite/geoip tag absent
-    from the loaded .dat).
+async def test_file(path: Path, assets: Path) -> str | None:
+    env = {**os.environ, "XRAY_LOCATION_ASSET": str(assets)}
+    proc = await asyncio.create_subprocess_exec(
+        settings.xray_binary, "run", "-test", "-config", str(path),
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        raise
+    if proc.returncode == 0:
+        return None
+    return (stderr + b"\n" + stdout).decode(errors="replace").strip()[-4096:] or "Xray rejected config"
 
-    Validation failure does NOT block the write — semantics match
-    pre-1.2.5 behaviour where xray itself was the only validator. But
-    we log a human hint and persist it so the UI can surface it.
 
-    Returns:
-        None if validation passed (or was skipped).
-        (kind, tag) like ("geosite", "category-telemetry") if validation
-        failed with a recognisable missing-geo-tag error — caller can
-        self-heal by disabling the referencing routing rules and
-        re-writing the config (`validate=False` on the retry to avoid
-        loops).
-    """
-    import asyncio
-
-    def _write() -> None:
-        path = Path(settings.xray_config_path)
-        os.makedirs(path.parent, exist_ok=True)
-        # Write to a sibling temp file and rename over the target.
-        # `open(path, "w")` truncates in place, so a concurrent writer
-        # (scheduled circle rotation vs. an operator hitting "Reload
-        # config", failover vs. the watchdog) could interleave into a
-        # torn JSON file — which the `-test` below then validated, or
-        # worse, which xray was asked to load. os.replace is atomic on
-        # the same filesystem, so every reader sees one whole config.
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        with open(tmp, "w") as f:
+def _candidate(config: dict) -> Path:
+    import tempfile
+    folder = Path(settings.xray_config_path).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".json", mode="w", delete=False) as f:
+        try:
             json.dump(config, f, indent=2)
             f.flush()
             os.fsync(f.fileno())
-        if path.exists():
-            # The config xray runs with now: put back if the new one fails
-            # validation, so a reload never swaps in a config xray refuses.
-            prev = path.with_suffix(path.suffix + ".prev")
-            try:
-                prev.write_bytes(path.read_bytes())
-            except OSError:
-                pass
-        os.replace(tmp, path)
+        except BaseException:
+            f.close()
+            Path(f.name).unlink(missing_ok=True)
+            raise
+    return Path(f.name)
 
-    await asyncio.to_thread(_write)
-    logger.info("xray config written to %s", settings.xray_config_path)
 
-    if not validate:
-        return None
-
-    # Pre-flight validation. Skipped silently if the xray binary isn't
-    # present (test environments / CI use FastAPI in-process without
-    # the binary).
-    try:
-        if not Path(settings.xray_binary).exists():
-            return None
-
-        proc = await asyncio.create_subprocess_exec(
-            settings.xray_binary, "run", "-test", "-config", settings.xray_config_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+async def write_config(config: Dict[str, Any], *, validate: bool = True,
+                       settings_map: Optional[Dict[str, str]] = None,
+                       check_only: bool = False) -> Optional[tuple[str, str]]:
+    """Publish a complete file only after validation, including on first boot."""
+    async with _write_lock():
+        path = await asyncio.to_thread(_candidate, config)
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
-            logger.warning(
-                "xray config pre-flight validation timed out after 10s — "
-                "binary may be hung or geo data unusually large"
-            )
+            # Local development can generate configs without an installed core.
+            from app.core.xray import xray_manager
+            if validate and (check_only or xray_manager._process is not None or Path(settings.xray_binary).exists()):
+                error = await test_file(path, Path(settings.xray_geoip_path).parent)
+                if error:
+                    target = _parse_geo_heal_target(error)
+                    hint = _explain_xray_stderr(error)
+                    # Xray wraps a missing geoip.dat in "illegal IP rule".
+                    # Keep the more specific diagnosis for offline recovery.
+                    if "geoip.dat" in error.lower() or "geosite.dat" in error.lower():
+                        hint = hint or "Xray could not load GeoData. Restore the verified pair."
+                    elif "illegal ip rule" in error.lower():
+                        hint = "Xray rejected an illegal IP rule. Check address and domain types."
+                    if not hint:
+                        hint = ("Xray rejected GeoData" if "geo" in error.lower() else
+                                "Xray rejected the configuration. Check routing, DNS and node settings.")
+                    await _persist_validation_error(hint)
+                    if target and not check_only:
+                        return target
+                    raise ConfigRejected(hint)
+            if not check_only:
+                os.replace(path, settings.xray_config_path)
+            if validate and not check_only:
+                await _persist_validation_error(None)
             return None
-
-        if proc.returncode == 0:
-            # Clear any previously-stored error so the UI stops showing it.
-            await _persist_validation_error(None)
-            return None
-
-        # xray prints "Failed to start: ..." on stdout, not stderr.
-        stderr_text = stderr.decode(errors="replace")
-        failed = [ln for ln in stdout.decode(errors="replace").splitlines() if "Failed to start" in ln
-                  or ln.startswith("main:") or "infra/conf" in ln]
-        if failed:
-            stderr_text = (stderr_text + "\n" + "\n".join(failed)).strip()
-        await asyncio.to_thread(_restore_previous_config)
-        hint = _explain_xray_stderr(stderr_text)
-        tail = stderr_text.strip().splitlines()[-1] if stderr_text.strip() else "(empty stderr)"
-
-        if hint:
-            logger.error(
-                "xray config validation FAILED — %s | xray says: %s", hint, tail,
-            )
+        except (OSError, asyncio.TimeoutError) as exc:
+            hint = "Xray validation timed out" if isinstance(exc, asyncio.TimeoutError) else "Cannot verify or save Xray configuration"
             await _persist_validation_error(hint)
-        elif not stderr_text.strip():
-            # Empty-stderr case — xray bailed without any message.
-            # Assemble a fallback diagnostic from what we know on our
-            # side (xray version + inbound_mode + generated inbound
-            # protocols). This is the path the TUN footgun hit before
-            # we added explicit pattern matching — leaving the operator
-            # with "(empty stderr)" was actively misleading.
-            xray_ver = await _xray_version()
-            mode = (
-                (settings_map or {}).get("inbound_mode")
-                if settings_map
-                else await _current_inbound_mode()
-            )
-            diagnostic = _diagnose_empty_stderr(
-                xray_version=xray_ver, inbound_mode=mode, config=config,
-            )
-            logger.error("xray config validation FAILED: %s", diagnostic)
-            await _persist_validation_error(diagnostic)
-        else:
-            # Unrecognised failure mode — log the last line of stderr so the
-            # admin has something concrete to grep for.
-            logger.error(
-                "xray config validation FAILED (unrecognised reason): %s",
-                stderr_text[-500:],
-            )
-            await _persist_validation_error(f"xray validation failed: {tail}")
-
-        return _parse_geo_heal_target(stderr_text)
-    except Exception as exc:
-        # Pre-flight is advisory — never block the write on a probe error.
-        logger.debug("xray config pre-flight validation skipped: %s", exc)
-        return None
+            raise ConfigRejected(hint) from exc
+        finally:
+            path.unlink(missing_ok=True)
 
 
 # ── Proxy endpoints (per-endpoint xray processes) ───────────────────────────

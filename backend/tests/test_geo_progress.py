@@ -109,8 +109,7 @@ class TestGeoProgressEndpoint:
         # progress state SYNCHRONOUSLY (before returning 202) so the
         # immediate poll right after .mutate() sees `active=true`.
         with (
-            patch("app.core.geo.update_geoip", new=AsyncMock(return_value=None)),
-            patch("app.core.geo.update_geosite", new=AsyncMock(return_value=None)),
+            patch("app.core.geo.update_pair", new=AsyncMock(return_value=None)),
             patch("app.core.geo.update_mmdb", new=AsyncMock(return_value=None)),
             patch("app.core.geo.refresh_tag_cache", new=lambda: None),
         ):

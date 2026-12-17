@@ -88,6 +88,13 @@ def client_fixture(engine, monkeypatch):
     monkeypatch.setattr(connection_history, "connection_history", history)
     monkeypatch.setattr("app.core.healthcheck.connection_history", history)
 
+    # Do not let delayed startup change the host or race fixture inserts.
+    monkeypatch.setattr("app.main._boot_network", AsyncMock())
+    monkeypatch.setattr("app.core.ipv6.watch", AsyncMock())
+    monkeypatch.setattr("app.core.leak_guard.watch", AsyncMock())
+    monkeypatch.setattr("app.core.dns_logger.start_trim_task", lambda: None)
+    monkeypatch.setattr("app.core.events.start_trim_task", lambda: None)
+    monkeypatch.setattr("app.core.router_watchdog.router_watchdog.start", lambda: None)
     with (
         patch("app.main.create_db_and_tables"),
         patch("app.main.init_default_settings", new_callable=AsyncMock),

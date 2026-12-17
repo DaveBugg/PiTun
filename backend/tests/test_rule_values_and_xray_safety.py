@@ -96,9 +96,10 @@ async def test_rejected_config_keeps_the_previous_one(tmp_path, monkeypatch):
     saved = []
     monkeypatch.setattr(config_gen, "_persist_validation_error", mock.AsyncMock(side_effect=saved.append))
     monkeypatch.setattr(config_gen.asyncio, "create_subprocess_exec", fake_exec)
-    await config_gen.write_config({"good": False}, validate=True, settings_map={})
+    with pytest.raises(config_gen.ConfigRejected):
+        await config_gen.write_config({"good": False}, validate=True, settings_map={})
     assert json.loads(cfg.read_text()) == {"good": True}
-    assert saved and "illegal ip rule" in str(saved[-1])
+    assert saved and "illegal ip rule" in str(saved[-1]).lower()
 
 
 # ── reload brings a crashed xray back, not a stopped one ─────────────────────

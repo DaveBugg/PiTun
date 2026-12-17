@@ -272,16 +272,23 @@ jobs:
       # without an explicit `--version` flag never auto-upgrade onto
       # an in-flight beta. Beta testers opt in by running the
       # installer with `--version vX.Y.Z-beta.N`.
-      - name: Detect pre-release tag
+      # A stable tag can also be staged for an explicit on-device upgrade.
+      # Put "Release-Stage: prerelease" in the tagged commit's trailers.
+      # Promote the verified GitHub release in place to keep the tested assets.
+      - name: Detect pre-release tag or staged release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         id: prerelease
         run: |
-          if [[ "${{ github.ref_name }}" == *-* ]]; then
+          stage=$(git log -1 --format='%(trailers:key=Release-Stage,valueonly)' "$GITHUB_SHA")
+          if [[ "$GITHUB_REF_NAME" == *-* || "$stage" == prerelease ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "Tag ${{ github.ref_name }} contains a hyphen suffix → publishing as pre-release."
+            echo "Publishing $GITHUB_REF_NAME as a pre-release."
+          elif [[ -n "$stage" ]]; then
+            echo "Unrecognized Release-Stage trailer" >&2
+            exit 1
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "Tag ${{ github.ref_name }} → publishing as stable release (Latest)."
+            echo "Publishing $GITHUB_REF_NAME as Latest."
           fi
 
       # Pull the human-written section for this exact tag out of
@@ -295,12 +302,12 @@ jobs:
           # Literal-prefix match via index() (no dynamic regex) so this
           # works under mawk on the runner as well as gawk. Header format
           # is `## <tag> — <date>`, so the tag is always followed by a space.
-          awk -v hdr="## ${{ github.ref_name }} " '
+          awk -v hdr="## $GITHUB_REF_NAME " '
             index($0, hdr) == 1 { f = 1; print; next }
             f && /^## v/ { exit }
             f { print }
           ' CHANGELOG.md > RELEASE_NOTES.md
-          echo "---- release notes for ${{ github.ref_name }} ----"
+          echo "---- release notes for $GITHUB_REF_NAME ----"
           cat RELEASE_NOTES.md
 
       - name: Create / update GitHub Release with assets

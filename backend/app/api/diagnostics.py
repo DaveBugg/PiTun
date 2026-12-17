@@ -5,13 +5,48 @@ import re
 import shlex
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.core import leak_guard
 from app.database import get_session
 from app.schemas import RouteExplainRequest
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 logger = logging.getLogger(__name__)
+
+
+@router.get("/leak-protection")
+async def leak_protection(session=Depends(get_session)):
+    return await leak_guard.report(session)
+
+
+@router.put("/leak-protection", status_code=204)
+async def set_leak_protection(body: leak_guard.Policy, session=Depends(get_session)):
+    try:
+        await leak_guard.save(session, body)
+    except ValueError as exc:
+        raise HTTPException(409, "Check the LAN interface in Network settings.") from exc
+    except Exception as exc:
+        logger.error("Leak protection update failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not apply LAN protection. Check Diagnostics.") from exc
+
+
+@router.get("/ipv6")
+async def ipv6_check(session=Depends(get_session)):
+    """Inspect the current box and LAN, never a caller-supplied interface."""
+    from app.api.system import _load_settings_map
+    from app.core import ipv6_probe
+
+    return await asyncio.to_thread(ipv6_probe.inspect, await _load_settings_map(session))
+
+
+@router.get("/ipv6/uplink")
+async def ipv6_uplink(session=Depends(get_session)):
+    """Optional second check when PiTun is behind another private router."""
+    from app.api.system import _load_settings_map
+    from app.core import ipv6_probe
+
+    return await asyncio.to_thread(ipv6_probe.inspect_uplink, await _load_settings_map(session))
 
 
 async def _run(cmd: str, timeout: float = 10) -> str:

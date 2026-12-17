@@ -80,9 +80,9 @@ http.interceptors.response.use(
     return response
   },
   (error) => {
-    // A status means the box replied; only a transport failure counts as
-    // "this address is dark".
-    noteRequestOutcome(Boolean(error.response))
+    // nginx can answer while the API is down. Check for the host recovery
+    // marker in that case, too. Application errors still count as replies.
+    noteRequestOutcome(Boolean(error.response) && ![502, 503, 504].includes(error.response.status))
     if (error.response?.status === 401 && !error.config?.url?.includes('/auth/') && !error.config?.url?.includes('/system/update/status') && window.location.pathname !== '/login') {
       localStorage.removeItem('pitun_token')
       window.location.href = '/login'
@@ -427,6 +427,42 @@ export interface GatewayLanSettings {
   lan_cidr: string
   lan_interface: string
   router_ip?: string
+}
+
+export type RecoveryAction = 'check' | 'retry' | 'restore_geo' | 'restore' | 'disable'
+
+export interface RecoveryStatus {
+  reason: 'ok' | 'boot' | 'down' | 'stopped' | 'rules' | 'geo' | 'config' | 'network' | 'fallback'
+  running: boolean
+  booting: boolean
+  backup: boolean
+  fallback: boolean
+  invalid: { id: number; type: string }[]
+  kill_switch: boolean
+  guarded: boolean | null
+}
+
+export const recoveryApi = {
+  host: () => http.get<{ addresses: string[], change_password: boolean, group: boolean }>(
+    '/recovery/host', { timeout: 12000 }).then(r => r.data),
+  downloadKey: async (password: string) => {
+    const response = await http.post<Blob>('/recovery/key', { password }, {
+      baseURL: '/api', responseType: 'blob', timeout: 15000,
+    })
+    if (!response.data.size || !response.data.type.startsWith('text/plain')) throw new Error('Invalid recovery file')
+    const url = URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'PiTun-Recovery-' + window.location.hostname + '.txt'
+    document.body.append(link)
+    try { link.click() } finally {
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  },
+  status: () => http.get<RecoveryStatus>('/recovery', { timeout: 6000 }).then(r => r.data),
+  run: (action: RecoveryAction, rules: number[] = []) =>
+    http.post('/recovery', { action, rules }, { timeout: 95000 }).then(r => r.data),
 }
 
 export const systemApi = {
@@ -853,7 +889,48 @@ export interface SniScanResult {
   cert_name?: string | null
 }
 
+export interface LeakPolicy {
+  enabled: boolean
+  block_dot: boolean
+  block_doh: boolean
+}
+
+export interface LeakReport {
+  policy: LeakPolicy
+  interface: string
+  available: boolean
+  applied: boolean | null
+  counts: Partial<Record<'dns' | 'dns_miss' | 'ipv6' | 'dot' | 'doh', number>>
+  ipv6_disabled: boolean | null
+  resolvers: { host: string[] | null; container: string[] | null }
+  dns_mode: string
+  plain_exceptions: boolean
+  risks: string[]
+  monitor: 'pending' | 'observed' | 'quiet' | 'unavailable'
+}
+
+export interface IPv6Report {
+  requested: boolean
+  disabled: boolean | null
+  enabled_links: string[]
+  new_links_disabled: boolean | null
+  profile_errors: string[]
+  default_routes: string[] | null
+  public_links: string[] | null
+  private_uplink: string
+  lan: {
+    interface: string
+    status: 'observed' | 'quiet' | 'unavailable'
+    routers: Array<{ source: string; gateway: boolean; dhcpv6: boolean; dns: string[]; prefixes: string[] }>
+  }
+}
+
 export const diagnosticsApi = {
+  leakProtection: () => http.get<LeakReport>('/diagnostics/leak-protection').then(r => r.data),
+  setLeakProtection: (policy: LeakPolicy) => http.put<void>('/diagnostics/leak-protection', policy).then(r => r.data),
+  ipv6: () => http.get<IPv6Report>('/diagnostics/ipv6').then(r => r.data),
+  ipv6Uplink: () => http.get<IPv6Report['lan']>('/diagnostics/ipv6/uplink').then(r => r.data),
+
   /** Check whether a domain is a viable REALITY dest (TLS 1.3 + ALPN h2),
    *  probed through the active node when one is set. */
   sniScan: (domain: string) =>

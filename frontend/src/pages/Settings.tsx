@@ -3,11 +3,13 @@ import { useState } from 'react'
 import { Link, NavLink, useLocation, useOutlet } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { systemApi } from '@/api/client'
+import { HostRecoverySettings } from '@/components/HostRecoverySettings'
 import HostNetworkSection from '@/components/HostNetworkSection'
 import { GatewayLanSection } from '@/components/GatewayLanSection'
 import BackupSection from '@/components/BackupSection'
 import { UpdateSection } from '@/components/UpdateSection'
 import { SettingsDisclosure } from '@/components/SettingsDisclosure'
+import { LeakSettings } from '@/components/LeakProtection'
 import { ResourceLimitsForm } from '@/components/ResourceLimitsForm'
 import {
   Settings as SettingsIcon,
@@ -94,7 +96,13 @@ export function Settings() {
       setTimeout(() => setSaved(false), 2000)
     },
     onError: (err: any) => {
-      setError(err?.response?.data?.detail || err?.message || 'Failed to save settings')
+      const detail = err?.response?.data?.detail
+      if (detail === 'Settings saved, but IPv6 policy is incomplete. Check Diagnostics.') {
+        qc.invalidateQueries({ queryKey: ['system', 'settings'] })
+        setError(t(detail, 'Настройки сохранены. Не удалось полностью применить режим IPv6. Проверьте раздел «Диагностика».'))
+      } else {
+        setError(detail || err?.message || 'Failed to save settings')
+      }
     },
   })
 
@@ -223,6 +231,8 @@ export function Settings() {
   const general = (
     <div className="space-y-3">
       <UpdateSection revealKey={hash === '#update' ? key : undefined} />
+      <HostRecoverySettings />
+      <LeakSettings />
       <Link to="/setup/network" className="flex items-center gap-3 rounded-xl border border-gray-800 bg-gray-900/50 px-4 py-3 hover:border-brand-500">
         <Network className="h-4 w-4 shrink-0 text-brand-400" />
         <span className="min-w-0 flex-1">
@@ -413,7 +423,7 @@ export function Settings() {
           {toggle('auto_restart_xray', 'Auto Restart', t('Automatically restart xray on crash', 'Автоматически перезапускать xray при падении'))}
           {toggle('block_quic', 'Block QUIC', t('Block UDP/443 for better TPROXY compatibility', 'Блокировать UDP/443 для совместимости с TPROXY'))}
           {toggle('bypass_private', 'Bypass Private IPs', t('Skip proxying for 10.x, 192.168.x, etc.', 'Не проксировать трафик 10.x, 192.168.x и т.д.'), t('LAN traffic (including access to this device) will go through VPN.\nYou may lose access to the web panel!\n\nDisable?', 'LAN-трафик (включая доступ к панели) пойдёт через VPN.\nВы можете потерять доступ к веб-панели!\n\nОтключить?'))}
-          {toggle('disable_ipv6', 'Disable IPv6 (host only)', t('Disables IPv6 on THIS box only (sysctl). Does NOT stop LAN clients from using IPv6 — they get their IPv6 route from the router directly. To prevent the IPv6 bypass leak for clients, the DNS engine already returns IPv4-only answers (queryStrategy=UseIPv4).', 'Отключает IPv6 только на ЭТОЙ машине (sysctl). НЕ мешает LAN-клиентам использовать IPv6 — они получают IPv6-маршрут от роутера напрямую. Чтобы закрыть IPv6-утечку у клиентов, DNS-движок уже отдаёт только IPv4-ответы (queryStrategy=UseIPv4).'))}
+          {toggle('disable_ipv6', t('Disable IPv6 on PiTun', 'Отключить IPv6 на PiTun'), t('Applies to this box and its automatic NetworkManager profiles. Other routers can still give devices an IPv6 gateway or DNS. Run the IPv6 check in Diagnostics.', 'Действует на коробке и в её автоматических профилях NetworkManager. Другой роутер всё ещё может выдать устройствам шлюз или DNS по IPv6. Проверьте сеть в разделе «Диагностика».'))}
           {toggle('circle_http_probe', 'Circle: check internet through the node', t('Before a circle switches to a node, fetch a small page through it, not just open its port, so a node whose port answers but whose upstream is dead is skipped. Falls back to the port check if every node fails it. Adds a few seconds to a rotation; on by default.', 'Перед переключением круга на ноду загружать через неё небольшую страницу, а не только открывать порт, чтобы пропускать ноды, у которых порт отвечает, а апстрим мёртв. Если её не проходит ни одна нода, используется проверка порта. Добавляет несколько секунд к ротации; по умолчанию включено.'))}
           {toggle('chain_drift_check', 'Hourly chain check', t('Re-run the chain healthcheck every hour and flag a chain as degraded when a panel inbound or the relay route disappears (e.g. after an x-ui reinstall). Read-only; on by default.', 'Раз в час повторять проверку цепочек и помечать цепочку как degraded, если inbound на панели или маршрут релея пропали (например, после переустановки x-ui). Только чтение; по умолчанию включено.'))}
           {toggle('xui_panel_bypass', 'Bypass x-ui panels', t('Send PiTun\'s own calls to your x-ui panels straight to the VPS, not through the active node, so panels stay manageable while the node is down. Applies to every registered panel; off by default.', 'Направлять собственные запросы бэкенда к вашим x-ui панелям напрямую на VPS, а не через активную ноду, чтобы панели оставались управляемыми, пока нода лежит. Действует на все добавленные панели; по умолчанию выключено.'))}

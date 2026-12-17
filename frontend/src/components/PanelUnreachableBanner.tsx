@@ -19,6 +19,25 @@ export default function PanelUnreachableBanner() {
 
   useEffect(() => subscribeReachability(setDown), [])
 
+  useEffect(() => {
+    if (!down) return
+    const controller = new AbortController()
+    const check = () => {
+      void fetch('/.well-known/pitun-rescue', {
+        cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal,
+      }).then(async response => {
+        if (response.ok && response.headers.get('content-type')?.startsWith('application/json')
+            && (await response.json()).pitun_rescue === true && !controller.signal.aborted) {
+          // Request a new document so the host can choose its own LAN address.
+          window.location.replace('/?rescue')
+        }
+      }).catch(() => undefined)
+    }
+    check()
+    const timer = window.setInterval(check, 5000)
+    return () => { controller.abort(); window.clearInterval(timer) }
+  }, [down])
+
   if (!down) return null
   const lan = lanPanelUrl()
 

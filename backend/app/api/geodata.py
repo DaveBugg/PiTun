@@ -170,54 +170,32 @@ async def _do_update(
     do_geosite=True,
     do_mmdb=True,
 ):
-    from app.core.geo import update_geoip, update_geosite, update_mmdb
-    from app.core import geo_progress
-    import logging
     import asyncio
+    from app.core import error_log, geo_progress
+    from app.core.geo import update_pair, update_mmdb
 
-    logger = logging.getLogger(__name__)
-
-    # Per-file wrapper so an exception in one download is contained
-    # AND surfaces in the progress state with a user-readable message.
-    # Without this, asyncio.gather(return_exceptions=True) hides
-    # individual failures from the UI — the user would see "all done"
-    # even if geosite.dat 404'd.
-    async def _run(name: str, coro) -> None:
+    async def run(names, coro):
         try:
             await coro
-            geo_progress.set_stage(name, "applying")
-            geo_progress.mark_done(name)
+            for name in names:
+                geo_progress.mark_done(name)
+            if "mmdb" not in names:
+                geo_progress.mark_tag_cache_refreshed()
         except Exception as exc:
-            # The progress state is shown in the UI, so it gets the short
-            # message; the full detail is in the error log.
-            from app.core import error_log
-            geo_progress.set_error(name, error_log.record("geodata.update", exc, file=name))
-            logger.error("GeoData update error for %s", name)
-            raise
+            for name in names:
+                geo_progress.set_error(name, error_log.record("geodata.update", exc, file=name))
 
     tasks = []
+    sources = {}
     if do_geoip:
-        tasks.append(_run("geoip", update_geoip(geoip_url or None)))
+        sources["geoip"] = geoip_url
     if do_geosite:
-        tasks.append(_run("geosite", update_geosite(geosite_url or None)))
+        sources["geosite"] = geosite_url
+    if sources:
+        tasks.append(run(sources, update_pair(sources)))
     if do_mmdb:
-        tasks.append(_run("mmdb", update_mmdb(mmdb_url or None)))
-
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    any_succeeded = any(not isinstance(r, Exception) for r in results)
-
-    # Invalidate the geosite/geoip tag cache so the new file's tag set
-    # immediately takes effect for rule pre-flight validation and the
-    # /api/geo/categories autocomplete endpoint. Off-loop: the parser
-    # is sync I/O on a 5-10 MB file, ~50 ms on a Pi 4.
-    if any_succeeded:
-        try:
-            from app.core.geo import refresh_tag_cache
-            await asyncio.to_thread(refresh_tag_cache)
-            geo_progress.mark_tag_cache_refreshed()
-        except Exception as exc:
-            logger.warning("Geo tag cache refresh after update failed: %s", exc)
-
-    # Mark the whole job done — frontend polling stops one cycle
-    # later because `active` flips to False.
-    geo_progress.finish()
+        tasks.append(run(["mmdb"], update_mmdb(mmdb_url or None)))
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        geo_progress.finish()

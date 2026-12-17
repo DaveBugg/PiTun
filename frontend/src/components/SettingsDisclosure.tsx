@@ -6,13 +6,15 @@ interface SettingsDisclosureProps {
   description?: string
   icon: ReactNode
   children: ReactNode
+  id?: string
+  expanded?: boolean
 }
 
 export function SettingsDisclosure({
-  title, description, icon, children,
+  title, description, icon, children, id, expanded,
 }: SettingsDisclosureProps) {
   return (
-    <details className="group/settings rounded-xl border border-gray-800 bg-gray-900/50">
+    <details id={id} open={expanded} className="group/settings rounded-xl border border-gray-800 bg-gray-900/50">
       <summary className="flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3 hover:bg-gray-800/60 focus-visible:outline-2 focus-visible:outline-brand-500 [&::-webkit-details-marker]:hidden">
         <span className="shrink-0 text-brand-400" aria-hidden="true">{icon}</span>
         <span className="min-w-0 flex-1">

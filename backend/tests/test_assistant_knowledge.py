@@ -47,7 +47,7 @@ def test_network_onboarding_in_bundled_manual(lang):
     start = article("getting-started")
     assert all(field in start for field in ("PiTun IP", "LAN CIDR", "Router IP", "Default gateway"))
     gateway = article("router-setup")
-    assert all(item in gateway for item in ("192.168.50.10", "192.168.50.1", "DHCP", "DNS", "MAC"))
+    assert all(item in gateway for item in ("192.0.2.10", "192.0.2.1", "DHCP", "DNS", "MAC"))
     router = article("gateway-router")
     assert all(item in router for item in ("WAN", "LAN", "IPv4", "DHCP", "180"))
     assert ("Всё работает — оставить" if lang == "ru" else "Everything works — keep it") in router
@@ -56,10 +56,13 @@ def test_network_onboarding_in_bundled_manual(lang):
 @pytest.mark.parametrize("lang", ["ru", "en"])
 def test_openwrt_dhcp_guide_and_citations(lang):
     [guide] = lookup({"query": "/kb#openwrt", "lang": lang})
+    assert lookup({"query": "OpenWrt IPv6 RA-Service", "lang": lang})[0]["url"] == guide["url"]
+    for field in ("RA-Service", "DHCPv6-Service", "NDP-Proxy", "IPv6 only"):
+        assert field in guide["text"]
     assert lookup({"query": "OpenWrt LuCI", "lang": lang})[0]["url"] == guide["url"]
     assert guide["url"] == "/kb#openwrt" and "OpenWrt" in guide["title"]
-    assert "\n3,192.168.50.10\n6,192.168.50.10\n" in guide["text"]
-    assert all(term in guide["text"] for term in ("MAC", "192.168.50.1", "DHCP-Options", "Router IP"))
+    assert "\n3,192.0.2.10\n6,192.0.2.10\n" in guide["text"]
+    assert all(term in guide["text"] for term in ("MAC", "192.0.2.1", "DHCP-Options", "Router IP"))
     assert guide["next_offset"] is None
 
 

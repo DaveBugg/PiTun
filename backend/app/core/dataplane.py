@@ -81,7 +81,8 @@ async def apply_dataplane(action: Action = "reload") -> None:
             kill_switch = settings_map.get("kill_switch", "false").lower() == "true"
             if kill_switch:
                 vpn_ips = await _collect_vpn_server_ips(session)
-                await nftables_manager.apply_kill_switch(vpn_server_ips=vpn_ips)
+                if not await nftables_manager.apply_kill_switch(vpn_server_ips=vpn_ips):
+                    raise RuntimeError("Kill switch could not be armed. Stop cancelled.")
             await xray_manager.stop()
             if not kill_switch:
                 await nftables_manager.flush()

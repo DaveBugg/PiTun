@@ -224,8 +224,8 @@ NFT_TABLES=()
 if command -v nft &>/dev/null; then
     while IFS= read -r line; do
         # Lines look like: `table inet pitun {`
-        [[ "$line" =~ table\ ([a-z]+)\ pitun ]] && NFT_TABLES+=("${BASH_REMATCH[1]} pitun")
-    done < <(nft list tables 2>/dev/null | grep -E ' pitun( |$)' || true)
+        [[ "$line" =~ ^table\ ([a-z]+)\ (pitun|pitun_leak)$ ]] && NFT_TABLES+=("${BASH_REMATCH[1]} ${BASH_REMATCH[2]}")
+    done < <(nft list tables 2>/dev/null | grep -E ' pitun(_leak)?( |$)' || true)
 fi
 (( ${#NFT_TABLES[@]} > 0 )) && ok "nft tables: ${NFT_TABLES[*]}" || skip "nft tables: none"
 
@@ -308,6 +308,17 @@ fi
 echo
 info "Phase 2: docker cleanup"
 
+if [[ -f /etc/systemd/system/pitun-rescue.service ]]; then
+    if $DRY_RUN; then
+        echo "[dry-run] remove pitun-rescue.service and its dedicated host files"
+    else
+        systemctl disable --now pitun-rescue.service
+        rm -f /etc/systemd/system/pitun-rescue.service
+        systemctl daemon-reload
+        rm -rf -- /usr/local/lib/pitun-rescue /var/lib/pitun-rescue /etc/pitun/rescue-web
+    fi
+fi
+
 # `docker compose down` if we have a known install dir — cleanest path,
 # it removes containers + networks + (with -v) volumes declared in the
 # compose file. Falls through to manual rm for stragglers.
@@ -362,6 +373,17 @@ done
 # nuke unrelated dangling artefacts)
 if command -v docker &>/dev/null; then
     run "docker builder prune" docker builder prune -f
+fi
+
+# Revert only PiTun-managed automatic IPv6 profiles before removing the journal.
+if [[ -n "$INSTALL_DIR" && -f "$INSTALL_DIR/data/ipv6-profiles" ]] && command -v nmcli &>/dev/null; then
+    if confirm "Restore original IPv6 methods on PiTun-managed NetworkManager profiles?" network; then
+        while read -r uid method; do
+            [[ "$uid" =~ ^[0-9a-f-]{36}$ && "$method" =~ ^(auto|dhcp|link-local)$ ]] || continue
+            [[ "$(nmcli -g ipv6.method connection show uuid "$uid" 2>/dev/null)" == disabled ]] || continue
+            run "Restore IPv6 profile $uid" nmcli connection modify uuid "$uid" ipv6.method "$method"
+        done < "$INSTALL_DIR/data/ipv6-profiles"
+    fi
 fi
 
 # ── Phase 3 — Filesystem ─────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { networkApi, systemApi, type HostInterface } from '@/api/client'
+import { diagnosticsApi, networkApi, systemApi, type HostInterface } from '@/api/client'
 import { ConfirmProvider } from '@/components/ConfirmModal'
 import { reviewNetwork, type NetworkSnapshot } from '@/lib/networkSetup'
 import { NetworkSetup, SetupEntry } from '@/pages/NetworkSetup'
@@ -72,6 +72,7 @@ afterEach(() => {
 
 function setup(initial = '/', dismissed = false) {
   const data = snapshot()
+  vi.spyOn(diagnosticsApi, 'ipv6').mockRejectedValue(new Error('offline'))
   vi.spyOn(systemApi, 'networkSetupDismissed').mockResolvedValue(dismissed)
   const dismiss = vi.spyOn(systemApi, 'dismissNetworkSetup').mockResolvedValue(undefined)
   vi.spyOn(networkApi, 'interfaces').mockResolvedValue(data.ports)
@@ -170,6 +171,7 @@ it('shows existing differences and commits only detected values after confirmati
   const { click, put, patch } = setup()
   await click('Continue')
   expect(await screen.findByText('Gateway responded.')).toBeVisible()
+  expect(await screen.findByText('Could not check IPv6. You can try again.')).toBeVisible()
   expect(screen.getByText('192.0.2.128/25')).toBeVisible()
   expect(screen.getByText(/Saved · 192.0.2.1$/)).toBeVisible()
   await click('Continue')

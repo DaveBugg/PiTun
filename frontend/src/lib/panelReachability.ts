@@ -11,8 +11,8 @@
  *
  * So: while things work, remember the LAN address the box says it serves; when
  * requests start failing at the transport level, say where to go instead.
- * Only transport failures count — an HTTP error means the box answered, which
- * is a different problem entirely.
+ * Transport failures and unavailable upstreams count. The browser only
+ * switches to Recovery after the host confirms it has taken over.
  */
 
 const LAN_KEY = 'pitun_lan_panel_url'
@@ -40,6 +40,19 @@ export function rememberLanPanel(ipv4: string | null | undefined) {
 export function lanPanelUrl(): string | null {
   const url = localStorage.getItem(LAN_KEY)
   return url && url !== window.location.origin ? url : null
+}
+
+/** Match the host listener. A router's upstream address is never a fallback. */
+export function recoveryLanUrl(router: boolean, lan?: string | null, gateway?: string) {
+  const ip = router ? lan : gateway
+  if (!ip) return null
+  const parts = ip.split('.')
+  if (parts.length !== 4 || !parts.every(part => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)) {
+    return null
+  }
+  const [a, b] = parts.map(Number)
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    ? 'https://' + ip + ':911/' : null
 }
 
 export function noteRequestOutcome(reachedServer: boolean) {

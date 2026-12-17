@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.core import ipv6
 from app.core.dataplane import dispatch_dataplane
 from app.core.network_config import read_interface_address
 from app.database import get_async_engine, get_session
@@ -80,7 +81,6 @@ def _detect_cidr(interface: str) -> str:
         return ""
 
 
-_HOST_PROC_SYS = "/host/proc_sys"   # bind-mounted from host /proc/sys
 _HOST_RESOLV = "/host/resolv.conf"  # bind-mounted from host /etc/resolv.conf
 
 
@@ -103,16 +103,8 @@ async def apply_system_toggles_on_boot() -> None:
             rows = (await session.exec(select(DBSettings))).all()
             m = {r.key: r.value for r in rows}
 
-        # IPv6
-        disable_ipv6 = m.get("disable_ipv6", "false").lower() == "true"
-        val = "1" if disable_ipv6 else "0"
-        for path in ("net/ipv6/conf/all/disable_ipv6", "net/ipv6/conf/default/disable_ipv6"):
-            try:
-                with open(f"{_HOST_PROC_SYS}/{path}", "w") as f:
-                    f.write(val)
-            except Exception:
-                pass
-        _log.info("Applied disable_ipv6=%s on boot", disable_ipv6)
+        if not await asyncio.to_thread(ipv6.apply, m):
+            _log.warning("Check host IPv6 policy in Diagnostics")
 
         # DNS over TCP
         dns_over_tcp = m.get("dns_over_tcp", "false").lower() == "true"
@@ -142,16 +134,6 @@ async def apply_system_toggles_on_boot() -> None:
 
     except Exception as exc:
         _log.warning("Failed to apply system toggles on boot: %s", exc)
-
-
-def _detect_sysctl_bool(key: str, fallback: bool) -> bool:
-    """Read a sysctl value from host /proc/sys (bind-mounted)."""
-    try:
-        proc_path = _HOST_PROC_SYS + "/" + key.replace(".", "/")
-        with open(proc_path) as f:
-            return f.read().strip() == "1"
-    except Exception:
-        return fallback
 
 
 def _detect_resolv_use_vc(fallback: bool) -> bool:
@@ -413,7 +395,7 @@ async def _apply_nftables(session: AsyncSession, settings_map: dict) -> str:
             tproxy_port=rs.tproxy_port,
         ))
 
-    await nftables_manager.apply_rules(
+    applied = await nftables_manager.apply_rules(
         inbound_mode=inbound_mode,
         bypass_macs=bypass_macs,
         bypass_dst_cidrs=bypass_dsts,
@@ -426,6 +408,8 @@ async def _apply_nftables(session: AsyncSession, settings_map: dict) -> str:
         kill_switch=settings_map.get("kill_switch", "false").lower() == "true",
         routing_set_specs=routing_set_specs,
     )
+    if applied is False:
+        raise RuntimeError("Could not apply traffic rules")
     return inbound_mode
 
 
@@ -801,7 +785,7 @@ async def get_settings(session: AsyncSession = Depends(get_session)):
         wan_static_dns=m.get("wan_static_dns", ""),
         wan_pppoe_user=m.get("wan_pppoe_user", ""),
         wan_pppoe_service=m.get("wan_pppoe_service", ""),
-        disable_ipv6=_detect_sysctl_bool("net.ipv6.conf.all.disable_ipv6", m.get("disable_ipv6", "false").lower() == "true"),
+        disable_ipv6=ipv6.requested(m),
         dns_over_tcp=_detect_resolv_use_vc(m.get("dns_over_tcp", "false").lower() == "true"),
         health_interval=_int("health_interval", env_settings.health_interval),
         health_timeout=_int("health_timeout", env_settings.health_timeout),
@@ -1474,15 +1458,10 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
                 f"mode and the network was left as it was. {exc}",
             )
 
-    # Apply IPv6 toggle via bind-mounted host /proc/sys
-    if "disable_ipv6" in patches:
-        val = "1" if patches["disable_ipv6"] else "0"
-        for path in ("net/ipv6/conf/all/disable_ipv6", "net/ipv6/conf/default/disable_ipv6"):
-            try:
-                with open(f"{_HOST_PROC_SYS}/{path}", "w") as f:
-                    f.write(val)
-            except Exception:
-                pass
+    if patches.get("disable_ipv6") is not None:
+        policy = await _load_settings_map(session)
+        if not await asyncio.to_thread(ipv6.apply, policy, explicit=True):
+            raise HTTPException(503, "Settings saved, but IPv6 policy is incomplete. Check Diagnostics.")
 
     # Apply DNS over TCP toggle via bind-mounted host /etc/resolv.conf
     if "dns_over_tcp" in patches:
@@ -1545,19 +1524,9 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
-async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: int = 0) -> None:
-    """Re-generate xray config from current DB state and write it to
-    disk, with pre-flight `xray run -test` validation.
-
-    Self-healing (since v1.2.7): if validation fails because a routing
-    rule references a geosite/geoip tag absent from the loaded `.dat`,
-    we auto-disable the offending rules, append them to
-    `Settings.auto_disabled_rules` (JSON list — surfaced by the
-    frontend as a banner above the Routing table), and recursively
-    retry the write with the smaller ruleset. Bounded to 5 attempts
-    so a pathological `.dat` mismatch can't infinite-loop.
-    """
-    from app.core.config_gen import generate_config, write_config, collect_routing_set_context
+async def _build_config(session: AsyncSession, *, skip_rules: frozenset[int] = frozenset()) -> dict:
+    from app.core.config_gen import generate_config, collect_routing_set_context, ConfigRejected
+    from app.core.recovery import invalid_rules
 
     settings_map = await _load_settings_map(session)
     mode = settings_map.get("mode", "rules")
@@ -1584,17 +1553,27 @@ async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: i
         # Xray emits dial failures at Info. Only the child process needs this
         # level. The reader filters it before the UI and DNS collectors.
         settings_map = {**settings_map, "log_level": "info"}
-    config = generate_config(
+    rules = [r for r in rules if r.id not in skip_rules]
+    invalid = invalid_rules(rules)
+    if invalid:
+        raise ConfigRejected(f"Invalid routing rule #{invalid[0]['id']} ({invalid[0]['type']})")
+    return generate_config(
         active_node, all_nodes, rules, mode, settings_map, dns_rules, balancer_groups,
         routing_sets=routing_sets, device_set_macs=device_set_macs,
         active_circle_id=active_circle_id, active_circle_node_ids=active_circle_node_ids,
     )
 
-    # On retry passes we skip pre-flight to avoid recursive cost — the
-    # outer attempt's pre-flight already proved which rules are bad,
-    # and disabling them can't introduce new validation issues. Last
-    # write of a healing chain re-runs with validate=True so the
-    # success path clears `last_xray_validation_error`.
+
+async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: int = 0) -> None:
+    from app.core.config_gen import write_config, ConfigRejected, _persist_validation_error
+    from app.core.recovery import available
+
+    try:
+        config = await _build_config(session)
+    except Exception as exc:
+        hint = str(exc) if isinstance(exc, ConfigRejected) else "Cannot generate Xray configuration"
+        await _persist_validation_error(hint)
+        raise ConfigRejected(hint) from exc
     heal_target = await write_config(config, validate=True)
 
     # Strict shape check — `heal_target` should be either None or a
@@ -1611,13 +1590,16 @@ async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: i
     ):
         return
 
+    if available():
+        # A bad GeoData pair must not silently disable working policy.
+        raise ConfigRejected("Missing GeoData category. Restore the verified pair.")
     if _self_heal_attempts >= 5:
         # Give up: keep the current `last_xray_validation_error` set so
         # the admin still sees the underlying problem; don't loop.
         logger.error(
             "Self-heal exhausted (5 attempts) — leaving last_xray_validation_error in place"
         )
-        return
+        raise ConfigRejected("GeoData validation failed after retries")
 
     kind, tag = heal_target
     disabled_now = await _self_heal_disable_geo_rules(session, kind, tag)
@@ -1629,7 +1611,7 @@ async def _regenerate_and_write(session: AsyncSession, *, _self_heal_attempts: i
             "Self-heal: xray rejected %s:%s but no enabled rule references it; "
             "leaving config + error untouched", kind, tag,
         )
-        return
+        raise ConfigRejected("Missing GeoData category")
 
     logger.info(
         "Self-heal disabled %d rule(s) referencing %s:%s — retrying config write (attempt %d)",
