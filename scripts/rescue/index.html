@@ -4,37 +4,45 @@
 <title>PiTun Recovery</title><link rel="stylesheet" href="./rescue.css"><script defer src="./rescue.js"></script>
 </head><body>
 <main>
-<header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2 3.5 5.3v6C3.5 17 9 21 12 22c3-1 8.5-5 8.5-10.7v-6Z"/><path d="m8 12 3 3 5-6"/></svg><strong>PiTun Recovery</strong><small>Порт 911</small></header>
+<header>
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2 3.5 5.3v6C3.5 17 9 21 12 22c3-1 8.5-5 8.5-10.7v-6Z"/><path d="m8 12 3 3 5-6"/></svg>
+<div class="brand"><strong>PiTun Recovery</strong><small data-en="Port 911">Порт 911</small></div>
+<div class="language" role="group" aria-label="Язык" id="languages">
+<button type="button" lang="en" aria-label="English" aria-pressed="false">EN</button>
+<span aria-hidden="true"></span>
+<button type="button" lang="ru" aria-label="Русский" aria-pressed="true">RU</button>
+</div>
+</header>
 <section>
-<h1 id="title">Проверяем коробку…</h1>
-<p id="lead">Аварийная панель работает на самом устройстве. Для проверки не нужен интернет.</p>
+<h1 id="title" data-en="Checking your device…">Проверяем коробку…</h1>
+<p id="lead" data-en="Recovery runs on this device. You can check it without an internet connection.">Аварийная панель работает на самом устройстве. Для проверки не нужен интернет.</p>
 <div class="checks">
 <div>Docker<span id="docker">…</span></div>
-<div>Сервер панели<span id="backend">…</span></div>
-<div>Веб-интерфейс<span id="ui">…</span></div>
-<div>Панель целиком<span id="edge">…</span></div>
+<div><div class="part" data-en="Panel server">Сервер панели</div><span id="backend">…</span></div>
+<div><div class="part" data-en="Web interface">Веб-интерфейс</div><span id="ui">…</span></div>
+<div><div class="part" data-en="Panel access">Панель целиком</div><span id="edge">…</span></div>
 </div>
 <p id="message" role="status"></p>
-<a id="back" class="button" href="/" hidden>Открыть основную панель <span>→</span></a>
+<a id="back" class="button" href="/" hidden><span data-en="Open the main panel">Открыть основную панель</span> →</a>
 <form hidden id="form">
-<label for="key">Аварийный ключ этой коробки</label>
+<label for="key" data-en="Recovery key for this device">Аварийный ключ этой коробки</label>
 <input id="key" type="password" maxlength="64" required autocomplete="off" placeholder="Из файла PiTun Recovery">
-<p class="hint">Введите ключ из файла PiTun Recovery, который вы скачали в настройках. Пароль от основной панели здесь не подойдёт.</p>
-<button type="submit" id="repair">Восстановить панель</button>
+<p class="hint" data-en="Enter the key from the PiTun Recovery file you downloaded in Settings. Your main panel password will not work here.">Введите ключ из файла PiTun Recovery, который вы скачали в настройках. Пароль от основной панели здесь не подойдёт.</p>
+<button type="submit" id="repair" data-en="Repair the panel">Восстановить панель</button>
 <details id="restore" hidden>
-<summary>Восстановление базы из копии</summary>
-<p>Обычный запуск не помог. Если проблема в базе, можно вернуть данные на момент перед обновлением. Изменения после создания копии будут потеряны. Текущие файлы сохранятся на коробке.</p>
+<summary data-en="Restore the database from a backup">Восстановление базы из копии</summary>
+<p data-en="The panel could not start. If the database is damaged, you can restore its state from before the update. You will lose changes made after this backup. The device will keep a copy of the current files.">Обычный запуск не помог. Если проблема в базе, можно вернуть данные на момент перед обновлением. Изменения после создания копии будут потеряны. Текущие файлы сохранятся на коробке.</p>
 <code id="backup"></code>
-<label for="confirm">Для подтверждения введите RESTORE</label>
+<label for="confirm" data-en="Type RESTORE to confirm">Для подтверждения введите RESTORE</label>
 <input id="confirm" autocomplete="off" maxlength="7">
-<button id="database" class="danger" type="button" disabled>Вернуть базу данных</button>
+<button id="database" class="danger" type="button" disabled data-en="Restore database">Вернуть базу данных</button>
 </details>
 </form>
 </section>
-<details class="help"><summary>Как это работает</summary>
-<p>Кнопка запустит Docker, если он остановлен, и проверит службы PiTun. Не отвечающие службы могут перезапуститься. Связь на это время может прерваться. Правила, ноды и настройки останутся на месте.</p>
-<p>Если доступна обычная панель, а интернет не работает, откройте её и проверьте Xray. Аварийный режим не отключает защиту kill switch.</p>
-<p>Пока основная панель доступна, скачайте ключ в разделе «Настройки → PiTun Recovery · 911». Если панель уже недоступна, обратитесь к владельцу коробки.</p>
+<details class="help"><summary data-en="How recovery works">Как это работает</summary>
+<p data-en="Repair starts Docker if needed and checks PiTun services. Unresponsive services may restart, briefly interrupting your connection. Your rules, nodes and settings are preserved.">Кнопка запустит Docker, если он остановлен, и проверит службы PiTun. Не отвечающие службы могут перезапуститься. Связь на это время может прерваться. Правила, ноды и настройки останутся на месте.</p>
+<p data-en="If the main panel opens but the internet is down, check Xray in the main panel. Recovery keeps the kill switch in place.">Если доступна обычная панель, а интернет не работает, откройте её и проверьте Xray. Аварийный режим не отключает защиту kill switch.</p>
+<p data-en="While the main panel is available, download your key from Settings → PiTun Recovery · 911. If you have lost access, contact the device owner.">Пока основная панель доступна, скачайте ключ в разделе «Настройки → PiTun Recovery · 911». Если панель уже недоступна, обратитесь к владельцу коробки.</p>
 </details>
-<footer>Локальное подключение · HTTPS</footer>
+<footer data-en="Local connection · HTTPS">Локальное подключение · HTTPS</footer>
 </main></body></html>

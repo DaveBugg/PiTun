@@ -725,7 +725,10 @@ DNS_UPSTREAM_TAG = "pitun-dns"
 
 
 def dns_outbound_setting(settings_map: Dict[str, str]) -> str:
-    """Normalised `dns_outbound`: "" (not set), "direct" or "node-<id>"."""
+    """Only opt-in DNS pools use the isolated loopback switch."""
+    from app.core import dns_policy
+    if dns_policy.pool_key(settings_map):
+        return dns_policy.SWITCH_TAG
     val = (settings_map.get("dns_outbound") or "").strip()
     if val == "direct":
         return val
@@ -763,10 +766,7 @@ def _build_dns_section(
     dns_rules: Optional[List[DNSRule]] = None,
 ) -> Dict[str, Any]:
     """Build the xray DNS configuration section from settings and DNS rules."""
-    dns_mode = settings_map.get("dns_mode", "plain")
-    dns_upstream = settings_map.get("dns_upstream", "8.8.8.8")
-    dns_upstream_secondary = settings_map.get("dns_upstream_secondary", "").strip()
-    dns_fallback = settings_map.get("dns_fallback", "8.8.8.8").strip()
+    from app.core import dns_policy
     fakedns_enabled = settings_map.get("fakedns_enabled", "false").lower() == "true"
     fakedns_pool = settings_map.get("fakedns_pool", "198.18.0.0/15")
     fakedns_pool_size = int(settings_map.get("fakedns_pool_size", "65535"))
@@ -794,92 +794,34 @@ def _build_dns_section(
     if query_strategy not in ("UseIP", "UseIPv4", "UseIPv6"):
         query_strategy = "UseIPv4"
 
-    # Format primary upstream based on mode
-    if dns_mode == "doh":
-        primary_addr = f"https://{dns_upstream}/dns-query" if not dns_upstream.startswith("http") else dns_upstream
-    elif dns_mode == "dot":
-        # NB: xray-core does NOT support native DoT (see issue #786, PR #2042
-        # closed as draft). We fall back to plaintext DNS-over-TCP on port 53
-        # — not encrypted, but at least functional. UI labels this mode as
-        # "DNS over TCP (not encrypted)".
-        primary_addr = f"tcp://{dns_upstream}:53"
-    else:
-        primary_addr = dns_upstream
-
     dns_servers: List[Any] = []
-
-    # FakeDNS first if enabled
     if fakedns_enabled:
         dns_servers.append("fakedns")
 
-    # CN bypass: use 114.114.114.114 for CN domains
+    # Xray uses the first server if no candidate remains. Keep defaults first
+    # and isolate scoped servers from the global fallback pool in both modes.
+    for addr in dns_policy.upstreams(settings_map):
+        entry = {"address": addr, "outboundTag": "direct"}
+        if dns_outbound_setting(settings_map):
+            entry["tag"] = DNS_UPSTREAM_TAG
+        dns_servers.append(entry)
+
+    def scoped(addr: str, domains: list[str], tag: str) -> None:
+        if domains:
+            dns_servers.append({
+                "address": addr, "domains": domains, "tag": tag, "outboundTag": "direct",
+                "skipFallback": True,
+                "finalQuery": disable_fallback or dns_policy.local_resolver(addr),
+            })
+
+    for rule in sorted((r for r in dns_rules or [] if r.enabled), key=lambda r: r.order):
+        scoped(dns_policy.address(rule.dns_server, rule.dns_type or "plain"),
+               [d.strip() for d in rule.domain_match.split(",") if d.strip()], "pitun-dns-rule")
     if bypass_cn_dns:
-        dns_servers.append({
-            "address": "114.114.114.114",
-            "domains": ["geosite:cn"],
-            "tag": "cn-dns",
-        })
-
-    # RU bypass: use Yandex DNS (77.88.8.8) for RU domains
+        scoped("114.114.114.114", ["geosite:cn"], "cn-dns")
     if bypass_ru_dns:
-        dns_servers.append({
-            "address": "77.88.8.8",
-            "domains": ["domain:ru", "domain:su", "domain:xn--p1ai"],
-            "tag": "ru-dns",
-        })
-
-    # Add per-rule DNS servers from DNSRule table (grouped by formatted address)
-    #
-    # Each DNSRule has both `dns_server` (host/ip) and `dns_type`
-    # (plain/doh/dot). We format the address the same way as the global
-    # upstream — so a rule with type=doh → `https://...`, type=dot →
-    # `tcp://...:53` (xray-core has no native DoT; same caveat as upstream).
-    # If the user already typed a scheme (https://, tcp://, quic+local://),
-    # we pass it through unchanged.
-    def _format_rule_addr(host: str, rtype: str) -> str:
-        h = host.strip()
-        # Already a scheme URL? pass through
-        if "://" in h or h.lower() in ("localhost", "fakedns"):
-            return h
-        if rtype == "doh":
-            return f"https://{h}/dns-query"
-        if rtype == "dot":
-            # xray-core does not support native DoT — fall back to plaintext
-            # DNS-over-TCP on port 53. See config_gen's primary-upstream note.
-            return f"tcp://{h}:53"
-        return h  # plain
-
-    if dns_rules:
-        server_to_domains: Dict[str, List[str]] = {}
-        for rule in sorted([r for r in dns_rules if r.enabled], key=lambda r: r.order):
-            key = _format_rule_addr(rule.dns_server, (rule.dns_type or "plain"))
-            if key not in server_to_domains:
-                server_to_domains[key] = []
-            for domain in rule.domain_match.split(","):
-                domain = domain.strip()
-                if domain:
-                    server_to_domains[key].append(domain)
-
-        for server_addr, domains in server_to_domains.items():
-            entry: Dict[str, Any] = {"address": server_addr, "domains": domains}
-            dns_servers.append(entry)
-
-    # Primary upstream
-    dns_servers.append(primary_addr)
-
-    # Secondary upstream (if set and different from primary)
-    if dns_upstream_secondary and dns_upstream_secondary != dns_upstream:
-        if dns_mode == "doh":
-            sec_addr = f"https://{dns_upstream_secondary}/dns-query" if not dns_upstream_secondary.startswith("http") else dns_upstream_secondary
-        elif dns_mode == "dot":
-            sec_addr = f"tcp://{dns_upstream_secondary}:53"
-        else:
-            sec_addr = dns_upstream_secondary
-        dns_servers.append(sec_addr)
-
-    # Fallback DNS (if set and different from primary/secondary)
-    if dns_fallback and dns_fallback not in (dns_upstream, dns_upstream_secondary):
-        dns_servers.append(dns_fallback)
+        scoped(dns_policy.address(dns_policy.RU_SERVER, dns_policy.ru_mode(settings_map)),
+               dns_policy.RU_DOMAINS, "ru-dns")
 
     # Pin DNS server IPs in hosts to prevent xray from trying to resolve
     # "tls://8.8.8.8" as a domain through its own DNS (recursive loop)
@@ -895,54 +837,11 @@ def _build_dns_section(
             ip = m.group(1)
             dns_hosts[ip] = ip  # identity mapping — skip resolution
 
-    # Pin every DNS server entry to the `direct` outbound (since v1.3.5).
-    #
-    # xray-core treats DNS-upstream connections as regular outbound dials
-    # — meaning they pass through the user's routing rules. That's a
-    # footgun: a perfectly legitimate "everything-via-proxy" routing
-    # rule (e.g. `port: 0-65535 → proxy` or `geoip:!ru → proxy`) ALSO
-    # captures the DNS resolver's own connection to 8.8.8.8:53,
-    # tunnelling it through the active node. If the node is flaky or
-    # under handshake-failure, the whole DNS layer dies — and with
-    # broken DNS, nothing else resolves either. A catch-all proxy rule
-    # plus one transient handshake failure is enough to lock up both
-    # the API and the proxy.
-    #
-    # The `outboundTag` field on a DNS server config is exactly the
-    # escape hatch — xray short-circuits routing for THAT server's
-    # upstream connections and dials via the named outbound. Pinning
-    # to `direct` means DNS always resolves over the host's normal
-    # network path, regardless of what the user's routing rules say.
-    # Privacy-wise this is the standard pattern: DNS-over-TCP/53 is
-    # not encrypted anyway, and forcing it through the proxy adds a
-    # circular dependency (the proxy node's address itself needs to
-    # be resolved before the proxy can be used).
-    pinned_servers: List[Any] = []
-    dns_out = dns_outbound_setting(settings_map)
-    for srv in dns_servers:
-        if srv == "fakedns":
-            pinned_servers.append(srv)  # sentinel — no outbound
-            continue
-        if isinstance(srv, str):
-            entry_s: Dict[str, Any] = {"address": srv, "outboundTag": "direct"}
-            # Upstreams the operator pointed at a specific path carry the DNS
-            # tag; a routing rule on it (generate_config) picks the outbound.
-            if dns_out:
-                entry_s["tag"] = DNS_UPSTREAM_TAG
-            pinned_servers.append(entry_s)
-        elif isinstance(srv, dict):
-            # Preserve any existing outboundTag (currently none, but
-            # defensive against future per-server overrides).
-            if "outboundTag" not in srv:
-                srv = {**srv, "outboundTag": "direct"}
-            pinned_servers.append(srv)
-        else:
-            pinned_servers.append(srv)  # unknown shape — leave alone
-
     dns_section: Dict[str, Any] = {
         "hosts": dns_hosts,
-        "servers": pinned_servers,
-        "disableFallback": disable_fallback,
+        "servers": dns_servers,
+        "disableFallback": False,
+        "disableFallbackIfMatch": disable_fallback,
         # See query_strategy note above — UseIPv4 by default closes the
         # IPv6 bypass leak on this IPv4-only TPROXY box.
         "queryStrategy": query_strategy,
@@ -1383,17 +1282,21 @@ def generate_config(
 
     _apply_fragment(outbounds, settings_map)
 
+    from app.core import dns_policy
+    if dns_out == dns_policy.SWITCH_TAG:
+        # A separate, local SOCKS path keeps DNS changes independent of the
+        # website balancer. Only DoH endpoints can be reached through it.
+        outbounds.append({
+            "tag": dns_out, "protocol": "socks",
+            "settings": {"servers": [{"address": "127.0.0.1", "port": settings.dns_switch_port}]},
+            "streamSettings": {"sockopt": {"mark": 255}},
+        })
+
     outbounds += [
         {"tag": "direct", "protocol": "freedom", "streamSettings": {"sockopt": {"mark": 255, "domainStrategy": "UseIP"}}},
         {"tag": "block", "protocol": "blackhole"},
-        # The DNS-upstream dial (8.8.8.8:53 / 1.1.1.1:53 / etc) must not be
-        # caught by a user "catch-all → proxy" rule and tunnelled through the
-        # active node — if that node has any handshake issue, DNS dies and
-        # nothing else can resolve. Two things keep it direct: the system
-        # `port 53 → direct` rule placed ahead of user rules below, and the
-        # per-DNS-server `outboundTag: direct` pin in `_build_dns_section`.
-        # (The outbound-level `proxySettings` that used to back this up is a
-        # hard error since xray 26.9.)
+        # Route upstream dials by DNS tag before user rules. Port 53 has a
+        # separate direct fallback below for untagged DNS connections.
         {
             "tag": "dns-out",
             "protocol": "dns",
@@ -1452,6 +1355,12 @@ def generate_config(
             "inboundTag": [DNS_UPSTREAM_TAG],
             "outboundTag": dns_out,
         })
+
+    # DNS server outboundTag alone does not select an Xray route.
+    scoped_tags = sorted({s["tag"] for s in dns_section["servers"]
+                          if isinstance(s, dict) and s.get("domains")})
+    if scoped_tags:
+        routing_rules.append({"type": "field", "inboundTag": scoped_tags, "outboundTag": "direct"})
 
     # System-level DNS-upstream protection (since v1.3.5). Forces any
     # destination port 53 to the `direct` outbound BEFORE user rules

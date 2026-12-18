@@ -2,13 +2,17 @@ import { useQuery } from '@tanstack/react-query'
 import { Boxes } from 'lucide-react'
 import { resourcesApi } from '@/api/client'
 import { useT } from '@/hooks/useT'
+import type { ProcessRow } from '@/types'
 
 // What each part does, for the "Description" column. Matched by name; naive
 // sidecars are named per node, hence the prefix rule.
 function describe(name: string, t: (en: string, ru: string) => string): string {
   if (name === 'pitun backend') return t('API and background jobs: subscriptions, checks, circles, statistics.', 'API и фоновые задачи: подписки, проверки, круги, статистика.')
   if (name === 'xray') return t('The core that routes traffic by your rules.', 'Ядро, которое маршрутизирует трафик по вашим правилам.')
-  if (name === 'pitun-backend') return t('Container with the API and xray (both listed above).', 'Контейнер с API и xray (оба процесса выше).')
+  if (name === 'PiTun Recovery') return t('Emergency panel on port 911. Runs even when Docker is down.', 'Аварийная панель на порту 911. Работает даже при остановке Docker.')
+  if (name === 'System DoH') return t('Encrypts DNS queries from the box itself over HTTPS.', 'Шифрует DNS-запросы самой коробки через HTTPS.')
+  if (name === 'DNS Failover Tunnel') return t('Carries client DoH queries through the selected node.', 'Передаёт DoH-запросы клиентов через выбранную ноду.')
+  if (name === 'pitun-backend') return t('Includes the API, Xray and the active DNS tunnel.', 'Включает API, Xray и активный DNS-туннель.')
   if (name === 'pitun-nginx') return t('Front door: serves the web UI and proxies the API.', 'Входной прокси: отдаёт веб-интерфейс и проксирует API.')
   if (name === 'pitun-frontend') return t('The web UI files.', 'Файлы веб-интерфейса.')
   if (name === 'pitun-hostapd') return t('Wi-Fi access point (router mode).', 'Точка доступа Wi-Fi (режим роутера).')
@@ -17,7 +21,21 @@ function describe(name: string, t: (en: string, ru: string) => string): string {
   return ''
 }
 
-// What PiTun itself costs the box: xray, the backend and each PiTun container.
+function subtitle(p: ProcessRow, t: (en: string, ru: string) => string) {
+  const kind = { process: t('process', 'процесс'), container: t('container', 'контейнер'),
+    service: t('host service', 'служба хоста') }[p.kind]
+  const statuses: Record<string, string> = {
+    active: t('running', 'работает'), running: t('running', 'работает'),
+    inactive: t('stopped', 'остановлена'), failed: t('failed', 'ошибка'),
+    activating: t('starting', 'запускается'), deactivating: t('stopping', 'останавливается'),
+    unknown: t('unknown', 'нет данных'),
+  }
+  const threads = /^(\d+) threads$/.exec(p.note)
+  const note = threads ? t(`${threads[1]} threads`, `потоков ${threads[1]}`) : statuses[p.note] ?? p.note
+  return note ? `${kind} · ${note}` : kind
+}
+
+// Host services are independent of Docker.
 // The host-wide gauges say the box is busy; this says by which part.
 export function ProcessesCard() {
   const t = useT()
@@ -31,7 +49,7 @@ export function ProcessesCard() {
   if (isLoading) return <div className="h-24 rounded-xl border border-gray-800 bg-gray-900/50 animate-pulse" />
   if (isError || !data) return null
 
-  const maxMem = Math.max(1, ...data.processes.map((p) => p.mem_mb))
+  const maxMem = Math.max(1, ...data.processes.map((p) => p.mem_mb ?? 0))
 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/50">
@@ -42,8 +60,8 @@ export function ProcessesCard() {
         </h2>
         <p className="text-[11px] text-gray-500 mt-0.5">
           {t(
-            `CPU in % of one core (this box has ${data.host.cpu_count}); memory is the working set. The backend container includes xray and the backend process listed above it.`,
-            `CPU в % от одного ядра (в этой системе ${data.host.cpu_count}); память — рабочий набор. Контейнер backend включает xray и процесс backend, перечисленные выше.`,
+            `CPU is relative to one core (${data.host.cpu_count} total). Process memory is included in the backend container. Host services are counted separately.`,
+            `CPU указан в процентах от одного ядра. Всего ядер — ${data.host.cpu_count}. Память процессов уже учтена в контейнере backend. Службы хоста учитываются отдельно.`,
           )}
         </p>
       </div>
@@ -60,28 +78,28 @@ export function ProcessesCard() {
           </thead>
           <tbody className="divide-y divide-gray-800">
             {data.processes.map((p) => {
-              const ofLimit = p.mem_limit_mb ? Math.min(100, Math.round((p.mem_mb / p.mem_limit_mb) * 100)) : null
-              const width = Math.max(2, Math.round((p.mem_mb / maxMem) * 100))
+              const ofLimit = p.mem_limit_mb && p.mem_mb != null ? Math.min(100, Math.round((p.mem_mb / p.mem_limit_mb) * 100)) : null
+              const width = p.mem_mb ? Math.max(2, Math.round((p.mem_mb / maxMem) * 100)) : 0
               const hot = ofLimit !== null && ofLimit > 85
               return (
                 <tr key={`${p.kind}:${p.name}`}>
                   <td className="px-4 py-1.5">
                     <div className="text-gray-100">{p.name}</div>
-                    <div className="text-[11px] text-gray-500">{p.kind === 'container' ? t('container', 'контейнер') : t('process', 'процесс')} · {p.note}</div>
+                    <div className="text-[11px] text-gray-500">{subtitle(p, t)}</div>
                   </td>
                   <td className="px-3 py-1.5 text-xs text-gray-400 max-w-[22rem]">{describe(p.name, t)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums text-gray-200">{p.cpu_percent.toFixed(1)}%</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums text-gray-200">{p.cpu_percent == null ? '—' : p.cpu_percent.toFixed(1) + '%'}</td>
                   <td className="px-3 py-1.5">
                     <div className="flex items-center gap-2">
                       <div className="h-1.5 flex-1 rounded-full bg-gray-800 overflow-hidden">
                         <div className={hot ? 'h-full bg-red-500' : 'h-full bg-brand-500'} style={{ width: `${width}%` }} />
                       </div>
-                      <span className="tabular-nums text-gray-300 w-16 text-right">{p.mem_mb.toFixed(0)} MB</span>
+                      <span className="tabular-nums text-gray-300 w-16 text-right">{p.mem_mb == null ? '—' : p.mem_mb.toFixed(p.mem_mb > 0 && p.mem_mb < 1 ? 1 : 0) + ' MB'}</span>
                     </div>
                   </td>
                   <td className="px-3 py-1.5 text-xs text-gray-400 whitespace-nowrap">
                     {p.mem_limit_mb
-                      ? <span className={hot ? 'text-red-400' : ''}>{p.mem_limit_mb.toFixed(0)} MB ({ofLimit}%)</span>
+                      ? <span className={hot ? 'text-red-400' : ''}>{p.mem_limit_mb.toFixed(0)} MB{ofLimit != null && ` (${ofLimit}%)`}</span>
                       : t('none', 'нет')}
                   </td>
                 </tr>

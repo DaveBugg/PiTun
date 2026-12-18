@@ -7,7 +7,7 @@
  * for the username (textbox) and a type=password querySelector for the
  * password, which matches how the form renders.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
@@ -17,6 +17,7 @@ vi.mock('@/api/client', () => ({
 
 import { Login } from '@/pages/Login'
 import { authApi } from '@/api/client'
+import { useAppStore } from '@/store'
 
 const fields = (container: HTMLElement) => {
   const inputs = container.querySelectorAll('input')
@@ -43,6 +44,49 @@ describe('<Login>', () => {
     expect(password).toBeInTheDocument()
     expect(password.type).toBe('password')
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument()
+  })
+
+  describe('default credentials', () => {
+    const initialLang = useAppStore.getState().lang
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      useAppStore.setState({ lang: initialLang })
+    })
+
+    it('copies just the clicked default without submitting or replacing typed credentials', async () => {
+      vi.stubGlobal('isSecureContext', true)
+      const user = userEvent.setup()
+      const { container } = render(<Login />)
+      const { username, password } = fields(container)
+      await user.type(username, 'other')
+      await user.type(password, 'secret')
+
+      await user.click(screen.getByRole('button', { name: /copy username/i }))
+      expect(await navigator.clipboard.readText()).toBe('admin')
+      expect(screen.getByRole('status')).toHaveTextContent('Copied admin')
+
+      await user.click(screen.getByRole('button', { name: /copy password/i }))
+      expect(await navigator.clipboard.readText()).toBe('password')
+      expect(screen.getByRole('status')).toHaveTextContent('Copied password')
+      expect(username).toHaveValue('other')
+      expect(password).toHaveValue('secret')
+      expect(authApi.login).not.toHaveBeenCalled()
+    })
+
+    it('keeps keyboard focus and reports a failed HTTP fallback in Russian', async () => {
+      vi.stubGlobal('isSecureContext', false)
+      useAppStore.setState({ lang: 'ru' })
+      const user = userEvent.setup()
+      render(<Login />)
+      const button = screen.getByRole('button', { name: /скопировать пароль/i })
+      button.focus()
+      await user.keyboard('{Enter}')
+
+      expect(screen.getByRole('status')).toHaveTextContent('Не удалось скопировать')
+      expect(button).toHaveFocus()
+      expect(authApi.login).not.toHaveBeenCalled()
+    })
   })
 
   it('calls authApi.login with typed credentials and stores token', async () => {

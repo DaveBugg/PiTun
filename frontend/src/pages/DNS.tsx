@@ -18,6 +18,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { dnsApi, systemApi } from '@/api/client'
 import { InfoTip } from '@/components/InfoTip'
 import { HostDnsHelp } from '@/components/HostDnsHelp'
+import { DnsTrace } from '@/components/DnsTrace'
+import { DnsSwitchControl } from '@/components/DnsSwitch'
+import { HostDoh } from '@/components/HostDoh'
 import { useT } from '@/hooks/useT'
 import { AskAssistant } from '@/components/AskAssistant'
 import { useNodes } from '@/hooks/useNodes'
@@ -94,10 +97,12 @@ function DnsSettingsSection({
   settings,
   onSave,
   saving,
+  failed,
 }: {
   settings: DnsSettings
   onSave: (data: Partial<DnsSettings>, done: () => void) => void
   saving: boolean
+  failed: boolean
 }) {
   const t = useT()
   const [draft, setDraft] = useState<Partial<DnsSettings>>({})
@@ -109,10 +114,7 @@ function DnsSettingsSection({
   const { data: nodes = [] } = useNodes()
   const enabledNodes = nodes.filter((n) => n.enabled)
   const dnsOutbound = form.dns_outbound ?? ''
-  // Saved "node-<id>" that is not among the enabled nodes: keep it visible.
-  const savedNodeId = parseNodeOutbound(dnsOutbound)
-  const missingNodeId =
-    savedNodeId !== null && !enabledNodes.some((n) => n.id === savedNodeId) ? savedNodeId : null
+  const needsDoh = form.dns_mode !== 'doh' && (!!form.dns_failover_pool || /^(circle|subscription)-/.test(dnsOutbound))
 
   return (
     <div className="rounded-xl border border-gray-800 bg-gray-900/30 p-5 space-y-5">
@@ -174,8 +176,17 @@ function DnsSettingsSection({
         <Toggle
           checked={form.bypass_ru_dns}
           onChange={(v) => set('bypass_ru_dns', v)}
-          label={<>Bypass RU — use 77.88.8.8 (Yandex DNS) for RU domains (geosite:ru) <InfoTip className="ml-0.5" text={t('Send DNS queries for Russian domains (geosite:ru) to Yandex DNS (77.88.8.8). Ensures correct resolution for RU domains.', 'Отправлять DNS-запросы для российских доменов (geosite:ru) на Yandex DNS (77.88.8.8). Обеспечивает корректный резолвинг RU-доменов.')} /></>}
+          label={t('Use a separate DNS server for .ru, .su and .рф', 'Отдельный DNS для .ru, .su и .рф')}
         />
+        {form.bypass_ru_dns && <div className="space-y-1.5 pl-5 text-xs text-gray-400">
+          <Toggle
+            checked={form.ru_dns_doh ?? form.dns_mode === 'doh'}
+            onChange={(v) => set('ru_dns_doh', v)}
+            label={t('Encrypt queries to 77.88.8.8 (DoH)', 'Шифровать запросы к 77.88.8.8 по DoH')}
+          />
+          {t('These queries go directly to the resolver. Other domains use the general settings unless a DNS rule matches.',
+            'Эти запросы идут напрямую. Для остальных доменов действуют общие настройки и ваши DNS-правила.')}
+        </div>}
         <Toggle
           checked={form.fakedns_enabled}
           onChange={(v) => set('fakedns_enabled', v)}
@@ -200,33 +211,15 @@ function DnsSettingsSection({
         <Toggle
           checked={form.dns_disable_fallback}
           onChange={(v) => set('dns_disable_fallback', v)}
-          label={<>Disable DNS fallback <InfoTip className="ml-0.5" text={t(
-            "Controls what happens when a DNS query doesn't match any DNS rule:\n\n" +
-            "ON (recommended): Strict routing — each domain uses ONLY its configured server. " +
-            "Unmatched domains use only plain servers (Primary/Secondary/Fallback). " +
-            "Rule-specific servers (e.g. 94.140.14.14 for YouTube) are never used for other domains.\n\n" +
-            "OFF: Permissive — for unmatched domains, ALL servers are queried simultaneously including rule-specific ones. " +
-            "Fastest response wins, but rule servers appear in the log for domains they shouldn't handle.\n\n" +
-            "Examples with ON:\n" +
-            "• youtube.com → 94.140.14.14 (YouTube rule) only\n" +
-            "• ru-site.example → 77.88.8.8 (Bypass RU) only\n" +
-            "• apple.com → 8.8.8.8 → 8.8.4.4 → 1.1.1.1 (plain servers, no rule match)\n\n" +
-            "Examples with OFF:\n" +
-            "• apple.com → queried on ALL servers simultaneously; 94.140.14.14 may appear in the log even though no YouTube rule matched",
-            "Определяет что происходит когда DNS-запрос не совпадает ни с одним правилом DNS:\n\n" +
-            "ON (рекомендуется): Строгая маршрутизация — каждый сервер используется ТОЛЬКО для своих доменов. " +
-            "Несовпавшие домены используют только plain-серверы (Primary/Secondary/Fallback). " +
-            "Rule-specific серверы (напр. 94.140.14.14 для YouTube) никогда не используются для других доменов.\n\n" +
-            "OFF: Разрешающий режим — для несовпавших доменов опрашиваются ВСЕ серверы одновременно, включая rule-specific. " +
-            "Побеждает быстрейший ответ, но rule-серверы появляются в логе для чужих доменов.\n\n" +
-            "Примеры с ON:\n" +
-            "• youtube.com → 94.140.14.14 (правило YouTube) только\n" +
-            "• ru-site.example → 77.88.8.8 (Bypass RU) только\n" +
-            "• apple.com → 8.8.8.8 → 8.8.4.4 → 1.1.1.1 (plain-серверы, правило не совпало)\n\n" +
-            "Примеры с OFF:\n" +
-            "• apple.com → запрашивается на ВСЕХ серверах одновременно; 94.140.14.14 может появиться в логе хотя правило YouTube не совпало"
+          label={<>{t('Keep matching DNS rules isolated', 'Изолировать DNS-правила')} <InfoTip className="ml-0.5" text={t(
+            'When enabled, a matching rule uses only its own server. When off, public rules can retry through the main servers. Unmatched domains use primary, secondary, then fallback. Local rules always stay isolated.',
+            'Если включено, запрос по правилу уходит только на его сервер. Если выключено, при ошибке публичного сервера можно попробовать общие. Без совпадения используются основной, второй и резервный серверы по порядку. Локальные правила всегда изолированы.',
           )} /></>}
         />
+        {form.dns_mode === 'doh' && <p className="text-xs text-gray-400">
+          {t('DoH applies to all three servers, including fallback. Custom DNS rules have their own transport.',
+            'DoH действует для всех трёх серверов, включая резервный. У каждого DNS-правила свой способ подключения.')}
+        </p>}
         <Toggle
           checked={form.dns_sniffing}
           onChange={(v) => set('dns_sniffing', v)}
@@ -256,34 +249,10 @@ function DnsSettingsSection({
         </div>
       </div>
 
-      {/* Which outbound the DNS upstream traffic leaves through */}
-      <div>
-        <label className="flex items-center gap-1 text-xs font-medium text-gray-400 mb-1">
-          {t('DNS goes through', 'DNS идёт через')}
-          <InfoTip className="ml-0.5" text={t(
-            'With a node chosen, queries to the DNS upstream (DoH / DoT / plain) are sent via that node. Useful when DoH to the upstream is blocked or breaks on the active node. With "Direct" the DNS never touches the proxy.',
-            'Если выбрана нода, запросы к DNS-upstream (DoH / DoT / plain) идут через неё. Полезно, когда DoH до upstream заблокирован или ломается на активной ноде. При "Напрямую" DNS никогда не проходит через прокси.',
-          )} />
-        </label>
-        <SearchableSelect
-          aria-label={t('DNS goes through', 'DNS идёт через')}
-          value={dnsOutbound}
-          onChange={(nextValue) => set('dns_outbound', nextValue)}
-          className="rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100 focus:border-brand-500 focus:outline-hidden"
-        >
-          <option value="">{t('Default — follow routing rules', 'По умолчанию — по правилам маршрутизации')}</option>
-          <option value="direct">{t('Direct (bypass proxy)', 'Напрямую (мимо прокси)')}</option>
-          {enabledNodes.map((n) => (
-            <option key={n.id} value={`node-${n.id}`}>{n.name}</option>
-          ))}
-          {missingNodeId !== null && (
-            <option value={dnsOutbound}>
-              {t(`node #${missingNodeId} (missing)`, `нода #${missingNodeId} (не найдена)`)}
-            </option>
-          )}
-        </SearchableSelect>
-      </div>
-
+      <DnsSwitchControl nodes={enabledNodes} path={dnsOutbound} backup={form.dns_failover_pool ?? ''}
+        doh={form.dns_mode === 'doh'}
+        onChange={(dns_outbound, dns_failover_pool) =>
+          setDraft(prev => ({ ...prev, dns_outbound, dns_failover_pool }))} />
       {/* Host resolver — the BOX's own DNS, separate from client DNS above */}
       <div className="rounded-lg border border-gray-800 bg-gray-900/40 p-3 space-y-2">
         <div className="text-xs font-semibold text-gray-300 flex items-center gap-1.5 flex-wrap">
@@ -314,13 +283,20 @@ function DnsSettingsSection({
         </p>
       </div>
 
+      {needsDoh && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+        {t('Choose DoH or turn off automatic selection before saving.', 'Включите DoH или отключите автовыбор перед сохранением.')}
+      </p>}
+      {failed && <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+        {t('DNS settings could not be saved. Check the DNS servers and the selected nodes. Automatic selection needs a public DoH server and eligible nodes with IP addresses.',
+          'Не удалось сохранить DNS. Проверьте адреса и выбранные ноды. Автовыбор требует публичного DoH и подходящих нод с IP-адресом.')}
+      </p>}
       <button
         onClick={() => onSave(draft, () => setDraft(current => current === draft ? {} : current))}
-        disabled={saving}
+        disabled={saving || needsDoh}
         className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50 transition-colors"
       >
         <Save className="h-4 w-4" />
-        {saving ? 'Saving…' : 'Save Settings'}
+        {saving ? t('Saving…', 'Сохранение…') : t('Save Settings', 'Сохранить настройки')}
       </button>
     </div>
   )
@@ -1057,6 +1033,7 @@ export function DNS() {
     // refresh a moment later, once the reload has settled.
     onSuccess: (saved) => {
       qc.setQueryData(['dns', 'settings'], saved)
+      void qc.invalidateQueries({ queryKey: ['dns', 'switch'] })
       setTimeout(() => { void qc.invalidateQueries({ queryKey: ['dns', 'settings'] }) }, 2500)
     },
   })
@@ -1092,9 +1069,12 @@ export function DNS() {
           settings={dnsSettings}
           onSave={(data, done) => saveSettings.mutate(data, { onSuccess: done })}
           saving={saveSettings.isPending}
+          failed={saveSettings.isError}
         />
       )}
 
+      <HostDoh />
+      <DnsTrace />
       <DnsRulesSection
         rules={rules}
         onAdd={(r) => createRule.mutate(r)}

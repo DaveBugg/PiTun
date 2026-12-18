@@ -1,6 +1,7 @@
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { IPv6Check } from '@/components/IPv6Check'
 import { LeakDiagnostics } from '@/components/LeakProtection'
+import { DnsTrace } from '@/components/DnsTrace'
 import * as React from 'react'
 import { useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -606,7 +607,8 @@ function RouteExplainer() {
               {r.dns.matched_rule_name
                 ? kv(t('matched rule', 'правило'), <>{r.dns.matched_rule_name} <span className="text-gray-500">({r.dns.matched_pattern})</span></>)
                 : kv(t('matched rule', 'правило'), <span className="text-gray-500">{t('none — using global upstream', 'нет — используется глобальный upstream')}</span>)}
-              {kv(t('server', 'сервер'), <>{r.dns.server} <span className="text-gray-500">[{r.dns.server_type}{r.dns.server_type === 'dot' ? ' = plaintext TCP/53' : ''}]</span></>)}
+              {kv(t('Configured server', 'Сервер по настройкам'), <>{r.dns.server} <span className="text-gray-500">[{r.dns.server_type}{r.dns.server_type === 'dot' ? ' = plaintext TCP/53' : ''}]</span></>)}
+              <DnsTrace key={r.target} target={r.target} />
               {kv(t('resolved', 'разрешено'), r.dns.resolved_ips.length
                 ? r.dns.resolved_ips.join(', ')
                 : <span className="text-amber-600 dark:text-amber-400">{r.dns.resolve_error || t('no answer', 'нет ответа')}</span>)}

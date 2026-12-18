@@ -8,13 +8,17 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 import httpx
+from pydantic import BaseModel, StrictBool
 from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Query
 from sqlmodel import select, func, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.dataplane import dispatch_dataplane
 from app.database import get_session
-from app.models import DNSRule, DNSQueryLog, Node, Settings as DBSettings
+from app.models import DNSRule, DNSQueryLog, Node, NodeCircle, Settings as DBSettings, Subscription
+from app.core import dns_policy
+from app.core.dns_candidates import plan_for
+from app.core.dns_switch import dns_switch
 from app.schemas import (
     DNSRuleCreate,
     DNSRuleRead,
@@ -44,10 +48,12 @@ _DNS_SETTING_KEYS = {
     "dns_sniffing",
     "bypass_cn_dns",
     "bypass_ru_dns",
+    "ru_dns_doh",
     "dns_disable_fallback",
     "dns_query_strategy",
     "host_fallback_dns",
     "dns_outbound",
+    "dns_failover_pool",
 }
 
 
@@ -71,10 +77,12 @@ def _settings_map_to_dns(m: dict) -> DNSSettingsRead:
         dns_sniffing=m.get("dns_sniffing", "true").lower() == "true",
         bypass_cn_dns=m.get("bypass_cn_dns", "false").lower() == "true",
         bypass_ru_dns=m.get("bypass_ru_dns", "false").lower() == "true",
+        ru_dns_doh=m["ru_dns_doh"].lower() == "true" if "ru_dns_doh" in m else None,
         dns_disable_fallback=m.get("dns_disable_fallback", "true").lower() == "true",
         dns_query_strategy=m.get("dns_query_strategy", "UseIPv4"),
         host_fallback_dns=m.get("host_fallback_dns", ""),
         dns_outbound=m.get("dns_outbound", ""),
+        dns_failover_pool=m.get("dns_failover_pool", ""),
     )
 
 
@@ -115,12 +123,45 @@ async def _auto_reload_xray(
 
 # ── DNS Settings ──────────────────────────────────────────────────────────────
 
+class HostDohRequest(BaseModel):
+    enabled: StrictBool
+
+
+@router.get("/host-doh")
+def host_doh_status():
+    from app.core.host_doh import status
+    try:
+        return status()
+    except Exception:
+        raise HTTPException(503, "Host DNS status unavailable") from None
+
+
+@router.put("/host-doh")
+def set_host_doh(body: HostDohRequest):
+    from app.core.host_doh import apply
+    try:
+        return apply(body.enabled)
+    except Exception as exc:
+        logger.warning("Host DoH change failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not apply host DoH. Check resolver reachability and host services.") from None
+
+@router.get("/switch")
+async def dns_switch_status(session: AsyncSession = Depends(get_session)):
+    opts = await _get_settings_map(session)
+    pools = []
+    for kind, model in (("circle", NodeCircle), ("subscription", Subscription)):
+        rows = (await session.exec(select(model.id, model.name).where(model.enabled == True))).all()  # noqa: E712
+        pools.extend({"key": f"{kind}-{nid}", "name": name} for nid, name in rows)
+    return {**dns_switch.status(), "pools": pools, "pool": dns_policy.pool_key(opts),
+            "primary": opts.get("dns_outbound", "")}
+
+
 async def _validated_dns_outbound(session: AsyncSession, raw: str) -> str:
-    """"" | "direct" | "node-<id>" of an existing, enabled node — else 400."""
+    """Validate a fixed node here. Pool membership is validated on the merged settings."""
     val = (raw or "").strip()
-    if val in ("", "direct"):
+    if val in ("", "direct") or dns_policy.POOL.fullmatch(val):
         return val
-    m = re.fullmatch(r"node-(\d+)", val)
+    m = re.fullmatch(r"node-([1-9][0-9]{0,17})", val)
     if not m:
         raise HTTPException(400, 'dns_outbound must be "", "direct" or "node-<id>"')
     node = await session.get(Node, int(m.group(1)))
@@ -151,6 +192,39 @@ async def update_dns_settings(
 ):
     updates = body.model_dump(exclude_none=True)
     if "dns_outbound" in updates:
+        updates["dns_outbound"] = updates["dns_outbound"].strip()
+        if not updates["dns_outbound"].startswith("node-"):
+            updates["dns_failover_pool"] = ""
+    if updates.keys() & {"dns_mode", "dns_upstream", "dns_upstream_secondary", "dns_fallback",
+                          "dns_outbound", "dns_failover_pool"}:
+        from app.core.dns_policy import transport, upstreams
+        merged = {**(await _get_settings_map(session)), **updates}
+        if merged.get("dns_failover_pool") and not merged.get("dns_outbound", "").startswith("node-"):
+            raise HTTPException(400, "A backup pool requires a primary node")
+        if not merged.get("dns_upstream", "8.8.8.8").strip():
+            raise HTTPException(400, "Primary DNS is required")
+        if merged.get("dns_mode") == "doh" and any(
+            transport(addr) != "doh" for addr in upstreams(merged)
+        ):
+            raise HTTPException(400, "DoH requires a DNS address or HTTPS URL for every upstream")
+        if key := dns_policy.pool_key(merged):
+            match = dns_policy.POOL.fullmatch(key)
+            if not match:
+                raise HTTPException(400, "Invalid DNS source")
+            model = NodeCircle if match[1] == "circle" else Subscription
+            pool = await session.get(model, int(match[2]))
+            if not pool or not pool.enabled:
+                raise HTTPException(400, "DNS source unavailable")
+            try:
+                plan = await plan_for(session, merged)
+            except ValueError:
+                raise HTTPException(400, "Select DoH with public HTTPS resolvers") from None
+            ids = {n.id for n in plan.candidates}
+            if plan.primary and plan.primary not in ids:
+                raise HTTPException(400, "Primary node is not eligible for automatic DNS")
+            if not ids.difference({plan.primary}):
+                raise HTTPException(400, "No eligible backup nodes in DNS source")
+    if "dns_outbound" in updates:
         # An unchanged value (e.g. a node disabled since it was chosen) must not
         # block saving other DNS settings; only a NEW choice is validated.
         current = (await _get_settings_map(session)).get("dns_outbound", "")
@@ -178,6 +252,7 @@ async def update_dns_settings(
     # change applies now instead of on the next restart.
     xray_keys = set(updates) - {"host_fallback_dns"}
     if xray_keys:
+        dns_switch.refresh()
         await _auto_reload_xray(session, background_tasks)
 
     m = await _get_settings_map(session)
@@ -421,7 +496,7 @@ async def _resolve_via_xray(domain: str) -> tuple[list[str], int]:
         resolver.port = dns_port
         resolver.timeout = 5
         resolver.lifetime = 5
-        answer = resolver.resolve(domain, 'A')
+        answer = await asyncio.to_thread(resolver.resolve, domain, 'A')
         ips = [str(rdata) for rdata in answer]
         return ips, int((time.monotonic() - start) * 1000)
     except ImportError:
@@ -493,6 +568,25 @@ async def _resolve_doh(domain: str, server: str, proxy: Optional[str] = None) ->
     ips = _parse_dns_a_records(body, txid)
     elapsed = int((time.monotonic() - start) * 1000)
     return ips, elapsed
+
+
+@router.post("/trace")
+async def dns_trace(body: DNSTestRequest):
+    from app.core.dns_trace import domain_name, trace
+    try:
+        domain = domain_name(body.domain)
+    except ValueError:
+        raise HTTPException(422, "Enter a domain name") from None
+    try:
+        hop = dns_switch.current
+        result = await asyncio.to_thread(trace, domain)
+        if result.get("outbound") == dns_policy.SWITCH_TAG:
+            result["outbound"] = dns_switch.tag if hop is dns_switch.current else None
+        return result
+    except BlockingIOError:
+        raise HTTPException(409, "DNS probe already running") from None
+    except Exception:
+        raise HTTPException(503, "DNS probe failed") from None
 
 
 @router.post("/test-xray", response_model=DNSTestResult)

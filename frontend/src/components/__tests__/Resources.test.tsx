@@ -48,6 +48,22 @@ describe('<ProcessesCard>', () => {
     render(wrap(<ProcessesCard />))
     expect(await screen.findByText(/Docker is not reachable/)).toBeInTheDocument()
   })
+
+  it('distinguishes host services from the DNS tunnel and handles missing measurements', async () => {
+    vi.mocked(resourcesApi.processes).mockResolvedValue({ ...PROCS, processes: [
+      { name: 'PiTun Recovery', kind: 'service', note: 'active', cpu_percent: 0.2, mem_mb: 40, mem_limit_mb: 128 },
+      { name: 'System DoH', kind: 'service', note: 'inactive', cpu_percent: null, mem_mb: null, mem_limit_mb: null },
+      { name: 'DNS Failover Tunnel', kind: 'process', note: '4 threads', cpu_percent: 1.4, mem_mb: 32, mem_limit_mb: null },
+    ] })
+    render(wrap(<ProcessesCard />))
+    expect(await screen.findByText('PiTun Recovery')).toBeVisible()
+    expect(screen.getByText('System DoH')).toBeVisible()
+    expect(screen.getByText('DNS Failover Tunnel')).toBeVisible()
+    expect(screen.getAllByText(/host service ·|служба хоста ·/)).toHaveLength(2)
+    expect(screen.getByText('128 MB (31%)')).toBeVisible()
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(screen.queryByText('0 MB')).toBeNull()
+  })
 })
 
 const LIMITS: ResourceLimitsResponse = {

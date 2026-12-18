@@ -261,6 +261,7 @@ async def lifespan(app: FastAPI):
     from app.core.healthcheck import health_checker
     from app.core.sub_scheduler import subscription_scheduler
     from app.core.circle_scheduler import circle_scheduler
+    from app.core.dns_switch import dns_switch
     from app.core.device_scanner import device_scanner
     from app.core.metrics_collector import metrics_collector
     from app.core.connection_history import connection_history
@@ -279,6 +280,7 @@ async def lifespan(app: FastAPI):
     health_checker.start()
     subscription_scheduler.start()
     circle_scheduler.start()
+    dns_switch.start()
     device_scanner.start()
     metrics_collector.start()
     connection_history.start()
@@ -381,6 +383,7 @@ async def lifespan(app: FastAPI):
     health_checker.stop()
     subscription_scheduler.stop()
     circle_scheduler.stop()
+    await dns_switch.stop()
     device_scanner.stop()
     metrics_collector.stop()
     geo_scheduler.stop()

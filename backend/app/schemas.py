@@ -1882,6 +1882,7 @@ class DNSSettingsRead(BaseModel):
     dns_sniffing: bool = True
     bypass_cn_dns: bool = False
     bypass_ru_dns: bool = False
+    ru_dns_doh: Optional[bool] = None
     dns_disable_fallback: bool = True
     # UseIP | UseIPv4 | UseIPv6 — UseIPv4 default closes the IPv6 leak.
     dns_query_strategy: str = "UseIPv4"
@@ -1891,6 +1892,7 @@ class DNSSettingsRead(BaseModel):
     # Where queries to the DNS upstream leave from: "" = normal routing rules,
     # "direct" = bypass the proxy, "node-<id>" = through that node.
     dns_outbound: str = ""
+    dns_failover_pool: str = ""
 
 
 class DNSSettingsUpdate(BaseModel):
@@ -1905,10 +1907,12 @@ class DNSSettingsUpdate(BaseModel):
     dns_sniffing: Optional[bool] = None
     bypass_cn_dns: Optional[bool] = None
     bypass_ru_dns: Optional[bool] = None
+    ru_dns_doh: Optional[bool] = None
     dns_disable_fallback: Optional[bool] = None
     dns_query_strategy: Optional[str] = None
     host_fallback_dns: Optional[str] = None
     dns_outbound: Optional[str] = None
+    dns_failover_pool: Optional[str] = None
 
 
 class DNSTestRequest(BaseModel):

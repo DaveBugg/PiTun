@@ -671,16 +671,9 @@ async def explain_route(body: RouteExplainRequest, session=Depends(get_session))
     resolve_error = None
     if not is_ip:
         try:
-            from app.api.dns import _resolve_plain, _resolve_doh
-            srv = dns_x.server or settings_map.get("dns_upstream", "8.8.8.8")
-            if (dns_x.server_type or "").lower() == "doh" or str(srv).startswith("http"):
-                doh = srv if str(srv).startswith("http") else f"https://{srv}/dns-query"
-                ips, _lat = await _resolve_doh(target, doh)
-            else:
-                # dot maps to plaintext tcp/53 in PiTun — _resolve_plain
-                # uses UDP/53 which returns the same records for an
-                # explain (we only need the address, not the transport).
-                ips, _lat = await _resolve_plain(target, str(srv) if srv else None)
+            from app.api.dns import _resolve_via_xray
+            # A direct probe would bypass the user's DNS node and private zones.
+            ips, _lat = await _resolve_via_xray(target)
             resolved_ips = ips
         except Exception as exc:  # noqa: BLE001
             resolve_error = str(exc)

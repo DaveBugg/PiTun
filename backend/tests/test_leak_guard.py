@@ -73,8 +73,9 @@ def test_plain_dns_checks_generated_servers_including_overrides_and_fallback():
     cfg = {"dns_upstream": "192.0.2.1", "dns_mode": "doh", "dns_fallback": "192.0.2.1"}
     assert not guard._has_plain_dns(cfg, [])  # duplicate fallback omitted
     assert guard._has_plain_dns({**cfg, "dns_mode": "dot"}, [])  # Xray uses TCP/53
-    assert guard._has_plain_dns({**cfg, "bypass_ru_dns": "true"}, [])
-    assert guard._has_plain_dns({**cfg, "dns_fallback": "192.0.2.2"}, [])
+    assert not guard._has_plain_dns({**cfg, "bypass_ru_dns": "true"}, [])
+    assert guard._has_plain_dns({**cfg, "bypass_ru_dns": "true", "ru_dns_doh": "false"}, [])
+    assert not guard._has_plain_dns({**cfg, "dns_fallback": "192.0.2.2"}, [])
     assert not guard._has_plain_dns({**cfg, "dns_fallback": "https://example.test/dns-query"}, [])
     rule = guard.DNSRule(domain_match="example.test", dns_server="192.0.2.2")
     assert guard._has_plain_dns(cfg, [rule])

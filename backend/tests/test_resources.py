@@ -233,6 +233,64 @@ def test_processes_survive_an_unreachable_docker(client, admin_user, auth_header
     assert d["docker_error"] and any(p["name"] == "pitun backend" for p in d["processes"])
 
 
+def test_host_services_group_workers_and_reset_cpu_on_restart(monkeypatch):
+    monkeypatch.setattr(proc_stats, "_unit_cpu", {})
+    raw = """Id=pitun-rescue.service
+LoadState=loaded
+ActiveState=active
+InvocationID=one
+MemoryCurrent=41943040
+MemoryMax=134217728
+CPUUsageNSec=100000000
+
+Id=pitun-host-doh.service
+LoadState=loaded
+ActiveState=inactive
+MemoryCurrent=[not set]
+MemoryMax=infinity
+CPUUsageNSec=18446744073709551615
+
+Id=other.service
+LoadState=loaded"""
+    recovery, doh = proc_stats._service_rows(raw, 0)
+    assert recovery["name"] == "PiTun Recovery" and recovery["kind"] == "service"
+    assert recovery["mem_mb"] == 40 and recovery["mem_limit_mb"] == 128
+    assert recovery["cpu_percent"] is None
+    assert doh["name"] == "System DoH" and doh["note"] == "inactive"
+    assert doh["mem_mb"] is None and doh["mem_limit_mb"] is None
+    nxt = raw.replace("100000000", "300000000")
+    assert proc_stats._service_rows(nxt, 2_000_000_000)[0]["cpu_percent"] == 10.0
+    assert proc_stats._service_rows(nxt.replace("one", "two"), 3_000_000_000)[0]["cpu_percent"] is None
+    assert not proc_stats._service_rows(raw.replace("loaded", "not-found"), 4_000_000_000)
+
+
+def test_resources_follow_only_active_tunnel_without_docker_or_systemd(monkeypatch):
+    from types import SimpleNamespace
+    from app.core import network_config
+    from app.core.dns_switch import dns_switch
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError()
+
+    hop = SimpleNamespace(alive=True, process=SimpleNamespace(pid=123456))
+    monkeypatch.setattr(dns_switch, "current", hop)
+    monkeypatch.setattr(network_config, "host_run", unavailable)
+    monkeypatch.setattr(proc_stats, "_docker_rows", unavailable)
+    monkeypatch.setattr(proc_stats, "_cache", {"ts": 0.0, "data": None})
+    monkeypatch.setattr(proc_stats, "_proc_row", lambda name, kind, pid:
+                        {"name": name, "mem_mb": 10, "pid": pid} if pid else None)
+
+    def tunnels():
+        return [r["pid"] for r in asyncio.run(proc_stats.collect(force=True))["processes"]
+                if r["name"] == "DNS Failover Tunnel"]
+
+    assert tunnels() == [123456]
+    hop.process.pid = 654321
+    assert tunnels() == [654321]
+    hop.alive = False
+    assert not tunnels()
+
+
 def test_endpoints_require_login(client):
     assert client.get("/api/resources/processes").status_code in (401, 403)
     assert client.put("/api/resources/limits", json={}).status_code in (401, 403)

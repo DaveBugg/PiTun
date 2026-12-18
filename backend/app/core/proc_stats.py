@@ -1,4 +1,4 @@
-"""What PiTun itself costs the box: xray, the backend, and each PiTun container.
+"""Resource usage by application processes, independent host units and containers.
 
 The host-wide gauges say "the Pi is busy"; this says by whom. xray and the
 backend are read with psutil; containers (the web UI, nginx, the naive
@@ -20,6 +20,11 @@ log = logging.getLogger("pitun.proc_stats")
 _CACHE_TTL = 4.0
 _cache: Dict[str, Any] = {"ts": 0.0, "data": None}
 _procs: Dict[int, psutil.Process] = {}
+_HOST_UNITS = {
+    "pitun-rescue.service": "PiTun Recovery",
+    "pitun-host-doh.service": "System DoH",
+}
+_unit_cpu: dict[str, tuple[str, int, int]] = {}
 
 
 def _mb(n: float) -> float:
@@ -47,6 +52,50 @@ def _proc_row(name: str, kind: str, pid: Optional[int], note: str = "") -> Optio
 
 def host_totals() -> Dict[str, Any]:
     return {"mem_total_mb": _mb(psutil.virtual_memory().total), "cpu_count": psutil.cpu_count() or 1}
+
+
+def _read_units() -> str:
+    """Collect both host cgroups in one call. Recovery includes its web worker."""
+    from app.core.network_config import host_run
+
+    try:
+        result = host_run([
+            "systemctl", "show",
+            "--property=Id,LoadState,ActiveState,MainPID,InvocationID,CPUUsageNSec,MemoryCurrent,MemoryMax",
+            *_HOST_UNITS,
+        ], timeout=3)
+        # A missing optional unit can set a non-zero exit status for both.
+        return result.stdout or ""
+    except Exception as exc:
+        log.debug("Host service accounting unavailable: %s", type(exc).__name__)
+        return ""
+
+
+def _service_rows(raw: str, now_ns: int) -> list[dict]:
+    def number(value: str) -> int | None:
+        return int(value) if value.isdecimal() and int(value) < 2**64 - 1 else None
+
+    rows = []
+    for block in raw.strip().split("\n\n"):
+        info = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        unit = info.get("Id", "")
+        if unit not in _HOST_UNITS or info.get("LoadState") != "loaded":
+            continue
+        state = info.get("ActiveState", "unknown")
+        generation = info.get("InvocationID") or info.get("MainPID", "")
+        usage = number(info.get("CPUUsageNSec", ""))
+        memory = number(info.get("MemoryCurrent", ""))
+        limit = number(info.get("MemoryMax", ""))
+        previous = _unit_cpu.pop(unit, None)
+        cpu = None
+        if state == "active" and usage is not None and generation:
+            _unit_cpu[unit] = (generation, usage, now_ns)
+            if previous and previous[0] == generation and now_ns > previous[2] and usage >= previous[1]:
+                cpu = round(100 * (usage - previous[1]) / (now_ns - previous[2]), 1)
+        rows.append({"name": _HOST_UNITS[unit], "kind": "service", "note": state,
+                     "cpu_percent": cpu, "mem_mb": _mb(memory) if memory is not None else None,
+                     "mem_limit_mb": _mb(limit) if limit else None})
+    return rows
 
 
 def container_numbers(stats: Dict[str, Any], host_mem_bytes: int) -> Dict[str, Any]:
@@ -79,23 +128,29 @@ def _docker_rows() -> List[Dict[str, Any]]:
 
     from app.core.resource_limits import docker_client, pitun_containers
 
-    client = docker_client()
     host_mem = psutil.virtual_memory().total
-    containers = pitun_containers(client)
 
     def sample(c):
         try:
-            nums = container_numbers(c.stats(stream=False), host_mem)
+            stats = c.stats(stream=False)
+            nums = container_numbers(stats, host_mem)
+            if (stats.get("memory_stats") or {}).get("usage") is None:
+                nums["mem_mb"] = None
             return {"name": c.name, "kind": "container", **nums,
                     "note": (c.labels or {}).get("pitun") or c.status}
         except Exception as exc:  # noqa: BLE001 - one container must not hide the rest
             log.debug("stats for %s failed: %s", c.name, exc)
             return None
 
-    if not containers:
-        return []
-    with ThreadPoolExecutor(max_workers=min(8, len(containers))) as pool:
-        return [r for r in pool.map(sample, containers) if r]
+    client = docker_client()
+    try:
+        containers = pitun_containers(client)
+        if not containers:
+            return []
+        with ThreadPoolExecutor(max_workers=min(8, len(containers))) as pool:
+            return [r for r in pool.map(sample, containers) if r]
+    finally:
+        client.close()
 
 
 async def collect(force: bool = False) -> Dict[str, Any]:
@@ -104,6 +159,7 @@ async def collect(force: bool = False) -> Dict[str, Any]:
         return _cache["data"]
 
     rows: List[Dict[str, Any]] = []
+    from app.core.dns_switch import dns_switch
     from app.core.xray import xray_manager
 
     xray = _proc_row("xray", "process", xray_manager.pid)
@@ -113,6 +169,17 @@ async def collect(force: bool = False) -> Dict[str, Any]:
     if me:
         rows.append(me)
 
+    # Capture the selected tunnel only. Short-lived probes and endpoint Xray
+    # instances must never be attributed to it, even during a failover.
+    hop = dns_switch.current
+    pid = hop.process.pid if hop and hop.alive and hop.process else None
+    tunnel = _proc_row("DNS Failover Tunnel", "process", pid)
+    if tunnel:
+        rows.append(tunnel)
+    for stale in set(_procs).difference({os.getpid(), xray_manager.pid, pid}):
+        _procs.pop(stale, None)
+    units = asyncio.create_task(asyncio.to_thread(_read_units))
+
     docker_error: Optional[str] = None
     try:
         rows.extend(await asyncio.wait_for(asyncio.to_thread(_docker_rows), timeout=25))
@@ -120,7 +187,9 @@ async def collect(force: bool = False) -> Dict[str, Any]:
         docker_error = "Docker is not reachable from the backend" if "Connection" in type(exc).__name__ or "docker" in str(exc).lower() else type(exc).__name__
         log.debug("container stats unavailable: %s", exc)
 
-    rows.sort(key=lambda r: r["mem_mb"], reverse=True)
+    raw = await units
+    rows.extend(_service_rows(raw, time.monotonic_ns()))
+    rows.sort(key=lambda r: r["mem_mb"] if r["mem_mb"] is not None else -1, reverse=True)
     data = {"processes": rows, "host": host_totals(), "docker_error": docker_error}
     _cache.update(ts=now, data=data)
     return data

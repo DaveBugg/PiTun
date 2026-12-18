@@ -725,6 +725,7 @@ export interface DnsSettings {
   dns_sniffing: boolean
   bypass_cn_dns: boolean
   bypass_ru_dns: boolean
+  ru_dns_doh?: boolean | null
   dns_disable_fallback: boolean
   /** UseIP | UseIPv4 | UseIPv6 — UseIPv4 closes the IPv6 bypass leak. */
   dns_query_strategy?: string
@@ -732,6 +733,7 @@ export interface DnsSettings {
   host_fallback_dns?: string
   /** "" = follow routing rules, "direct" = bypass proxy, "node-<id>" = via that node. */
   dns_outbound?: string
+  dns_failover_pool?: string
 }
 
 export interface DnsTestNodeRequest {
@@ -1233,9 +1235,9 @@ export interface XuiPortStatus {
 
 export interface ProcessRow {
   name: string
-  kind: 'process' | 'container'
-  cpu_percent: number
-  mem_mb: number
+  kind: 'process' | 'container' | 'service'
+  cpu_percent: number | null
+  mem_mb: number | null
   mem_limit_mb: number | null
   note: string
 }

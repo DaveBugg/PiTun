@@ -557,7 +557,44 @@ export const geodataApi = {
 
 // ── DNS ───────────────────────────────────────────────────────────────────────
 
+export interface HostDohState {
+  enabled: boolean
+  protected: string[]
+  eligible: string[]
+  other: string[]
+}
+
+export interface DnsTraceResult {
+  domain: string
+  rcode?: number
+  resolved_ips: string[]
+  latency_ms: number
+  site_outbound: string | null
+  server?: string | null
+  transport?: string | null
+  outbound?: string | null
+}
+
+export interface DnsSwitchState {
+  pools: { key: string, name: string }[]
+  primary: string
+  pool: string
+  outbound: string | null
+  name: string | null
+  reason: string
+  candidates: number
+  failures: number
+  last_check: number | null
+  last_change: number | null
+}
+
 export const dnsApi = {
+  switchStatus: () => http.get<DnsSwitchState>('/dns/switch').then(r => r.data),
+  hostDoh: () => http.get<HostDohState>('/dns/host-doh').then(r => r.data),
+  setHostDoh: (enabled: boolean) =>
+    http.put<HostDohState>('/dns/host-doh', { enabled }, { timeout: 60_000 }).then(r => r.data),
+  trace: (domain: string) =>
+    http.post<DnsTraceResult>('/dns/trace', { domain }, { timeout: 30_000 }).then(r => r.data),
   getSettings: () =>
     http.get<DnsSettings>('/dns/settings').then(r => r.data),
 
@@ -905,6 +942,8 @@ export interface LeakReport {
   resolvers: { host: string[] | null; container: string[] | null }
   dns_mode: string
   plain_exceptions: boolean
+  advertised_dns?: string[]
+  dns_paths?: { role: string; host: string; transport: string; outbound: string; local: boolean }[]
   risks: string[]
   monitor: 'pending' | 'observed' | 'quiet' | 'unavailable'
 }

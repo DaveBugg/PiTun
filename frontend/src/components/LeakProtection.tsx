@@ -6,6 +6,8 @@ import { diagnosticsApi, type LeakPolicy, type LeakReport } from '@/api/client'
 import { useT } from '@/hooks/useT'
 import { useConfirm } from './ConfirmModal'
 import { SettingsDisclosure } from './SettingsDisclosure'
+import { HostDoh } from './HostDoh'
+import { DnsSwitchStatus } from './DnsSwitch'
 
 const key = ['diagnostics', 'leak-protection']
 const secondary = 'inline-flex min-h-9 items-center gap-2 rounded-lg bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50'
@@ -27,7 +29,8 @@ function useIssues(r?: LeakReport) {
     issues.push(t('Cannot confirm the active firewall rules. Check the LAN port.', 'Не удалось подтвердить работу правил защиты. Проверьте порт LAN.'))
   }
   if (!r.policy.enabled) return issues
-  if (r.risks.includes('dns')) issues.push(t('A router advertised another DNS server on the LAN. Clients may bypass PiTun.', 'Роутер раздаёт другой DNS в локальной сети. Устройства могут обходить PiTun.'))
+  if (r.risks.includes('dns')) issues.push(t('A router advertised another DNS server via IPv6 (RA) in the past 10 minutes.',
+    'За последние 10 минут роутер объявлял другой DNS по IPv6 (RA).') + ' ' + (r.advertised_dns ?? []).join(', '))
   if (r.risks.some(x => x === 'gateway' || x === 'prefixes')) issues.push(t('An IPv6 gateway or public prefix was advertised on the LAN.', 'В LAN обнаружено объявление шлюза или глобального префикса IPv6.'))
   if (r.risks.includes('dhcpv6') && !r.risks.includes('dns')) issues.push(t('A router offers DHCPv6 on this LAN.', 'Роутер предлагает DHCPv6 в этой LAN.'))
   if (r.monitor === 'unavailable') issues.push(t('LAN monitoring is unavailable.', 'Не удалось проверить объявления в LAN.'))
@@ -156,6 +159,11 @@ export function LeakSettings() {
 
 export function LeakDiagnostics() {
   const t = useT()
+  const roles: Record<string, string> = {
+    dns_upstream: t('Primary', 'Основной'), dns_upstream_secondary: t('Secondary', 'Второй'),
+    dns_fallback: t('Fallback', 'Резервный'), 'ru-dns': 'RU', 'cn-dns': 'CN',
+    'pitun-dns-rule': t('Domain rule', 'Правило домена'),
+  }
   const query = useLeakReport()
   const r = query.data
   const addresses = (values: string[] | null) => values === null ? t('Unknown', 'Нет данных') : values.join(', ') || t('No non-loopback entries', 'Нет внешних записей')
@@ -186,11 +194,31 @@ export function LeakDiagnostics() {
       <div className="space-y-1 rounded-lg bg-gray-950 p-3 text-xs [overflow-wrap:anywhere]">
         <p>{t('System DNS', 'Системный DNS')} · {addresses(r.resolvers.host)}</p>
         <p>{t('Backend DNS', 'DNS контейнера')} · {addresses(r.resolvers.container)}</p>
-        <p>Xray · {r.dns_mode.toUpperCase()}</p>
+        <p className="text-gray-400">{t('System and backend resolvers are separate from Xray. Addresses alone do not indicate encryption.',
+          'Система и контейнер используют свои настройки DNS. Сами адреса не подтверждают шифрование.')}</p>
         {r.ipv6_disabled && [...r.resolvers.host ?? [], ...r.resolvers.container ?? []].some(ip => ip.includes(':')) &&
           <p>{t('An IPv6 DNS entry remains, but IPv6 is disabled on this host.', 'Осталась запись DNS по IPv6, хотя на коробке IPv6 отключён.')}</p>}
       </div>
-      {(r.dns_mode === 'plain' || r.plain_exceptions) && <p className={warning}>
+      <HostDoh compact />
+      <DnsSwitchStatus />
+      <div className="space-y-2 text-xs">
+        <p className="font-medium">Xray · {t('Configured DNS paths', 'Настроенные маршруты DNS')}</p>
+        {r.dns_paths?.map((path, i) => {
+          const plain = path.transport === 'plain' || path.transport === 'tcp'
+          return <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-gray-950 px-3 py-2">
+            <span className="text-gray-400">{roles[path.role] ?? path.role}</span>
+            <span className="font-mono [overflow-wrap:anywhere]">{path.host}</span>
+            <span className={plain && !path.local ? 'text-amber-700 dark:text-amber-300' : 'text-gray-300'}>
+              {path.local && t('Local · ', 'Локальный · ')}
+              {plain ? t('Unencrypted', 'Без шифрования') : path.transport.toUpperCase()}
+            </span>
+            <span className="ml-auto">{path.outbound === 'direct' ? t('Direct', 'Напрямую')
+              : path.outbound || t('Routing rules', 'По правилам')}</span>
+          </div>
+        })}
+        <Link to="/dns" className="inline-block text-brand-400 hover:underline">{t('DNS settings and live test', 'Настройки DNS и проверка маршрута')} →</Link>
+      </div>
+      {!r.dns_paths && (r.dns_mode === 'plain' || r.plain_exceptions) && <p className={warning}>
         {t('DNS to upstream servers may be unencrypted. Check the primary server, fallback and domain exceptions.',
           'Запросы к вышестоящим DNS могут идти без шифрования. Проверьте основной DNS, резерв и исключения для доменов.')}
         {' '}<Link to="/dns" className="underline">{t('DNS settings', 'Настройки DNS')}</Link>

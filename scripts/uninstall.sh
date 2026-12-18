@@ -308,6 +308,19 @@ fi
 echo
 info "Phase 2: docker cleanup"
 
+if [[ -f /etc/systemd/system/pitun-host-doh.service ]]; then
+    if $DRY_RUN; then
+        echo "[dry-run] remove pitun-host-doh.service and its local DNS rules"
+    else
+        systemctl disable --now pitun-host-doh.service
+        if nft list table ip pitun_host_doh >/dev/null 2>&1; then
+            nft delete table ip pitun_host_doh
+        fi
+        rm -f /etc/systemd/system/pitun-host-doh.service /usr/local/lib/pitun-host-doh.py /etc/pitun/host-doh.nft
+        systemctl daemon-reload
+    fi
+fi
+
 if [[ -f /etc/systemd/system/pitun-rescue.service ]]; then
     if $DRY_RUN; then
         echo "[dry-run] remove pitun-rescue.service and its dedicated host files"

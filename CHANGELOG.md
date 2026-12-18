@@ -4,6 +4,28 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.2 — 2026-12-18
+
+PiTun can keep client **DNS over HTTPS** working when a proxy stops answering. You can also encrypt the box’s own DNS requests and see which route a domain lookup uses.
+
+### ✨ DNS routing and failover
+
+- Choose a **NodeCircle** or **subscription** for automatic DoH selection, or keep a preferred node and choose a backup pool. PiTun checks actual DoH responses and returns to the preferred node after two successful checks.
+- During failover, the DNS tunnel stays within the selected pool. It does not silently switch to direct DNS. Site traffic and domain exceptions retain their own routes. Some requests can time out while PiTun detects a failure.
+- The DNS page shows the current node and lets you trace a lookup. Diagnostics distinguish the DNS path from the route used to reach the website.
+- **System DoH** is an optional host service for supported public IPv4 resolvers. It connects directly over HTTPS, independently of Docker and the client DNS tunnel.
+
+### 🛠️ Recovery and monitoring
+
+- Switch between English and Russian in **PiTun Recovery** on port 911. The selected language stays in the page URL when you refresh.
+- Dashboard and Diagnostics show CPU and memory for Recovery, System DoH and the active DNS tunnel. Host services are counted separately from containers.
+- Copy the default username or password from the sign-in page with one click.
+
+### ⚠️ Notes on upgrading
+
+- No database migration is required. Xray stays at `26.11.9`. Expect a short connection interruption while services restart.
+- DNS failover and System DoH are opt-in. Review the primary resolver, fallback and domain exceptions on the DNS page. If you change the host’s DNS servers, check coverage and re-enable System DoH to update its rules.
+
 ## v1.9.1 — 2026-12-17
 
 PiTun starts Wi-Fi in a predictable order after a reboot and keeps **Recovery** responsive when the host is slow to report network addresses. This release also brings **Recovery** and optional **LAN leak protection** to users upgrading from v1.8.7.

@@ -147,7 +147,8 @@ def explain_dns(
         return DnsExplain(is_ip=True, query_strategy=qstrat,
                           note="Target is a literal IP — no DNS resolution needed.")
 
-    geosite_seen = False
+    from app.core import dns_policy
+    geosite_seen = settings_map.get("bypass_cn_dns") == "true"
     for rule in sorted([r for r in dns_rules if r.enabled], key=lambda r: r.order):
         for pat in [d.strip() for d in rule.domain_match.split(",") if d.strip()]:
             m = _domain_pattern_matches(target, pat)
@@ -166,6 +167,14 @@ def explain_dns(
                     geosite_uncertain=geosite_seen,
                 )
 
+    if settings_map.get("bypass_ru_dns") == "true":
+        for pattern in dns_policy.RU_DOMAINS:
+            if _domain_pattern_matches(target, pattern):
+                return DnsExplain(
+                    is_ip=False, matched_rule_name="RU", matched_pattern=pattern,
+                    server=dns_policy.RU_SERVER, server_type=dns_policy.ru_mode(settings_map),
+                    query_strategy=qstrat, geosite_uncertain=geosite_seen,
+                )
     # No per-rule match → global upstream (Primary).
     return DnsExplain(
         is_ip=False,

@@ -212,7 +212,7 @@ class TestExtractHost:
 
 class TestExplainEndpoint:
     def test_full_url_target_resolves_to_host(self, client, session, auth_headers, default_settings):
-        with patch("app.api.dns._resolve_plain",
+        with patch("app.api.dns._resolve_via_xray",
                    new=AsyncMock(return_value=(["93.184.216.34"], 3))):
             r = client.post("/api/diagnostics/explain",
                             json={"target": "https://cloudconvert.com/md-to-pdf", "port": 443},
@@ -232,7 +232,7 @@ class TestExplainEndpoint:
         session.commit()
 
         # stub DNS resolution so the test doesn't hit the network
-        with patch("app.api.dns._resolve_plain",
+        with patch("app.api.dns._resolve_via_xray",
                    new=AsyncMock(return_value=(["74.125.1.1"], 5))):
             r = client.post("/api/diagnostics/explain",
                             json={"target": "www.youtube.com", "port": 443,
@@ -259,7 +259,7 @@ class TestExplainEndpoint:
     def test_explain_no_reachability_when_not_requested(
         self, client, session, auth_headers, default_settings
     ):
-        with patch("app.api.dns._resolve_plain",
+        with patch("app.api.dns._resolve_via_xray",
                    new=AsyncMock(return_value=(["93.184.216.34"], 3))):
             r = client.post("/api/diagnostics/explain",
                             json={"target": "example.com"},
@@ -293,7 +293,7 @@ class TestExplainEndpoint:
                     "detail": "decision read from live xray access log"}
 
         with (
-            patch("app.api.dns._resolve_plain",
+            patch("app.api.dns._resolve_via_xray",
                   new=AsyncMock(return_value=(["173.194.220.91"], 5))),
             patch("app.core.config_gen.generate_config", return_value={}),
             patch("app.core.config_gen.collect_routing_set_context",

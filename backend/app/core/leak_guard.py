@@ -25,7 +25,7 @@ KEY = "leak_protection"
 TABLE = "pitun_leak"
 _KEYS = [KEY, "interface", "operating_mode", "lan_interface", "lan_extra_interfaces", "wan_vlan_id",
          "wan_interface", "dns_mode", "dns_upstream", "dns_upstream_secondary", "dns_fallback",
-         "bypass_ru_dns", "bypass_cn_dns"]
+         "bypass_ru_dns", "bypass_cn_dns", "ru_dns_doh", "dns_outbound", "dns_failover_pool", "dns_disable_fallback"]
 # Dedicated public recursive resolver addresses only. Never block a whole CDN.
 _DOH4 = ("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4")
 _DOH6 = ("2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844")
@@ -197,6 +197,7 @@ class LanMonitor:
     """Remember recent LAN evidence even if one router solicitation goes unanswered."""
     def __init__(self):
         self.link = ""
+        self.advertised_dns: dict[str, float] = {}
         self.last = 0.0
         self.risks: dict[str, float] = {}
         self.status = "pending"
@@ -204,13 +205,17 @@ class LanMonitor:
     def record(self, sample: dict, now: float) -> None:
         if sample["interface"] != self.link:
             self.risks.clear()
+            self.advertised_dns.clear()
         self.link = sample["interface"]
         self.last = now
         self.status = sample["status"]
         for router in sample["routers"]:
+            for ip in router["dns"] if isinstance(router["dns"], list) else []:
+                self.advertised_dns[ip] = now
             for key in ("dns", "gateway", "dhcpv6", "prefixes"):
                 if router[key]:
                     self.risks[key] = now
+        self.advertised_dns = {ip: ts for ip, ts in list(self.advertised_dns.items())[-32:] if now - ts < 600}
 
     def recent(self, link: str, now: float) -> list[str]:
         if link != self.link:
@@ -254,20 +259,34 @@ async def save(session: AsyncSession, policy: Policy) -> None:
             raise
         if not policy.enabled:
             _monitor.risks.clear()
+            _monitor.advertised_dns.clear()
         _monitor.last = 0
 
 
-def _has_plain_dns(settings: dict, rules: list[DNSRule]) -> bool:
-    """Audit the same upstream addresses Xray receives, including per-domain overrides."""
+def _dns_paths(settings: dict, rules: list[DNSRule]) -> list[dict]:
     from app.core.config_gen import _build_dns_section
+    from app.core.dns_policy import local_resolver, resolver_host, transport, upstreams, pool_key
+    from app.core.dns_switch import dns_switch
+    route = (dns_switch.tag or "—") if pool_key(settings) else settings.get("dns_outbound", "")
+    defaults = upstreams(settings)
     servers = _build_dns_section(settings, rules)["servers"]
+    paths = []
     for server in servers:
-        address = server["address"] if isinstance(server, dict) else server
-        if address != "fakedns" and not address.lower().startswith(
-            ("https://", "https+local://", "quic://", "quic+local://")
-        ):
-            return True
-    return False
+        if not isinstance(server, dict) or server["address"] == "fakedns":
+            continue
+        addr = server["address"]
+        scoped = bool(server.get("domains"))
+        paths.append({
+            "role": server["tag"] if scoped else defaults.get(addr, "dns_upstream"),
+            "host": resolver_host(addr), "transport": transport(addr),
+            "local": local_resolver(addr),
+            "outbound": "direct" if scoped else route,
+        })
+    return paths
+
+
+def _has_plain_dns(settings: dict, rules: list[DNSRule]) -> bool:
+    return any(p["transport"] in ("tcp", "plain") for p in _dns_paths(settings, rules))
 
 
 def _snapshot(settings: dict, rules: list[DNSRule]) -> dict:
@@ -280,11 +299,15 @@ def _snapshot(settings: dict, rules: list[DNSRule]) -> dict:
         counts = _counts(table)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         applied, counts = None, {}
+    paths = _dns_paths(settings, rules)
     return {
         "policy": policy, "interface": link, "available": bool(link and link in flags),
         "applied": applied, "counts": counts, "ipv6_disabled": ipv6.effective(flags),
         "resolvers": dns_audit(), "dns_mode": settings.get("dns_mode", "plain"),
-        "plain_exceptions": _has_plain_dns(settings, rules),
+        "plain_exceptions": any(p["transport"] in ("plain", "tcp") for p in paths),
+        "dns_paths": paths,
+        "advertised_dns": [ip for ip, seen in _monitor.advertised_dns.items()
+                           if time.monotonic() - seen < 600] if policy.enabled and link == _monitor.link else [],
         "risks": _monitor.recent(link, time.monotonic()) if policy.enabled else [],
         "monitor": _monitor.status if _monitor.link == link and policy.enabled and _monitor.last else "pending",
     }
