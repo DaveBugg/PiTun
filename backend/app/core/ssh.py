@@ -1,7 +1,7 @@
 """SSH connection helper for the Servers feature.
 
 Wraps asyncssh for the Server-tab probe endpoint, with a critical
-twist: every outbound socket uses `SO_MARK = 0xFF` so the connection
+twist: each direct SSH socket uses `SO_MARK = 0xFF` so the connection
 bypasses the in-host TPROXY rules. Without that mark, SYN packets from
 the backend container get redirected into xray's TPROXY listener,
 which either:
@@ -11,11 +11,8 @@ which either:
     to the local xray inbound, not the remote host) — making "TCP RTT"
     measurements meaningless
 
-The SO_MARK convention (0xFF) and DNS-via-marked-UDP-to-8.8.8.8 are
-borrowed from `app/core/healthcheck.py:HealthChecker._tcp_ping_sync`
-and `_resolve_direct`. The nft TPROXY ruleset has an explicit
-`mark eq 0xFF return` exception for these probes — see
-`app/core/nftables.py`.
+Direct hostname lookups share the node probe resolver and respect System DoH.
+The TPROXY bypass mark on the SSH connection is independent of DNS.
 
 CAP_NET_ADMIN is required for SO_MARK; the backend container has it
 via `cap_add: NET_ADMIN` in docker-compose.yml.
@@ -29,7 +26,6 @@ import re
 import secrets
 import shlex
 import socket
-import struct
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Tuple
@@ -90,64 +86,8 @@ def _set_bypass_mark(sock: socket.socket) -> None:
 
 
 async def _resolve_direct(address: str) -> str:
-    """Resolve `address` to an IPv4 string via 8.8.8.8, with SO_MARK
-    bypass on the UDP socket so the DNS query itself doesn't get
-    intercepted by TPROXY. If `address` is already a literal IP, return
-    as-is.
-
-    Mirrors the convention in healthcheck._resolve_direct — keeping the
-    pattern in two places is intentional: the SSH probe needs the
-    bypass too, and pulling it into a shared util would require either
-    moving the helper or importing across module boundaries that today
-    are clean."""
-    try:
-        socket.inet_aton(address)
-        return address
-    except OSError:
-        pass
-
-    def _sync_resolve() -> str:
-        txn_id = os.urandom(2)
-        name_parts = b""
-        for part in address.encode().split(b"."):
-            name_parts += bytes([len(part)]) + part
-        name_parts += b"\x00"
-        # Standard A-record query (qtype=1, qclass=1, RD=1)
-        query = txn_id + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + name_parts + b"\x00\x01\x00\x01"
-
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(3)
-        _set_bypass_mark(s)
-        try:
-            s.sendto(query, ("8.8.8.8", 53))
-            data = s.recv(512)
-        finally:
-            s.close()
-
-        # Skip 12-byte header + question section, scan the answer section
-        # for the first A record (rtype=1, rdlen=4).
-        pos = 12
-        while pos < len(data) and data[pos] != 0:
-            pos += data[pos] + 1
-        pos += 5  # null terminator (1) + qtype (2) + qclass (2)
-        an_count = struct.unpack("!H", data[6:8])[0]
-        for _ in range(an_count):
-            # Name field — either pointer (top two bits 11) or labels.
-            if data[pos] & 0xC0 == 0xC0:
-                pos += 2
-            else:
-                while pos < len(data) and data[pos] != 0:
-                    pos += data[pos] + 1
-                pos += 1
-            rtype = struct.unpack("!H", data[pos:pos + 2])[0]
-            rdlen = struct.unpack("!H", data[pos + 8:pos + 10])[0]
-            pos += 10
-            if rtype == 1 and rdlen == 4:
-                return socket.inet_ntoa(data[pos:pos + 4])
-            pos += rdlen
-        raise OSError(f"could not resolve {address!r}")
-
-    return await asyncio.get_event_loop().run_in_executor(None, _sync_resolve)
+    from app.core.probe_dns import resolve_ipv4
+    return await resolve_ipv4(address)
 
 
 def _connect_marked(ip: str, port: int, timeout: float) -> Tuple[socket.socket, int]:

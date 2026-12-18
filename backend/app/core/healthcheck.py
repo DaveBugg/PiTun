@@ -682,58 +682,8 @@ class HealthChecker:
 
     @staticmethod
     async def _resolve_direct(address: str) -> str:
-        """Resolve hostname via 8.8.8.8 directly, bypassing system/tproxy DNS."""
-        import socket
-        import struct
-        # If already an IP, return as-is
-        try:
-            socket.inet_aton(address)
-            return address
-        except OSError:
-            pass
-
-        def _sync_resolve() -> str:
-            """Blocking DNS via raw UDP socket with SO_MARK to bypass tproxy."""
-            import os
-            txn_id = os.urandom(2)
-            name_parts = b""
-            for part in address.encode().split(b"."):
-                name_parts += bytes([len(part)]) + part
-            name_parts += b"\x00"
-            query = txn_id + b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00" + name_parts + b"\x00\x01\x00\x01"
-
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.settimeout(3)
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_MARK, 0xFF)
-            except (OSError, AttributeError):
-                pass
-            sock.sendto(query, ("8.8.8.8", 53))
-            data = sock.recv(512)
-            sock.close()
-
-            # Parse answer — skip header (12) + query section, find first A record
-            pos = 12
-            while pos < len(data) and data[pos] != 0:
-                pos += data[pos] + 1
-            pos += 5  # null byte + qtype(2) + qclass(2)
-            an_count = struct.unpack("!H", data[6:8])[0]
-            for _ in range(an_count):
-                if data[pos] & 0xC0 == 0xC0:
-                    pos += 2
-                else:
-                    while pos < len(data) and data[pos] != 0:
-                        pos += data[pos] + 1
-                    pos += 1
-                rtype = struct.unpack("!H", data[pos:pos + 2])[0]
-                rdlen = struct.unpack("!H", data[pos + 8:pos + 10])[0]
-                pos += 10
-                if rtype == 1 and rdlen == 4:
-                    return socket.inet_ntoa(data[pos:pos + 4])
-                pos += rdlen
-            raise OSError(f"Could not resolve {address}")
-
-        return await asyncio.get_event_loop().run_in_executor(None, _sync_resolve)
+        from app.core.probe_dns import resolve_ipv4
+        return await resolve_ipv4(address)
 
     async def check_node(self, node: Node) -> Dict:
         async with AsyncSession(get_async_engine()) as session:

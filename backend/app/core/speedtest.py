@@ -4,9 +4,8 @@ Speed test via a dedicated temporary xray instance.
 Design goals:
 - INDEPENDENT of user's routing mode (rules / global / bypass / TUN).
   The main xray config and nftables rules do not affect the measurement.
-- INDEPENDENT of DNS state. Both the node address and all test URL hostnames
-  are pre-resolved via SO_MARK=0xff raw UDP (bypasses tproxy), so the temp
-  xray instance never performs runtime DNS lookups.
+- The node address and test URL hostnames are pre-resolved through the
+  probe resolver, including System DoH when enabled.
 - Safe under node circle rotation — each call spawns its own short-lived
   xray process bound to a specific node, with guaranteed cleanup (no zombies).
 """

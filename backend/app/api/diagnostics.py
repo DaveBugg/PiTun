@@ -106,43 +106,15 @@ async def _check_dns() -> Dict[str, Any]:
 
 
 async def _check_dns_udp() -> Dict[str, Any]:
-    """Check if DNS over UDP works (raw socket test to 8.8.8.8:53)."""
-    import socket
-    import struct
+    """Exercise the same resolver used for node checks without bypassing DoH."""
+    from app.core.probe_dns import lookup
 
-    def _try_udp_dns() -> bool:
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.settimeout(3)
-            # Minimal DNS query for google.com A record
-            query = (
-                b"\x12\x34"       # ID
-                b"\x01\x00"       # Flags: standard query
-                b"\x00\x01"       # Questions: 1
-                b"\x00\x00\x00\x00\x00\x00"  # Answers/Auth/Additional: 0
-                b"\x06google\x03com\x00"      # google.com
-                b"\x00\x01"       # Type: A
-                b"\x00\x01"       # Class: IN
-            )
-            sock.sendto(query, ("8.8.8.8", 53))
-            resp = sock.recv(512)
-            sock.close()
-            return len(resp) > 12
-        except Exception:
-            return False
-
-    # Run in thread to avoid blocking event loop
-    loop = asyncio.get_event_loop()
-    ok = await loop.run_in_executor(None, _try_udp_dns)
-
-    if ok:
-        return {"name": "dns_udp", "ok": True, "detail": "UDP:53 reachable"}
-    else:
-        return {
-            "name": "dns_udp",
-            "ok": False,
-            "detail": "UDP:53 blocked — enable DNS over TCP",
-        }
+    try:
+        _, protected = await asyncio.to_thread(lookup, "example.org")
+    except (OSError, ValueError):
+        return {"name": "dns_udp", "ok": False, "detail": "DNS probe failed"}
+    return {"name": "dns_udp", "ok": True,
+            "detail": "Local UDP → System DoH" if protected else "UDP:53 reachable"}
 
 
 async def _http_probe_direct(host_ip: str, host_header: str, port: int = 80, timeout: float = 5.0) -> int | None:

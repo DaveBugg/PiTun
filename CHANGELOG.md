@@ -4,6 +4,26 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.3 — 2026-12-18
+
+This release brings **DNS failover**, optional **System DoH** and a bilingual **Recovery** panel to users upgrading from v1.9.1. It also fixes a DNS privacy issue found during the v1.9.2 preview.
+
+### 🛠️ DNS privacy fix
+
+- With System DoH enabled, periodic node checks, speed tests and direct SSH lookups now use the local encrypted resolver. The preview could send server names directly over UDP port 53 even though ordinary system lookups were encrypted.
+- Probes retry only configured local DoH listeners. If the service is unavailable, the lookup fails without sending the name to a plaintext resolver. Diagnostics report the path used for the probe.
+
+### ✨ New since v1.9.1
+
+- Choose a **NodeCircle** or **subscription** for DoH, or select a preferred node and a backup pool. PiTun verifies actual DoH responses and returns to a preferred node after two successful checks. Site routes stay independent.
+- Trace a DNS lookup and compare it with the website route. Enable **System DoH** to protect supported public IPv4 resolvers on the host. This service connects directly over HTTPS and runs independently of Xray.
+- Switch **PiTun Recovery** between English and Russian on port 911. Dashboard and Diagnostics now show host services and the active DNS tunnel. You can copy the default credentials on the sign-in page.
+
+### ⚠️ Notes on upgrading
+
+- No database migration or manual reactivation of System DoH is required. Xray stays at `26.11.9`. Existing LAN addresses and DNS selections are preserved.
+- Both encrypted host DNS and client DNS failover are opt-in. Unsupported resolvers and custom domain exceptions can follow different routes. Some client lookups may time out during failure detection. Expect a brief interruption when services restart.
+
 ## v1.9.2 — 2026-12-18
 
 PiTun can keep client **DNS over HTTPS** working when a proxy stops answering. You can also encrypt the box’s own DNS requests and see which route a domain lookup uses.

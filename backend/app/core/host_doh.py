@@ -3,6 +3,7 @@ from pathlib import Path
 import socket
 import ssl
 import threading
+import time
 
 from app.core import host_doh_worker as worker, network_config as host
 
@@ -12,6 +13,7 @@ _PROGRAM = "/usr/local/lib/pitun-host-doh.py"
 _POLICY = "/etc/pitun/host-doh.nft"
 _TABLE = "pitun_host_doh"
 _LOCK = threading.Lock()
+_probe_cache: tuple[float, tuple[int, ...]] | None = None
 
 
 def policy(ips: list[str]) -> str:
@@ -67,6 +69,44 @@ def status() -> dict:
             "other": sorted(resolvers.difference(eligible))}
 
 
+def _configured_probe_ports() -> tuple[int, ...]:
+    """Only absence or explicit disablement permits the legacy direct resolver."""
+    try:
+        rules = Path(_POLICY).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if not host._can_use_nsenter() or not host.host_path_exists(_SERVICE):
+            return ()
+        rules = ""
+
+    result = host.host_run(["systemctl", "show", _UNIT, "--property=UnitFileState,ActiveState"],
+                           timeout=3, check=True)
+    state = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if state.get("UnitFileState") == "disabled" and state.get("ActiveState") == "inactive":
+        return ()
+    if state.get("ActiveState") != "active":
+        raise OSError("System DoH is not running")
+    # Use only known local listeners. Never follow an arbitrary destination
+    # from a file, or assume a particular public resolver is configured.
+    ports = tuple(worker.BASE_PORT + i for i, ip in enumerate(worker.ENDPOINTS)
+                  if f"ip daddr {ip} " in rules and f"127.0.0.1:{worker.BASE_PORT + i}" in rules)
+    if not ports:
+        raise OSError("No configured System DoH listener")
+    return ports
+
+
+def probe_ports() -> tuple[int, ...]:
+    """Share one service check across a burst of node probes, outside the event loop."""
+    global _probe_cache
+    with _LOCK:
+        if _probe_cache is None or time.monotonic() >= _probe_cache[0]:
+            try:
+                ports = _configured_probe_ports()
+            except Exception as exc:
+                raise OSError("Cannot verify System DoH for DNS probes") from exc
+            _probe_cache = (time.monotonic() + 2, ports)
+        return _probe_cache[1]
+
+
 def _write(path: str, content: str) -> None:
     host.host_run(["tee", path + ".new"], input_data=content, check=True)
     host.host_run(["chmod", "0644", path + ".new"], check=True)
@@ -80,12 +120,14 @@ def _disable() -> None:
 
 
 def apply(enabled: bool) -> dict:
+    global _probe_cache
     from app.api.dns import _build_dns_a_query, _parse_dns_a_records
     from app.core.leak_guard import _nft
     if not host._can_use_nsenter() or not all(host.host_path_exists(p) for p in
             ("/run/systemd/system", "/usr/bin/python3", "/usr/sbin/nft")):
         raise RuntimeError("Host services unavailable")
     with _LOCK:
+        _probe_cache = None
         state = status()
         if not enabled:
             if host.host_path_exists(_SERVICE):
