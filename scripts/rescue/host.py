@@ -454,6 +454,77 @@ def execute(action, snapshot):
             return "failed"
 
 
+def home_lans(addresses):
+    """Only the local LAN. Even a trusted upstream or Group cannot opt in."""
+    try:
+        settings = json.loads((STATE / "interfaces.json").read_bytes())
+        router = settings["operating_mode"] == "router"
+        allowed = {settings["lan_interface"] if router else settings["interface"]}
+        if router:
+            allowed.add("br-lan")
+            allowed.discard(settings.get("wan_interface") or settings.get("interface"))
+        return [(dev, ip, net) for dev, ip, net in addresses if dev in allowed
+                and (dev == "br-lan" or (Path("/sys/class/net") / dev / "device").exists())]
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+
+
+def home_choice(lans):
+    path = STATE / "home-repair.json"
+    try:
+        if trusted_file(path):
+            pinned = json.loads(path.read_bytes())
+            return next((row for row in lans if list(row) == pinned), None)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def home_settings(request, addresses):
+    lans = home_lans(addresses)
+    path = STATE / "home-repair.json"
+    if request == b"home-off":
+        path.unlink(missing_ok=True)
+    elif request.startswith(b"home-on:"):
+        matches = [row for row in lans if row[1].encode() == request[8:]]
+        if len(matches) != 1:
+            return {"error": "lan"}
+        atomic(path, json.dumps(matches[0]).encode())
+    selected = home_choice(lans)
+    return {"options": [{"ip": ip, "cidr": net} for _, ip, net in lans],
+            "selected": selected[1] if selected else None, "configured": path.exists()}
+
+
+def home_peer(peer, addresses):
+    """Check the actual accepted TCP socket. Never trust a forwarded IP or worker flag."""
+    try:
+        if peer.family != socket.AF_INET or peer.type != socket.SOCK_STREAM:
+            return False
+        ip, port = peer.getsockname()
+        dev = peer.getsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, 16).rstrip(b"\0").decode()
+        selected = home_choice(home_lans(addresses))
+        return bool(selected and port == PORT and selected[:2] == (dev, ip)
+                    and ipaddress.IPv4Address(peer.getpeername()[0]) in ipaddress.IPv4Network(selected[2]))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def receive_control(parent, addresses):
+    if not hasattr(socket, "recv_fds"):
+        return parent.recv(2048), False
+    data, fds, flags, _ = socket.recv_fds(parent, 2048, 1)
+    allowed = False
+    for fd in fds:
+        try:
+            with socket.socket(fileno=fd) as peer:
+                if len(fds) == 1 and not flags & socket.MSG_CTRUNC:
+                    allowed = home_peer(peer, addresses)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+    return data, allowed
+
+
 class Control:
     def __init__(self, secret, pool):
         self.secret = secret
@@ -461,14 +532,15 @@ class Control:
         self.job = None
         self.result = None
         self.failures = collections.deque(maxlen=12)
+        self.next_home = 0
 
-    def handle(self, packet, state):
+    def handle(self, packet, state, *, home=False):
         if self.job and self.job.done():
             self.result = self.job.result()
             self.job = None
         state = dict(state, busy=bool(self.job), result=self.result)
         if packet == b"status":
-            return state
+            return dict(state, home_repair=home)
         try:
             data = json.loads(packet)
             if not isinstance(data, dict):
@@ -478,9 +550,12 @@ class Control:
             if action not in ("repair", "database") or not isinstance(key, str):
                 return {"error": "bad"}
             now = time.monotonic()
-            if len(self.failures) == 12 and now - self.failures[0] < 60:
+            local = home and not key and action == "repair" and state.get("ready") is False
+            if local and now < self.next_home:
+                return {"error": "cooldown"}
+            if not local and len(self.failures) == 12 and now - self.failures[0] < 60:
                 return {"error": "rate"}
-            if not hmac.compare_digest(self.secret, key.encode()):
+            if not local and not hmac.compare_digest(self.secret, key.encode()):
                 self.failures.append(now)
                 return {"error": "denied"}
             if self.job:
@@ -490,6 +565,8 @@ class Control:
                                           or data.get("confirm") != "RESTORE" or self.result != "failed"):
                 return {"error": "bad"}
             self.job = self.pool.submit(execute, action, state.get("snapshot"))
+            if local:
+                self.next_home = now + 300
             self.result = None
             return {"busy": True}
         except (ValueError, RecursionError):
@@ -503,6 +580,9 @@ def export_to_panel(conn, addresses, secret):
     if uid != 0:
         return
     request = conn.recv(32)
+    if request in (b"home", b"home-off") or request.startswith(b"home-on:"):
+        conn.send(json.dumps(home_settings(request, addresses)).encode())
+        return
     if request not in (b"addresses", b"key"):
         return
     reply = {"addresses": [ip for _, ip, _ in addresses]}
@@ -575,10 +655,10 @@ def serve(addresses, control, lease):
                             export_to_panel(conn, addresses, control.secret)
                 if parent not in readable:
                     continue
-                packet = parent.recv(2048)
+                packet, home = receive_control(parent, addresses)
                 if not packet:
                     break
-                parent.send(json.dumps(control.handle(packet, status)).encode())
+                parent.send(json.dumps(control.handle(packet, status, home=home)).encode())
         finally:
             proc.terminate()
             proc.wait(timeout=5)

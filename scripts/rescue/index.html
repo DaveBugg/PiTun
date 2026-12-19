@@ -25,9 +25,12 @@
 <p id="message" role="status"></p>
 <a id="back" class="button" href="/" hidden><span data-en="Open the main panel">Открыть основную панель</span> →</a>
 <form hidden id="form">
+<p id="home-info" hidden data-en="Home mode is on. You can start services without a key once every five minutes. Restoring a database always requires the key.">Домашний режим включён. Можно запустить службы без ключа раз в пять минут. Для восстановления базы ключ нужен всегда.</p>
+<div id="key-fields">
 <label for="key" data-en="Recovery key for this device">Аварийный ключ этой коробки</label>
 <input id="key" type="password" maxlength="64" required autocomplete="off" placeholder="Из файла PiTun Recovery">
-<p class="hint" data-en="Enter the key from the PiTun Recovery file you downloaded in Settings. Your main panel password will not work here.">Введите ключ из файла PiTun Recovery, который вы скачали в настройках. Пароль от основной панели здесь не подойдёт.</p>
+<p class="hint" data-en="Paste the key from the PiTun Recovery file for this device. Your panel password will not work here.">Вставьте ключ из файла PiTun Recovery для этой коробки. Пароль от основной панели здесь не подойдёт.</p>
+</div>
 <button type="submit" id="repair" data-en="Repair the panel">Восстановить панель</button>
 <details id="restore" hidden>
 <summary data-en="Restore the database from a backup">Восстановление базы из копии</summary>
@@ -39,10 +42,34 @@
 </details>
 </form>
 </section>
+<details class="help" id="owner-help">
+<summary data-en="Where to find the key and how to restore access">Где взять ключ и как вернуть доступ</summary>
+<p data-en="If you don’t manage this device, ask the owner to open Recovery and run the repair. Tell them which services show “No response”. Never share the key or its file.">Если коробку настраивал другой человек, сообщите ему, у каких служб стоит «Нет ответа». Попросите его открыть Recovery и запустить восстановление. Не пересылайте ключ или файл с ним.</p>
+<h2 data-en="If you own the device">Если вы владелец коробки</h2>
+<ol>
+<li data-en="Find the PiTun-Recovery text file in your downloads or backups. Open the file for this device and copy the line below “Recovery key / Аварийный ключ”.">Найдите в загрузках или резервных копиях текстовый файл PiTun-Recovery для этой коробки. Скопируйте строку под надписью «Recovery key / Аварийный ключ».</li>
+<li data-en="If the panel is down, paste the key into the field above and select “Repair the panel”. Leave the device powered on.">Когда панель недоступна, вставьте ключ в поле выше и нажмите «Восстановить панель». Не выключайте коробку во время проверки.</li>
+<li data-en="Wait for “Panel is available”, then select “Open the main panel”. If it opens automatically, sign in as usual.">Дождитесь сообщения «Панель доступна» и нажмите «Открыть основную панель». Если она открылась сама, войдите как обычно.</li>
+</ol>
+<details id="key-help">
+<summary data-en="I can’t find the file">Файл не сохранился</summary>
+<p data-en="If the panel opens, sign in locally over HTTPS as admin. Go to Settings → PiTun Recovery · 911, confirm your personal administrator password and select “Download recovery key”. Change the factory password first if you still use it.">Если панель открывается, войдите из локальной сети по HTTPS под именем admin. В разделе «Настройки → PiTun Recovery · 911» подтвердите пароль администратора и нажмите «Скачать аварийный ключ». Если пароль ещё заводской, сначала смените его.</p>
+<p data-en="If the panel is down, sign in to the device’s operating system via SSH or with a monitor and keyboard. Run this command as an administrator to display the key on your screen.">Если панель недоступна, войдите в систему самой коробки по SSH или с помощью монитора и клавиатуры. Выполните команду с правами администратора. Она покажет ключ на экране.</p>
+<code>sudo cat /var/lib/pitun-rescue/access.key</code>
+<p data-en="Keep the key private. If you have no system login, ask the person who installed PiTun to perform these steps on the device.">Скопируйте ключ в поле выше. Не отправляйте снимок экрана с ключом. Если у вас нет доступа к системе, попросите того, кто устанавливал PiTun, выполнить эти шаги на коробке.</p>
+</details>
+<details id="repair-help">
+<summary data-en="The repair didn’t work">Панель не запустилась</summary>
+<p data-en="Check free disk space and Docker on the device. These commands only show the current status.">Проверьте свободное место на диске и состояние Docker на коробке. Эти команды только показывают текущее состояние.</p>
+<code>df -h /opt/pitun</code>
+<code>sudo systemctl status docker --no-pager</code>
+<p data-en="If a database backup is offered, restore it only if the database is damaged. Changes made after the backup will be lost.">Если Recovery предложит вернуть базу из копии, используйте этот вариант только при повреждении базы. Изменения после создания копии будут потеряны.</p>
+</details>
+</details>
 <details class="help"><summary data-en="How recovery works">Как это работает</summary>
 <p data-en="Repair starts Docker if needed and checks PiTun services. Unresponsive services may restart, briefly interrupting your connection. Your rules, nodes and settings are preserved.">Кнопка запустит Docker, если он остановлен, и проверит службы PiTun. Не отвечающие службы могут перезапуститься. Связь на это время может прерваться. Правила, ноды и настройки останутся на месте.</p>
 <p data-en="If the main panel opens but the internet is down, check Xray in the main panel. Recovery keeps the kill switch in place.">Если доступна обычная панель, а интернет не работает, откройте её и проверьте Xray. Аварийный режим не отключает защиту kill switch.</p>
-<p data-en="While the main panel is available, download your key from Settings → PiTun Recovery · 911. If you have lost access, contact the device owner.">Пока основная панель доступна, скачайте ключ в разделе «Настройки → PiTun Recovery · 911». Если панель уже недоступна, обратитесь к владельцу коробки.</p>
+<p data-en="Anyone on an allowed network can check service status. The key protects actions that can interrupt service or replace your database. Recovery checks it on this device even when the main panel is down.">Состояние служб видно всем, кто может открыть эту страницу. Ключ защищает от посторонних перезапусков и замены базы данных. Коробка проверяет его сама, даже если основная панель недоступна.</p>
 </details>
 <footer data-en="Local connection · HTTPS">Локальное подключение · HTTPS</footer>
 </main></body></html>

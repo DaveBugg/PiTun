@@ -95,7 +95,7 @@ _ALLOWED_PROGRAMS = frozenset({
     "arping", "cat", "chmod", "chown", "command", "dhcpcd", "ifdown",
     "ifup", "ip", "iw", "mkdir", "mv", "netplan", "networkctl", "nmcli",
     "nsenter", "ping", "resolvectl", "rm", "sh", "stat", "systemctl",
-    "tee", "test",
+    "tee", "test", "python3",
 })
 
 
@@ -121,6 +121,12 @@ def _validate_argv(argv: List[str]) -> None:
             f"host_run: program {program!r} not in allowlist — "
             f"add to _ALLOWED_PROGRAMS in network_config.py if intentional."
         )
+    if program == "python3" and (
+        len(argv) != 5 or argv[1:3] != ["-I", "/etc/pitun/.lan-change/host.py"]
+        or argv[3] not in {"apply", "rollback", "commit", "finish"}
+        or len(argv[4]) != 32 or any(c not in "0123456789abcdef" for c in argv[4])
+    ):
+        raise ValueError("Invalid LAN helper invocation")
     for i, arg in enumerate(argv):
         if not isinstance(arg, str):
             raise ValueError(f"host_run: argv[{i}] not a string: {arg!r}")
@@ -415,15 +421,15 @@ def _mode_nm(ifname: str) -> IfaceMode:
     return "unknown"
 
 
-def offline_lan_address(ifnames: list[str]) -> Optional[ipaddress.IPv4Interface]:
-    """Read an unambiguous static LAN profile even without Ethernet carrier."""
-    if not ifnames or detect_manager() != "networkmanager":
-        return None
+def ethernet_profiles() -> Optional[list[dict[str, str]]]:
+    """NetworkManager Ethernet configuration. None means the scan failed."""
+    if detect_manager() != "networkmanager":
+        return []
     profiles = host_run(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"], timeout=5)
     if profiles.returncode:
         return None
     fields = "connection.interface-name,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway"
-    found = set()
+    result = []
     for row in profiles.stdout.splitlines():
         uid, _, kind = row.partition(":")
         if kind != "802-3-ethernet" or not uid:
@@ -432,6 +438,17 @@ def offline_lan_address(ifnames: list[str]) -> Optional[ipaddress.IPv4Interface]
         if profile.returncode:
             return None
         data = dict(line.split(":", 1) for line in profile.stdout.splitlines() if ":" in line)
+        data["uuid"] = uid
+        result.append(data)
+    return result
+
+
+def offline_lan_address(ifnames: list[str]) -> Optional[ipaddress.IPv4Interface]:
+    """Read an unambiguous static LAN profile even without Ethernet carrier."""
+    if not ifnames:
+        return None
+    found = set()
+    for data in ethernet_profiles() or []:
         if data.get("connection.interface-name") not in ifnames or data.get("connection.autoconnect") != "yes":
             continue
         if data.get("ipv4.method") != "manual" or data.get("ipv4.gateway"):

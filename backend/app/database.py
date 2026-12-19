@@ -243,6 +243,7 @@ async def init_default_settings():
         "wifi_country": "",
         "wifi_band": "2.4",
         "wifi_channel": "0",
+        "wifi_channel_5": "0",
         "wifi_security": "wpa2",
         "wifi_hidden": "false",
         # WAN acquisition. "dhcp" covers most ISPs; the others exist because

@@ -5,6 +5,31 @@ import { expect, it, vi } from 'vitest'
 const html = readFileSync('../scripts/rescue/index.html', 'utf8')
 const script = readFileSync('../scripts/rescue/rescue.js', 'utf8')
 
+it('allows home service repair while keeping database recovery keyed', async () => {
+  const p = await openPage('/', { ready: false, home_repair: true, docker: false })
+  expect(p.el('home-info').hidden).toBe(false)
+  expect(p.el('key-fields').hidden).toBe(true)
+  expect((p.el('key') as HTMLInputElement).required).toBe(false)
+  p.lang('en')
+  expect(p.el('home-info').textContent).toContain('Home mode')
+  p.state.snapshot = 'pre.db'
+  p.state.result = 'failed'
+  await p.refresh()
+  expect(p.el('key-fields').hidden).toBe(false)
+  const input = p.el('confirm') as HTMLInputElement
+  input.value = 'RESTORE'
+  input.dispatchEvent(new Event('input'))
+  p.el('database').click()
+  expect(p.fetch).not.toHaveBeenCalledWith('./action', expect.anything())
+  await p.submit()
+  expect(p.fetch).toHaveBeenCalledWith('./action', expect.objectContaining({
+    body: expect.stringContaining('"action":"repair","key":""'),
+  }))
+  p.state.home_repair = false
+  await p.refresh()
+  expect((p.el('key') as HTMLInputElement).required).toBe(true)
+})
+
 async function openPage(path: string, initial: Record<string, unknown> | null) {
   const page = new DOMParser().parseFromString(html, 'text/html')
   const url = new URL(path, 'https://panel.example.test:911')
@@ -29,6 +54,31 @@ async function openPage(path: string, initial: Record<string, unknown> | null) {
     submit: () => runInNewContext("submit('repair')", runtime),
   }
 }
+
+it('explains owner recovery offline without requesting the key or starting a repair', async () => {
+  const p = await openPage('/', null)
+  const instructions = p.el('owner-help') as HTMLDetailsElement
+  const keyHelp = p.el('key-help') as HTMLDetailsElement
+  instructions.open = keyHelp.open = true
+  expect(instructions.textContent).toContain('Восстановить панель')
+  expect(instructions.textContent).toContain('Открыть основную панель')
+  expect(keyHelp.textContent).toContain('Скачать аварийный ключ')
+  expect(p.el('repair-help').textContent).toContain('будут потеряны')
+  for (const language of ['en', 'ru', 'en']) {
+    p.lang(language)
+    expect(keyHelp.open && instructions.open).toBe(true)
+    expect(keyHelp.querySelector('code')?.textContent).toBe('sudo cat /var/lib/pitun-rescue/access.key')
+    expect(instructions.querySelectorAll('li')).toHaveLength(3)
+    expect(instructions.textContent).toContain('PiTun-Recovery')
+    expect(instructions.textContent).toContain('SSH')
+    expect(instructions.textContent).toContain('PiTun Recovery · 911')
+    expect(instructions.querySelector('button, input, a, form')).toBeNull()
+  }
+  expect(keyHelp.textContent).toContain('Download recovery key')
+  expect(instructions.textContent).toContain('Repair the panel')
+  expect(p.el('repair-help').textContent).toContain('will be lost')
+  expect(p.fetch).toHaveBeenCalledExactlyOnceWith('./status', expect.anything())
+})
 
 it('switches text and errors offline, without a second request or a redirect', async () => {
   const p = await openPage('/?auto=https', null)

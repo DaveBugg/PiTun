@@ -51,6 +51,70 @@ def link(name, address):
     ]}
 
 
+def test_home_mode_is_pinned_to_the_lan_and_real_peer(tmp_path, monkeypatch):
+    monkeypatch.setattr(host, "STATE", tmp_path)
+    monkeypatch.setattr(host, "trusted_file", lambda path: path.is_file())
+    (tmp_path / "interfaces.json").write_text(json.dumps({
+        "operating_mode": "router", "lan_interface": "eth1", "wan_interface": "eth0"}))
+    addresses = [("br-lan", "10.5.0.1", "10.5.0.0/24"), ("eth0", "10.6.0.1", "10.6.0.0/24")]
+    assert host.home_settings(b"home", addresses)["selected"] is None
+    assert "error" in host.home_settings(b"home-on:10.6.0.1", addresses)
+    assert host.home_settings(b"home-on:10.5.0.1", addresses)["selected"] == "10.5.0.1"
+    monkeypatch.setattr(host.socket, "SO_BINDTODEVICE", 25, raising=False)
+    peer = Mock(family=host.socket.AF_INET, type=host.socket.SOCK_STREAM)
+    peer.getsockname.return_value = ("10.5.0.1", 911)
+    peer.getsockopt.return_value = b"br-lan\0"
+    peer.getpeername.return_value = ("10.5.0.33", 1234)
+    assert host.home_peer(peer, addresses)
+    assert not host.home_peer(peer, [("br-lan", "10.5.0.1", "10.5.0.0/16")])
+    peer.getpeername.return_value = ("10.6.0.33", 1234)
+    assert not host.home_peer(peer, addresses)
+    peer.getpeername.return_value = ("10.5.0.33", 1234)
+    peer.getsockopt.return_value = b"wg0\0"
+    assert not host.home_peer(peer, addresses)
+    assert not host.home_settings(b"home-off", addresses)["configured"]
+
+
+@pytest.mark.skipif(not hasattr(host.socket, "send_fds") or not hasattr(host.socket, "SO_BINDTODEVICE"),
+                    reason="Linux SCM_RIGHTS and SO_BINDTODEVICE required")
+def test_home_fd_distinguishes_direct_and_group_connections(monkeypatch):
+    import socket
+    addresses = [("lo", "127.0.0.1", "127.0.0.0/8")]
+    monkeypatch.setattr(host, "home_lans", lambda a: a)
+    monkeypatch.setattr(host, "home_choice", lambda a: a[0])
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    with a, b, socket.socket() as listener:
+        try:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"lo\0")
+        except PermissionError:
+            pytest.skip("Binding to the loopback interface requires privileges on this kernel")
+        listener.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(host, "PORT", listener.getsockname()[1])
+        listener.listen(1)
+        with socket.create_connection(listener.getsockname()), listener.accept()[0] as peer:
+            socket.send_fds(a, [b"status"], [peer.fileno()])
+            assert host.receive_control(b, addresses) == (b"status", True)
+            a.send(b"status")
+            assert host.receive_control(b, addresses) == (b"status", False)
+
+
+def test_home_never_restores_data_or_restarts_a_healthy_panel():
+    pool = Mock()
+    pool.submit.return_value = Future()
+    control = host.Control(b'k' * 32, pool)
+    state = {"ready": False, "backend": False, "snapshot": "pre.db"}
+    repair = b'{"action":"repair","key":"","home":true}'
+    assert control.handle(repair, state)["error"] == "denied"
+    assert control.handle(repair, {"ready": True}, home=True)["error"] == "denied"
+    assert control.handle(b"status", state, home=True)["home_repair"]
+    assert control.handle(repair, state, home=True)["busy"]
+    pool.submit.return_value.set_result("failed")
+    assert control.handle(repair, state, home=True)["error"] == "cooldown"
+    db = b'{"action":"database","key":"","snapshot":"pre.db","confirm":"RESTORE"}'
+    assert control.handle(db, state, home=True)["error"] == "denied"
+    pool.submit.assert_called_once_with(host.execute, "repair", "pre.db")
+
+
 def test_router_untrusted_addresses_and_wan_are_excluded():
     settings = {"operating_mode": "router", "interface": "wan0", "lan_interface": "lan0",
                 "wan_admin_access": "true"}

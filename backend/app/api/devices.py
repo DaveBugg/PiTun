@@ -7,6 +7,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_session
+from app.core import lan_change
 from app.models import Device
 from app.schemas import DeviceBulkUpdate, DeviceRead, DeviceScanResult, DeviceUpdate
 
@@ -56,7 +57,7 @@ async def get_device(device_id: int, session: AsyncSession = Depends(get_session
     return dev
 
 
-@router.patch("/{device_id}", response_model=DeviceRead)
+@router.patch("/{device_id}", response_model=DeviceRead, dependencies=[Depends(lan_change.guard)])
 async def update_device(
     device_id: int, data: DeviceUpdate,
     background_tasks: BackgroundTasks, session: AsyncSession = Depends(get_session)
@@ -152,7 +153,7 @@ async def update_device(
     return dev
 
 
-@router.delete("/{device_id}", status_code=204)
+@router.delete("/{device_id}", status_code=204, dependencies=[Depends(lan_change.guard)])
 async def delete_device(device_id: int, session: AsyncSession = Depends(get_session)):
     dev = await session.get(Device, device_id)
     if not dev:

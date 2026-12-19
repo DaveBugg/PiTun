@@ -442,7 +442,11 @@ export interface RecoveryStatus {
   guarded: boolean | null
 }
 
+type HomeRecovery = { options: { ip: string, cidr: string }[], selected: string | null, configured: boolean }
 export const recoveryApi = {
+  home: () => http.get<HomeRecovery>('/recovery/home', { baseURL: '/api' }).then(r => r.data),
+  setHome: (address: string | null, password: string) => http.post<HomeRecovery>(
+    '/recovery/home', { address, password }, { baseURL: '/api', timeout: 15000 }).then(r => r.data),
   host: () => http.get<{ addresses: string[], change_password: boolean, group: boolean }>(
     '/recovery/host', { timeout: 12000 }).then(r => r.data),
   downloadKey: async (password: string) => {
@@ -736,6 +740,28 @@ export interface RouterModeStatus {
   dhcp: { exists: boolean; running: boolean; status: string }
 }
 
+export interface LanTrial {
+  id: string
+  old: string
+  new: string
+  waiting: boolean
+  seconds_left: number
+}
+
+export interface LanPreview {
+  revision: string
+  link: string
+  old: string
+  new: string
+  network: string
+  dhcp: boolean
+  old_start: string
+  old_end: string
+  pool_start: string
+  pool_end: string
+  certificate: boolean
+}
+
 export interface WanFinding {
   level: 'ok' | 'warn' | 'error'
   title: string
@@ -778,6 +804,11 @@ export interface InterfaceInventory {
   /** True when the box has 2+ physical NICs, i.e. router mode is possible. */
   router_capable: boolean
   unclaimed?: UnclaimedNic[]
+  /** Full wizard inspection only. Null if the host scan was incomplete. */
+  setup?: {
+    networks: Array<{ source: 'address' | 'route' | 'saved'; device: string; cidr: string }>
+    panel_ips: string[] | null
+  } | null
 }
 
 export const backupApi = {
@@ -1654,16 +1685,44 @@ export interface NetworkRollbackResult {
   new_state: NetworkState
 }
 
+export type WifiBand = '2.4' | '5'
+export type WifiSurvey = {
+  radios: { name: string; model?: string | null; driver: string | null; phy: string; concurrent: boolean; channels: Record<WifiBand, number[]> }[]
+  dual: [string, string] | null
+  resources?: { cpu: number; cores: number; total: number; free: number }
+  measurements?: {
+    name: string; ap: boolean; channel: number | null; width: number | null; clients: number | null
+    scan: 'off' | 'complete' | 'unavailable'
+    bands: {
+      band: WifiBand; recommended: number | null; basis: 'busy' | 'neighbours' | null
+      rows: { channel: number; busy: number | null; count: number }[]
+    }[]
+  }[]
+}
+
 export const networkApi = {
+  wifiSurvey: (ports: string[], wan: string, analyze = false, scan = false) =>
+    http.post<WifiSurvey>('/network/wifi/survey', { ports, wan, analyze, scan }, { timeout: 65000 }).then(r => r.data),
   interfaces: () =>
     http.get<InterfaceInventory>('/network/interfaces').then(r => r.data),
+  setupInterfaces: () =>
+    http.get<InterfaceInventory>('/network/interfaces', { params: { setup: true } }).then(r => r.data),
   routerMode: () =>
     http.get<RouterModeStatus>('/network/router-mode').then(r => r.data),
   diagnoseWan: () =>
     http.get<{ findings: WanFinding[] }>('/network/router-mode/diagnose').then(r => r.data),
   routerModePending: () =>
-    http.get<{ pending: boolean; deadline?: string; seconds_left: number }>(
+    http.get<{ pending: boolean; deadline?: string; seconds_left: number; lan?: LanTrial; wifi?: boolean }>(
       '/network/router-mode/pending').then(r => r.data),
+  lanStatus: () =>
+    http.get<{ address: string; link: string; covered: boolean }>('/network/lan').then(r => r.data),
+  previewLan: (address: string) =>
+    http.post<LanPreview>('/network/lan/preview', { address }).then(r => r.data),
+  applyLan: (preview: LanPreview) =>
+    http.post<LanTrial>('/network/lan/apply', { address: preview.new, revision: preview.revision },
+      { timeout: 70_000 }).then(r => r.data),
+  resolveLan: (id: string, keep: boolean) =>
+    http.post(keep ? '/network/lan/confirm' : '/network/lan/rollback', { trial_id: id }, { timeout: 70_000 }),
   confirmRouterMode: () =>
     http.post<{ confirmed: boolean }>('/network/router-mode/confirm').then(r => r.data),
   getState: async (): Promise<NetworkState> => {

@@ -11,6 +11,7 @@ let lang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'r
 const texts = [...document.querySelectorAll('[data-en]')].map(node => [node, node.textContent])
 const t = (en, ru) => lang === 'en' ? en : ru
 const messages = {
+  cooldown: ['Wait five minutes between home repairs.', 'Между запусками без ключа нужно подождать пять минут.'],
   denied: ['The key does not match this device. Check your recovery file.', 'Ключ не подходит. Проверьте, для какой коробки он выдан.'],
   rate: ['Too many attempts. Wait a minute.', 'Слишком много попыток. Подождите минуту.'],
   busy: ['Recovery is already in progress.', 'Восстановление уже выполняется.'],
@@ -90,6 +91,10 @@ async function refresh() {
     }
     snapshot = state.snapshot
     el('restore').hidden = !snapshot || state.backend || state.result !== 'failed'
+    const home = state.home_repair === true && state.ready === false
+    el('home-info').hidden = !home
+    el('key-fields').hidden = home && el('restore').hidden
+    el('key').required = !home
     el('backup').textContent = snapshot || ''
     if (previous !== state.result || state.busy || ready || notice === 'offline') {
       message(ready ? '' : state.result)
@@ -101,13 +106,22 @@ async function refresh() {
   }
 }
 async function submit(action) {
-  if (sending || !el('form').reportValidity()) return
+  if (sending) return
+  const home = action === 'repair' && current?.home_repair && current.ready === false
+  if (action === 'database' && !el('key').value.trim()) {
+    el('key').required = true
+    el('key').value = ''
+    el('key').reportValidity()
+    el('key').required = !current?.home_repair
+    return
+  }
+  if (!el('form').reportValidity()) return
   sending = true
   message('')
   el('repair').disabled = el('database').disabled = true
   try {
     const response = await fetch('./action', { method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ action, key:el('key').value.trim(), snapshot, confirm:el('confirm').value }),
+      body:JSON.stringify({ action, key:home ? '' : el('key').value.trim(), snapshot, confirm:el('confirm').value }),
       signal:AbortSignal.timeout(16000) })
     const body = await response.json()
     message(response.ok ? '' : Array.isArray(messages[body.error]) ? body.error : 'offline')

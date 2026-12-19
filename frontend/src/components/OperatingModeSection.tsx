@@ -269,13 +269,10 @@ export default function OperatingModeSection({
                       <div className="space-y-1">
                         {visible.map((n) => {
                           const on = lanExtras.includes(n.name)
-                          // One radio only: a second access point needs its own
-                          // SSID and channel, which this page doesn't configure.
                           const radioTaken =
                             n.wireless
                             && !on
-                            && (lanIsWireless
-                                || lanExtras.some((e) => nics.find((i) => i.name === e)?.wireless))
+                            && Number(lanIsWireless) + lanExtras.filter((e) => nics.find((i) => i.name === e)?.wireless).length >= 2
                           return (
                             <label
                               key={n.name}
@@ -284,8 +281,7 @@ export default function OperatingModeSection({
                                 radioTaken ? 'text-gray-600 cursor-not-allowed' : 'text-gray-300 cursor-pointer',
                               )}
                               title={radioTaken
-                                ? t('Only one radio can serve the LAN',
-                                    'LAN может обслуживать только одно радио')
+                                ? t('Use up to two LAN radios', 'В LAN можно выбрать до двух радиомодулей')
                                 : undefined}
                             >
                               <input

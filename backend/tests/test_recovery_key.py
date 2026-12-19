@@ -50,6 +50,26 @@ def test_key_download_requires_reauth_and_never_appears_in_metadata(client, acce
     assert response.status_code == 503 and "malformed" not in response.text
 
 
+def test_home_requires_local_https_owner_and_reauth(client, access):
+    headers, source = access
+    url = "/api/recovery/home"
+    req = dict(password="password", address="10.42.0.1")
+    assert client.post(url, headers=headers, json=req).status_code == 409
+    assert client.post(url, headers={**headers, "X-PiTun-Group": "1"}, json=req).status_code == 403
+    assert client.post(url, headers={**headers, "X-PiTun-Key-Transport": "http"}, json=req).status_code == 403
+    source.assert_not_called()
+    assert client.post("/api/auth/change-password", headers=headers, json={
+        "current_password": "password", "new_password": PERSONAL}).status_code == 204
+    source.return_value.update(options=[], configured=True, selected=req["address"])
+    req["password"] = PERSONAL
+    response = client.post(url, headers=headers, json=req)
+    assert response.status_code == 200 and KEY not in response.text and PERSONAL not in response.text
+    source.assert_called_once_with(b"home-on:10.42.0.1")
+    req["address"] = None
+    assert client.post(url, headers=headers, json=req).status_code == 200
+    source.assert_called_with(b"home-off")
+
+
 def test_failed_key_attempts_share_the_login_lockout(client, access):
     headers, source = access
     for _ in range(5):

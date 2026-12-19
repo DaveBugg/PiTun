@@ -60,12 +60,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         control = cast("Server", self.server).control
         try:
             with LOCK:
-                control.send(packet)
+                if (isinstance(self.server, Server) and isinstance(self.connection, ssl.SSLSocket)
+                        and hasattr(socket, "send_fds")):
+                    socket.send_fds(control, [packet], [self.connection.fileno()])
+                else:
+                    control.send(packet)
                 raw = control.recv(4096)
             reply = json.loads(raw)
         except (ValueError, OSError):
             return self.send(503)
-        self.send({"bad": 400, "rate": 429, "denied": 403, "busy": 409}.get(reply.get("error"), 200), raw)
+        self.send({"bad": 400, "rate": 429, "cooldown": 429, "denied": 403, "busy": 409}.get(reply.get("error"), 200), raw)
 
     def do_GET(self):
         path = self.path.partition("?")[0]

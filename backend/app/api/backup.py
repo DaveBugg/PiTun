@@ -32,8 +32,10 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import APP_VERSION
+from app.core import lan_change
 from app.core.domain_stats import KEY_OVERRIDES
 from app.core.destination_sources import DEVICE_SETTING
+from app.core.router_watchdog import WIFI_TRIAL, PENDING_KEY
 from app.database import get_session
 from app.models import (
     BalancerGroup,
@@ -54,6 +56,7 @@ router = APIRouter(prefix="/system/backup", tags=["backup"])
 
 BUNDLE_KIND = "pitun-config-backup"
 BUNDLE_VERSION = 1
+LOCAL_SETTINGS = {DEVICE_SETTING, WIFI_TRIAL, PENDING_KEY}
 
 # Per-table secret columns, blanked unless `include_secrets=true`. Keep this in
 # sync when a model gains a credential field — a missed entry silently leaks.
@@ -120,7 +123,7 @@ async def export_backup(
         rows = (await session.exec(select(model).order_by(order_col))).all()
         # Recording activity by device requires consent on the destination box.
         sections[name] = [_row_to_dict(r, name, include_secrets) for r in rows
-                          if name != "settings" or r.key != DEVICE_SETTING]
+                          if name != "settings" or r.key not in LOCAL_SETTINGS]
 
     payload = {
         "kind": BUNDLE_KIND,
@@ -184,7 +187,7 @@ def _validate_envelope(bundle: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(400, "Backup has no 'sections' object")
     if isinstance(sections.get("settings"), list):
         sections = {**sections, "settings": [
-            row for row in sections["settings"] if not isinstance(row, dict) or row.get("key") != DEVICE_SETTING
+            row for row in sections["settings"] if not isinstance(row, dict) or row.get("key") not in LOCAL_SETTINGS
         ]}
     return sections
 
@@ -225,7 +228,7 @@ async def _build_plan(
             (r.key if name == "settings" else r.id) for r in existing_rows
         }
         if name == "settings":
-            existing_keys.discard(DEVICE_SETTING)
+            existing_keys.difference_update(LOCAL_SETTINGS)
         incoming_keys = {_natural_key(name, r) for r in incoming if isinstance(r, dict)}
 
         would_update = len(incoming_keys & existing_keys)
@@ -273,7 +276,7 @@ async def preview_restore(
     )
 
 
-@router.post("/restore", response_model=RestorePlan)
+@router.post("/restore", response_model=RestorePlan, dependencies=[Depends(lan_change.guard)])
 async def commit_restore(
     req: RestoreRequest, session: AsyncSession = Depends(get_session),
 ):
@@ -297,7 +300,8 @@ async def commit_restore(
         existing_rows = (await session.exec(select(model))).all()
         by_key = {(r.key if name == "settings" else r.id): r for r in existing_rows}
         if name == "settings":
-            by_key.pop(DEVICE_SETTING, None)
+            for key in LOCAL_SETTINGS:
+                by_key.pop(key, None)
         seen: set = set()
 
         for raw in incoming:

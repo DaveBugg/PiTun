@@ -47,6 +47,8 @@ it('stages an explicit DHCP request when the current host still has a static add
     wan_mode: 'dhcp', wifi_enabled: false, dhcp_enabled: true,
   } as SystemSettings)
   vi.spyOn(networkApi, 'interfaces').mockResolvedValue({ items: [wired, lan], count: 2, router_capable: true })
+  vi.spyOn(networkApi, 'routerModePending').mockResolvedValue({ pending: false, seconds_left: 0 })
+  vi.spyOn(networkApi, 'lanStatus').mockResolvedValue({ address: '192.168.10.1/24', link: 'lan0', covered: true })
   vi.spyOn(networkApi, 'getState').mockResolvedValue({ ip: wired.ipv4, cidr: 24, mode: 'static',
     interface: 'wan0', manager: 'networkmanager', gateway: '198.51.100.1', warnings: [], dns: [] })
   vi.spyOn(networkApi, 'diagnoseWan').mockResolvedValue({ findings: [] })
@@ -55,7 +57,9 @@ it('stages an explicit DHCP request when the current host still has a static add
   render(<QueryClientProvider client={new QueryClient()}>
     <ConfirmProvider><RouterPage /></ConfirmProvider>
   </QueryClientProvider>)
+  expect(await screen.findByLabelText('Router IP on LAN')).toHaveValue('192.168.10.1')
   await user.click(await screen.findByRole('button', { name: 'Prepare DHCP switch' }))
+  expect(screen.queryByLabelText('Router IP on LAN')).toBeNull()
   expect(save).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))

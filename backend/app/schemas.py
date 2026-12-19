@@ -1625,6 +1625,7 @@ class SettingsRead(BaseModel):
     wifi_country: str = ""
     wifi_band: str = "2.4"
     wifi_channel: int = 0
+    wifi_channel_5: int = 0
     wifi_security: str = "wpa2"
     wifi_hidden: bool = False
     wan_mode: str = "dhcp"
@@ -1695,8 +1696,9 @@ class SettingsUpdate(BaseModel):
     wifi_ssid: Optional[str] = None
     wifi_passphrase: Optional[str] = None
     wifi_country: Optional[str] = None
-    wifi_band: Optional[str] = None
+    wifi_band: Optional[Literal["2.4", "5", "dual"]] = None
     wifi_channel: Optional[int] = None
+    wifi_channel_5: Optional[int] = None
     wifi_security: Optional[str] = None
     wifi_hidden: Optional[bool] = None
     wan_mode: Optional[str] = None

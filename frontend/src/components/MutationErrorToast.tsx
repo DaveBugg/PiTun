@@ -17,8 +17,8 @@ import { apiErrorText } from '@/lib/apiError'
  * screen, so the button looked broken.
  *
  * Subscribing to the MutationCache catches those without touching ~40
- * call sites. Mutations that render their own error UI stay unaffected:
- * this is additive, and a duplicate toast is far better than silence.
+ * call sites. A mutation with a dedicated inline error can opt out
+ * explicitly so a generic toast doesn't obscure the recovery controls.
  */
 export function MutationErrorToast() {
   const qc = useQueryClient()
@@ -35,6 +35,7 @@ export function MutationErrorToast() {
       // on every subsequent click, so an unrelated action looked like it
       // had failed too.
       if (event.type !== 'updated' || event.action?.type !== 'error') return
+      if (event.mutation.meta?.inlineError === true) return
       const error = event.action.error ?? event.mutation?.state.error
       if (!error) return
       setMessage(apiErrorText(error, 'Request failed'))

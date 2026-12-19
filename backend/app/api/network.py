@@ -17,7 +17,10 @@ main.py via ``app.include_router(network.router, dependencies=_auth)``.
 """
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import logging
+import time
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -25,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from app.database import get_session
 from fastapi import Depends
-from app.core import network_config
+from app.core import network_config, lan_change
 from app.core import network_apply
 
 logger = logging.getLogger(__name__)
@@ -65,7 +68,7 @@ def get_network_state() -> dict:
 
 
 @router.get("/interfaces")
-def get_interfaces() -> dict:
+def get_interfaces(setup: bool = False) -> dict:
     """Physical NICs plus whether this box could act as a full router.
 
     `router_capable` is the gate the UI uses: router mode needs a WAN and a
@@ -81,12 +84,77 @@ def get_interfaces() -> dict:
         unclaimed = network_config.unclaimed_network_devices()
     except Exception:  # noqa: BLE001 — an extra hint must never break the list
         unclaimed = []
-    return {
+    result = {
         "items": ifaces,
         "count": len(ifaces),
         "router_capable": len(ifaces) >= 2,
         "unclaimed": unclaimed,
     }
+    if setup:
+        # Only the wizard needs the full scan. Keep the four-second link poll cheap.
+        from app.core.network_setup import setup_inventory
+        result["setup"] = setup_inventory()
+    return result
+
+
+class WifiSurvey(BaseModel):
+    ports: list[str] = Field(min_length=1, max_length=2)
+    wan: str = ""
+    analyze: bool = False
+    scan: bool = False
+
+
+_survey_lock = asyncio.Lock()
+_next_scan = 0.0
+
+
+@asynccontextmanager
+async def _scan_guard(scan: bool):
+    # Opening Router also starts link diagnostics. Reading PHY capabilities
+    # and counters is safe in parallel. Only off-channel scans need exclusion.
+    if not scan:
+        yield
+        return
+    from app.core import ipv6
+    if _survey_lock.locked():
+        raise HTTPException(409, "Wi-Fi scan in progress")
+    async with _survey_lock:
+        try:
+            await asyncio.wait_for(ipv6.network_lock.acquire(), timeout=8)
+        except asyncio.TimeoutError:
+            raise HTTPException(409, "Network operation in progress") from None
+        try:
+            yield
+        finally:
+            ipv6.network_lock.release()
+
+
+@router.post("/wifi/survey")
+async def survey_wifi(body: WifiSurvey, session=Depends(get_session)):
+    from app.core import wifi_analysis, router_mode
+    global _next_scan
+    async with _scan_guard(body.scan):
+        settings = await router_mode._settings_map(session)
+        wan = settings.get("wan_interface", "")
+        items = await asyncio.to_thread(network_config.list_interfaces)
+        candidates = {i["name"] for i in items if i.get("wireless") and not i.get("is_default_route")}
+        if (len(set(body.ports)) != len(body.ports)
+                or not set(body.ports) <= candidates - {wan, body.wan}):
+            raise HTTPException(400, "Select LAN wireless adapters")
+        for uplink in {wan, body.wan}.intersection(i["name"] for i in items):
+            phy = network_config._phy_for(uplink)
+            if phy and any(network_config._phy_for(port) == phy for port in body.ports):
+                raise HTTPException(400, "WAN and LAN share the same radio")
+        if body.scan:
+            if (not body.analyze or settings.get("operating_mode") != "router"
+                    or not set(body.ports) <= set(router_mode._lan_members(settings))
+                    or settings.get("router_mode_confirm_deadline") or lan_change.pending()):
+                raise HTTPException(409, "Confirm the LAN configuration before scanning")
+            if time.monotonic() < _next_scan:
+                raise HTTPException(429, "Wait a minute between Wi-Fi scans")
+            _next_scan = time.monotonic() + 60
+        return await asyncio.to_thread(wifi_analysis.inspect, body.ports, wan,
+                                       analyze=body.analyze, scan=body.scan)
 
 
 @router.get("/router-mode")
@@ -105,7 +173,8 @@ async def confirm_router_mode(session=Depends(get_session)) -> dict:
     panel. An apply that confirms itself proves nothing.
     """
     from app.core import router_watchdog
-    ok = await router_watchdog.confirm(session)
+    async with lan_change.lock:
+        ok = await router_watchdog.confirm(session)
     return {"confirmed": ok}
 
 
@@ -114,6 +183,9 @@ async def router_mode_pending(session=Depends(get_session)) -> dict:
     """Seconds remaining before an unconfirmed apply is rolled back."""
     from app.core import router_watchdog
     from datetime import datetime, timezone
+    trial = lan_change.pending()
+    if trial:
+        return {"pending": True, "seconds_left": trial["seconds_left"], "lan": trial}
     deadline = await router_watchdog.pending(session)
     if deadline is None:
         return {"pending": False, "seconds_left": 0}
@@ -121,8 +193,56 @@ async def router_mode_pending(session=Depends(get_session)) -> dict:
     return {
         "pending": True,
         "deadline": deadline.isoformat(),
+        "wifi": await router_watchdog.wifi_pending(session),
         "seconds_left": max(0, int(left)),
     }
+
+
+class LanPreview(BaseModel):
+    address: str = Field(min_length=7, max_length=18)
+
+
+class LanApply(LanPreview):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class LanDecision(BaseModel):
+    trial_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+async def _lan_result(operation):
+    try:
+        return await operation
+    except lan_change.LanError as exc:
+        raise HTTPException(409, {"code": exc.args[0], "context": list(exc.args[1:])}) from exc
+    except Exception as exc:
+        logger.error("LAN operation failed: %s", type(exc).__name__)
+        raise HTTPException(503, {"code": "operation_failed"}) from exc
+
+
+@router.get("/lan")
+async def lan_status(session=Depends(get_session)):
+    return await _lan_result(lan_change.preview(session))
+
+
+@router.post("/lan/preview")
+async def preview_lan(body: LanPreview, session=Depends(get_session)):
+    return await _lan_result(lan_change.preview(session, body.address))
+
+
+@router.post("/lan/apply")
+async def apply_lan(body: LanApply, session=Depends(get_session)):
+    return await _lan_result(lan_change.preview(session, body.address, body.revision))
+
+
+@router.post("/lan/confirm", status_code=204)
+async def confirm_lan(body: LanDecision, session=Depends(get_session)):
+    await _lan_result(lan_change.resolve(session, body.trial_id, keep=True))
+
+
+@router.post("/lan/rollback", status_code=204)
+async def rollback_lan(body: LanDecision, session=Depends(get_session)):
+    await _lan_result(lan_change.resolve(session, body.trial_id, keep=False))
 
 
 @router.get("/router-mode/diagnose")

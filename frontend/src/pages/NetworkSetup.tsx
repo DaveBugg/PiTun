@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2, Network, RefreshCw, Router, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, Loader2, Network, RefreshCw, Router, ShieldCheck } from 'lucide-react'
 import { clsx } from 'clsx'
 
-import { networkApi, systemApi } from '@/api/client'
+import { networkApi, systemApi, type HostInterface } from '@/api/client'
 import { useConfirm } from '@/components/ConfirmModal'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import WanSection from '@/components/WanSection'
@@ -12,6 +12,7 @@ import { NetworkPorts, linkLabel } from '@/components/NetworkPorts'
 import { IPv6Check } from '@/components/IPv6Check'
 import { useT } from '@/hooks/useT'
 import { apiErrorText } from '@/lib/apiError'
+import { copyToClipboard } from '@/lib/clipboard'
 import { rememberLanPanel } from '@/lib/panelReachability'
 import { reviewNetwork, type NetworkDraft, type NetworkSnapshot } from '@/lib/networkSetup'
 
@@ -56,21 +57,51 @@ export function SetupEntry({ children }: { children: ReactNode }) {
 
 async function inspect(): Promise<NetworkSnapshot> {
   const [ports, host, settings, trial] = await Promise.all([
-    networkApi.interfaces(), networkApi.getState(), systemApi.getSettings(), networkApi.routerModePending(),
+    networkApi.setupInterfaces(), networkApi.getState(), systemApi.getSettings(), networkApi.routerModePending(),
   ])
   const runtime = settings.operating_mode === 'router' ? await networkApi.routerMode() : undefined
   return { ports, host, settings, pending: trial.pending, runtime }
+}
+
+function portIdentity(items: HostInterface[]) {
+  return JSON.stringify(items.map(p => [p.name, p.mac, p.ipv4, p.cidr, p.master, p.is_default_route, p.wireless]).sort())
 }
 
 // Compare only network inputs. Unrelated settings may legitimately change between steps.
 function fingerprint({ ports, host, settings: s, pending, runtime }: NetworkSnapshot) {
   return JSON.stringify([
     pending, runtime?.lan_address, runtime?.lan_prefix, host.interface, host.ip, host.cidr, host.gateway, host.mode, host.dns,
-    ports.items.map(p => [p.name, p.mac, p.ipv4, p.cidr, p.up, p.carrier]).sort(),
+    portIdentity(ports.items), ports.items.map(p => [p.name, p.up, p.carrier]).sort(),
+    ports.setup,
     s.operating_mode, s.interface, s.gateway_ip, s.router_ip, s.lan_cidr, s.lan_interface, s.lan_extra_interfaces,
     s.wan_interface, s.wan_mode, s.wan_static_address, s.wan_static_gateway, s.wan_static_dns,
     s.wan_vlan_id, s.wan_mac_clone, s.wan_pppoe_user, s.dhcp_enabled, s.dhcp_pool_start, s.dhcp_pool_end, s.wifi_enabled,
   ])
+}
+
+function LanSuggestion({ port, cidr, alternative }: { port: string; cidr: string; alternative: boolean }) {
+  const t = useT()
+  const [copied, setCopied] = useState<boolean>()
+  return (
+    <div className="space-y-2 rounded-lg border border-brand-500/40 bg-brand-50 p-3 dark:bg-brand-500/10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-xs text-gray-400">{t('Suggested LAN address', 'Предлагаемый адрес LAN')} · {port}</p>
+          <code className="select-all text-base font-semibold text-gray-100">{cidr}</code>
+        </div>
+        <button type="button" className={secondary} onClick={async () => setCopied(await copyToClipboard(cidr))}>
+          {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+          {copied ? t('Copied', 'Скопировано') : t('Copy address', 'Скопировать адрес')}
+        </button>
+      </div>
+      {copied === false && <p role="status">{t('Select and copy the address manually.', 'Выделите и скопируйте адрес вручную.')}</p>}
+      {alternative && <p>{t('The preferred subnet 192.168.42.0/24 overlaps another network.', 'Подсеть 192.168.42.0/24 уже пересекается с другой сетью.')}</p>}
+      <p className="text-xs leading-relaxed">{t(
+        'Set this static address on the LAN port in the host OS. Leave the LAN gateway blank, then click Recheck. The wizard does not assign the LAN address.',
+        'Задайте этот постоянный адрес на LAN-порту в системе коробки. Оставьте шлюз LAN пустым и нажмите «Проверить заново». Мастер сам адрес LAN не назначает.',
+      )}</p>
+    </div>
+  )
 }
 
 export function NetworkSetup() {
@@ -93,8 +124,11 @@ export function NetworkSetup() {
     queryKey: ['network-interfaces'], queryFn: networkApi.interfaces,
     enabled: !!scan.data && step < 2 && !saved, refetchInterval: 4_000, retry: false,
   })
-  const snapshot = scan.data && links.data && links.dataUpdatedAt > scan.dataUpdatedAt
-    ? { ...scan.data, ports: links.data } : scan.data
+  // Live cable updates are cheap, but never mix a new IP with old routes or profiles.
+  const live = links.dataUpdatedAt > scan.dataUpdatedAt ? links.data : undefined
+  const portsChanged = !!(scan.data && live && portIdentity(live.items) !== portIdentity(scan.data.ports.items))
+  const snapshot = scan.data && live && !portsChanged
+    ? { ...scan.data, ports: { ...live, setup: scan.data.ports.setup } } : scan.data
   const report = snapshot && reviewNetwork(snapshot, draft, t)
   const router = !!report?.router
   const gateway = snapshot?.host.gateway
@@ -133,7 +167,7 @@ export function NetworkSetup() {
   }
 
   async function apply() {
-    if (busy || !snapshot || !report || report.errors.length || !report.proposal || !report.lan || (router && !local)) return
+    if (busy || portsChanged || !snapshot || !report || report.errors.length || !report.proposal || !report.lan || (router && !local)) return
     const { proposal, lan, wan } = report
     setBusy(true)
     setError('')
@@ -195,7 +229,12 @@ export function NetworkSetup() {
   const modeName = router ? t('Router', 'Роутер') : t('Gateway', 'Шлюз')
   const cfg = report?.cfg
   const proposal = report?.proposal
-  const issues = report?.errors ?? []
+  const activeWan = report?.wan && snapshot?.host.interface === report.wan.name ? snapshot.host : undefined
+  const selectedMode = cfg?.wan_mode || 'dhcp'
+  const suggestion = portsChanged ? null : report?.suggestion
+  const issues = portsChanged
+    ? [t('Port addresses changed. Click Recheck to refresh the networks.', 'Адреса портов изменились. Нажмите «Проверить заново», чтобы обновить данные.'), ...(report?.errors ?? [])]
+    : report?.errors ?? []
   const testing = !router && !!gateway && !issues.length && probe.isFetching
   const blocked = busy || scan.isFetching || scan.isError || testing || !!issues.length
   const portChoice = (kind: 'lan' | 'wan', label: string) => (
@@ -206,7 +245,7 @@ export function NetworkSetup() {
         placeholder={t('Select a port', 'Выберите порт')}
         onChange={value => change(kind + '_interface', value)}
         options={snapshot?.ports.items.map(p => ({
-          value: p.name, label: p.name + ' · ' + (p.ipv4 || t('no address', 'без адреса')),
+          value: p.name, label: p.name + ' · ' + (p.ipv4 || p.master || t('no address', 'без адреса')),
           hint: p.mac + ' · ' + linkLabel(p, t),
         })) ?? []} />
     </div>
@@ -301,7 +340,7 @@ export function NetworkSetup() {
               </button>
             </div>
             <p>{router
-              ? t('WAN connects to the provider. LAN connects to your devices and needs a stable IPv4 address before setup.', 'WAN подключается к провайдеру. LAN ведёт к вашим устройствам. Заранее назначьте LAN-порту постоянный IPv4.')
+              ? t('Connect WAN to your provider or upstream router and LAN to your devices. Choose both ports to check the networks.', 'WAN ведёт к провайдеру или основному роутеру, LAN — к вашим устройствам. Выберите оба порта для проверки сетей.')
               : t('Choose the port connected to your home router. Addresses come from the box itself.', 'Выберите порт, подключённый к домашнему роутеру. Адреса берутся с самой коробки.')}</p>
             <NetworkPorts ports={snapshot.ports.items} wan={report.wan?.name} lan={[report.lan?.name ?? '', ...(cfg.lan_extra_interfaces || '').split(',')]} />
             <div className={clsx('grid gap-3', router && 'sm:grid-cols-2')}>
@@ -309,6 +348,8 @@ export function NetworkSetup() {
               {router && portChoice('wan', t('WAN port', 'Порт WAN'))}
             </div>
             {router && <>
+              {suggestion && report.lan && <LanSuggestion key={suggestion.cidr} port={report.lan.name}
+                cidr={suggestion.cidr} alternative={suggestion.alternative} />}
               <WanSection wan={report.wan?.name ?? ''} values={{
                 mode: cfg.wan_mode || 'dhcp', vlanId: String(cfg.wan_vlan_id ?? 0),
                 macClone: cfg.wan_mac_clone || '', address: cfg.wan_static_address || '',
@@ -343,9 +384,15 @@ export function NetworkSetup() {
               ))}
             </dl>
             {!router && <p className="break-words text-xs text-gray-400">{t('Host DNS', 'DNS коробки')} · {snapshot.host.dns.join(', ') || '—'}</p>}
-            {router && <p className="break-words">{'LAN · ' + (report.lan?.name ?? '—') + ' · WAN · ' + (cfg.wan_mode || 'dhcp').toUpperCase() + ' · VLAN ' + (cfg.wan_vlan_id || 0)}<br />
+            {router && <p className="break-words">
+              LAN · {report.lan?.master || report.lan?.name || '—'}<br />
+              {activeWan && activeWan.mode !== selectedMode && <>{t('Current WAN', 'Сейчас на WAN')} · {activeWan.ip || '—'} · {activeWan.mode === 'static'
+                ? t('Static address', 'Статический адрес') : activeWan.mode === 'dhcp' ? 'DHCP' : t('Unknown', 'Не определено')}<br /></>}
+              {t('Selected WAN mode', 'Выбрано для WAN')} · {selectedMode.toUpperCase()} · VLAN {cfg.wan_vlan_id || 0}<br />
               {cfg.wan_mode === 'static' && <>{cfg.wan_static_address} · {cfg.wan_static_gateway} · DNS {cfg.wan_static_dns || '—'}<br /></>}
-              DHCP · {cfg.dhcp_enabled === false ? t('off', 'выключен') : cfg.dhcp_pool_start ? cfg.dhcp_pool_start + ' – ' + cfg.dhcp_pool_end : t('automatic range', 'автоматический диапазон')}
+              DHCP · {cfg.dhcp_enabled === false ? t('off', 'выключен') : report.pool
+                ? report.pool.join(' – ') + t(' (automatic)', ' (автоматически)')
+                : cfg.dhcp_pool_start || cfg.dhcp_pool_end ? (cfg.dhcp_pool_start || '…') + ' – ' + (cfg.dhcp_pool_end || '…') : t('automatic range', 'автоматический диапазон')}
             </p>}
             <div className="space-y-2" aria-live="polite">
               {issues.map(msg => <p className="text-red-600 dark:text-red-400" key={msg}>{msg}</p>)}

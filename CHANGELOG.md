@@ -4,6 +4,28 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.4 — 2026-12-20
+
+PiTun now helps you choose a LAN subnet, change it with automatic rollback and check nearby Wi-Fi channels before changing your access point.
+
+### ✨ Router and Wi-Fi
+
+- The setup wizard checks for overlapping networks and suggests a free LAN subnet, starting with `192.168.42.1/24` when available. Upgrading keeps your current addresses.
+- In **Router → Local network**, preview the new DHCP pool and reservations on supported static NetworkManager setups. PiTun updates the panel certificate under the existing CA. Open the new address and confirm within three minutes or the previous configuration returns automatically.
+- Run the **Wi-Fi analyzer** on demand to see radio capabilities, available channel measurements and a recommendation. An optional scan counts nearby networks and can briefly interrupt Wi-Fi. You choose whether to apply the suggested channel.
+- Broadcast on **2.4 and 5 GHz** with the same network name and password on compatible hardware. This requires two suitable LAN radios or a radio that supports two simultaneous APs on different channels. Unconfirmed band and channel changes on an existing access point roll back automatically.
+
+### 🛟 PiTun Recovery
+
+- **Home mode** is off by default. On a trusted LAN, an administrator can enable it over HTTPS after changing the default password. When the main panel is down, any device on that LAN can then start services without a key once every five minutes. Database restores always require the recovery key.
+- Recovery on port 911 now explains in English and Russian what the owner can do if the panel is unavailable. Save the recovery key in Settings while the panel is working.
+
+### ⚠️ Notes on upgrading
+
+- No manual database migration is required. Xray stays at `26.11.9`. Expect a short interruption while network services restart.
+
+[Full comparison with v1.9.3](https://github.com/DaveBugg/PiTun/compare/v1.9.3...v1.9.4)
+
 ## v1.9.3 — 2026-12-18
 
 This release brings **DNS failover**, optional **System DoH** and a bilingual **Recovery** panel to users upgrading from v1.9.1. It also fixes a DNS privacy issue found during the v1.9.2 preview.

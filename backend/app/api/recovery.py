@@ -79,9 +79,7 @@ async def host_info(request: Request, response: Response, user: User = Depends(g
             "group": request.headers.get("x-pitun-group") == "1"}
 
 
-@router.post("/key")
-async def download_key(body: KeyDownload, request: Request,
-                       user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+async def _verify_owner(body: KeyDownload, request: Request, user: User, session: AsyncSession):
     if user.username != "admin" or request.headers.get("x-pitun-group") == "1":
         raise HTTPException(403, "Administrator required")
     if (request.headers.get("x-pitun-key-transport") != "https" or not request.client
@@ -93,6 +91,41 @@ async def download_key(body: KeyDownload, request: Request,
     await check_credentials(user, password, session, failure=403)
     if password == "password":
         raise HTTPException(409, "Change the factory password first")
+
+
+class HomeChange(KeyDownload):
+    address: ipaddress.IPv4Address | None
+
+
+async def _home(command: bytes):
+    try:
+        result = await asyncio.to_thread(_host_request, command)
+        if result.get("error") == "lan":
+            raise HTTPException(409, "LAN changed")
+        return {key: result[key] for key in ("options", "selected", "configured")}
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        raise HTTPException(503, "Host Recovery unavailable") from None
+
+
+@router.get("/home")
+async def home_info(request: Request, response: Response, user: User = Depends(get_current_user)):
+    if user.username != "admin" or request.headers.get("x-pitun-group") == "1":
+        raise HTTPException(403, "Administrator required")
+    response.headers["Cache-Control"] = "no-store"
+    return await _home(b"home")
+
+
+@router.post("/home")
+async def set_home(body: HomeChange, request: Request, user: User = Depends(get_current_user),
+                   session: AsyncSession = Depends(get_session)):
+    await _verify_owner(body, request, user, session)
+    return await _home(b"home-off" if body.address is None else f"home-on:{body.address}".encode())
+
+
+@router.post("/key")
+async def download_key(body: KeyDownload, request: Request,
+                       user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+    await _verify_owner(body, request, user, session)
     addresses, key = await _host_info(download=True)
     links = "\n".join(f"https://{ip}:911/" for ip in addresses)
     return Response(

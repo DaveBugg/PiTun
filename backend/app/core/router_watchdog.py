@@ -25,6 +25,7 @@ Docker socket died is not a watchdog.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 # pending. Stored in Settings rather than memory precisely so it outlives the
 # process that armed it.
 PENDING_KEY = "router_mode_confirm_deadline"
+WIFI_TRIAL = "router_wifi_trial"
+WIFI_KEYS = {"wifi_enabled", "wifi_ssid", "wifi_passphrase", "wifi_country", "wifi_band",
+             "wifi_channel", "wifi_channel_5", "wifi_security", "wifi_hidden", "lan_extra_interfaces"}
 
 DEFAULT_WINDOW_SECONDS = 180
 _CHECK_INTERVAL = 10
@@ -51,14 +55,42 @@ async def _get(session: AsyncSession, key: str) -> str:
     return row.value if row else ""
 
 
-async def _set(session: AsyncSession, key: str, value: str) -> None:
+async def _stage(session: AsyncSession, key: str, value: str) -> None:
     row = (await session.exec(select(DBSettings).where(DBSettings.key == key))).first()
     if row:
         row.value = value
     else:
         row = DBSettings(key=key, value=value)
     session.add(row)
+
+
+async def _set(session: AsyncSession, key: str, value: str) -> None:
+    await _stage(session, key, value)
     await session.commit()
+
+
+async def wifi_pending(session):
+    return bool(await _get(session, WIFI_TRIAL))
+
+
+async def stage_wifi(session, previous):
+    """Include rollback data and deadline in the same commit as the candidate."""
+    deadline = datetime.now(timezone.utc) + timedelta(seconds=DEFAULT_WINDOW_SECONDS)
+    await _stage(session, WIFI_TRIAL, json.dumps(previous))
+    await _stage(session, PENDING_KEY, deadline.isoformat())
+
+
+async def restore_wifi(session, *, boot=False):
+    from app.core import router_mode
+    snapshot = json.loads(await _get(session, WIFI_TRIAL))
+    for key in WIFI_KEYS.intersection(snapshot):
+        await _stage(session, key, snapshot[key])
+    await _stage(session, WIFI_TRIAL, "")
+    await _set(session, PENDING_KEY, "")
+    # Startup already reconciles the saved router configuration.
+    if boot:
+        return {"mode": "router"}
+    return await router_mode.apply(session)
 
 
 async def arm(session: AsyncSession, seconds: int = DEFAULT_WINDOW_SECONDS) -> datetime:
@@ -76,6 +108,8 @@ async def confirm(session: AsyncSession) -> bool:
     pending = await _get(session, PENDING_KEY)
     if not pending:
         return False
+    if await wifi_pending(session):
+        await _stage(session, WIFI_TRIAL, "")
     await _set(session, PENDING_KEY, "")
     logger.info("Router mode confirmed — watchdog disarmed")
     return True
@@ -100,6 +134,8 @@ async def revert(session: AsyncSession, reason: str) -> dict:
     """Put the box back in gateway mode and clear the pending state."""
     from app.core import router_mode
 
+    if await wifi_pending(session):
+        return await restore_wifi(session)
     logger.error("Router mode reverting to gateway: %s", reason)
     result = await router_mode.teardown()
     await _set(session, "operating_mode", "gateway")
@@ -126,17 +162,21 @@ async def revert(session: AsyncSession, reason: str) -> dict:
 async def check_once() -> Optional[dict]:
     """One watchdog tick. Reverts if the window closed unconfirmed."""
     async with AsyncSession(get_async_engine()) as session:
+        from app.core import lan_change
+        if await lan_change.recover(session):
+            return None  # The LAN trial has its own rollback, never switch to gateway.
         deadline = await pending(session)
         if deadline is None:
             await _retry_router_mode(session)
             return None
         if datetime.now(timezone.utc) < deadline:
             return None
-        return await revert(
-            session,
-            "Router mode was applied but nobody confirmed the network still "
-            "worked before the confirmation window closed.",
-        )
+        async with lan_change.lock:
+            session.expire_all()
+            deadline = await pending(session)
+            if deadline and datetime.now(timezone.utc) >= deadline:
+                return await revert(session, "The network was not confirmed in time.")
+            return None
 
 
 # Keeps a failed boot from being permanent without hammering a box that
@@ -201,6 +241,10 @@ async def recover_on_boot() -> Optional[dict]:
     configuration is reverted instead.
     """
     async with AsyncSession(get_async_engine()) as session:
+        from app.core import lan_change
+        await lan_change.recover(session, boot=True)
+        if await wifi_pending(session):
+            return await restore_wifi(session, boot=True)
         if await pending(session) is None:
             return None
         return await revert(

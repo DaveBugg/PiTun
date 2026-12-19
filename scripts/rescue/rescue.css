@@ -20,3 +20,11 @@ button,.button{background:#036ea6;color:#fff;text-align:center;display:block;wid
 button:hover,.button:hover{background:#075985}button:disabled{opacity:.55;cursor:default}.danger{margin-top:12px;background:#a82b2b}
 [hidden]{display:none!important}.hint,footer{font-size:13px}details{margin-top:14px}summary{cursor:pointer;color:var(--brand);font-weight:600}.help{padding-block:15px}
 details p{font-size:14px}code{overflow-wrap:anywhere}footer{text-align:center;color:var(--muted);margin:18px}#message:empty{display:none}
+.help h2{font-size:15px;margin:16px 0 8px}
+.help ol{font-size:14px;margin:0;padding-inline-start:22px}
+.help li{padding-inline-start:3px;margin-bottom:9px}
+.help li::marker{font-weight:600;color:var(--brand)}
+.help details{border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+.help code{display:block;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px;user-select:all;white-space:pre-wrap}
+.help code+code{margin-top:7px}
+.help p:last-child{margin-bottom:2px}

@@ -67,6 +67,8 @@ def _validate(cfg: DhcpConfig) -> ipaddress.IPv4Network:
             raise DhcpConfigError(f"{label} {value!r} is not a valid IPv4 address: {exc}")
         if ip not in net:
             raise DhcpConfigError(f"{label} {value} is outside the LAN subnet {net}")
+        if ip in (net.network_address, net.broadcast_address):
+            raise DhcpConfigError(f"{label} {value} is the network or broadcast address of {net}")
         return ip  # type: ignore[return-value]
 
     start = _addr(cfg.pool_start, "Pool start")
@@ -160,16 +162,16 @@ def default_pool_for(lan_cidr: str, lan_address: str) -> tuple[str, str]:
     the gateway and any statically-configured infrastructure — the convention
     most home networks already follow.
     """
-    net = ipaddress.ip_network(lan_cidr, strict=False)
-    hosts = list(net.hosts())
-    if len(hosts) < 4:
+    net = ipaddress.IPv4Network(lan_cidr, strict=False)
+    # Keep memory constant even for large private prefixes.
+    if net.num_addresses - 2 < 4:
         raise DhcpConfigError(f"Subnet {lan_cidr} is too small to serve DHCP")
-    half = len(hosts) // 2
-    start, end = hosts[half], hosts[-1]
-    gw = ipaddress.ip_address(lan_address)
+    half = net.num_addresses // 2
+    start, end = net[half], net[-2]
+    gw = ipaddress.IPv4Address(lan_address)
     if start <= gw <= end:
         # Gateway sits in the upper half — use the lower half instead.
-        start, end = hosts[1], hosts[half - 1]
+        start, end = net[2], net[half - 1]
     return str(start), str(end)
 
 

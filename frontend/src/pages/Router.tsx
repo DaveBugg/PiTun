@@ -3,6 +3,7 @@ import {
   ShieldAlert,
   Cable,
   Info,
+  Network,
   RefreshCw,
   Router as RouterIcon,
   Save,
@@ -12,6 +13,7 @@ import {
 import { clsx } from 'clsx'
 
 import OperatingModeSection from '@/components/OperatingModeSection'
+import LocalNetworkSection from '@/components/LocalNetworkSection'
 import WanSection from '@/components/WanSection'
 import WifiApSection from '@/components/WifiApSection'
 import WanDiagnosticsSection from '@/components/WanDiagnosticsSection'
@@ -40,7 +42,7 @@ export default function RouterPage() {
   const t = useT()
   const confirm = useConfirm()
   const {
-    isLoading, draft, val, isChecked, set,
+    isLoading, settings, draft, val, isChecked, set,
     hasChanges, save, saving, saved, error,
   } = useSettingsDraft()
 
@@ -58,6 +60,9 @@ export default function RouterPage() {
 
   const mode = String(val('operating_mode') || 'gateway')
   const isRouter = mode === 'router'
+  const { data: trial } = useQuery({
+    queryKey: ['router-mode-pending'], queryFn: networkApi.routerModePending, enabled: isRouter,
+  })
   const saveNetwork = async () => {
     const requestDhcp = isRouter && val('wan_mode') === 'dhcp' &&
       ['operating_mode', 'wan_mode', 'wan_interface', 'wan_vlan_id', 'wan_mac_clone'].some(k => k in draft)
@@ -120,7 +125,7 @@ export default function RouterPage() {
           )}
           <button
             onClick={saveNetwork}
-            disabled={!hasChanges || saving}
+            disabled={!hasChanges || saving || !!trial?.lan || !!trial?.wifi}
             className={clsx(
               'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
               hasChanges
@@ -217,6 +222,14 @@ export default function RouterPage() {
       {isRouter && (
         <>
           {section(
+            Network,
+            t('Local network', 'Локальная сеть'),
+            t('Change the LAN address separately from WAN and Wi-Fi. Review the DHCP range before applying.',
+              'Измените адрес LAN отдельно от WAN и Wi-Fi. Проверьте диапазон DHCP перед применением.'),
+            <LocalNetworkSection configured={settings?.operating_mode === 'router'}
+              dirty={hasChanges || saving} pending={!!trial?.pending} />,
+          )}
+          {section(
             Cable,
             t('Uplink (WAN)', 'Аплинк (WAN)'),
             t('How the box obtains its internet-facing address',
@@ -241,10 +254,12 @@ export default function RouterPage() {
           {section(
             Wifi,
             t('Wireless network', 'Беспроводная сеть'),
-            t('Off until you switch it on. Network name and password are set here.',
-              'Выключена, пока вы её не включите. Имя сети и пароль задаются здесь.'),
+            t('Check the adapter, compare channels and set up your access point.',
+              'Проверьте адаптер, сравните каналы и настройте точку доступа.'),
             <WifiApSection
-              lan={String(val('lan_interface') || '')}
+              lan={lanIface}
+              extras={String(val('lan_extra_interfaces') || '')}
+              wan={String(val('wan_interface') || '')}
               wifi={{
                 enabled: isChecked('wifi_enabled'),
                 ssid: String(val('wifi_ssid') || ''),
@@ -254,6 +269,7 @@ export default function RouterPage() {
                 country: String(val('wifi_country') || ''),
                 band: String(val('wifi_band') || '2.4'),
                 channel: String(val('wifi_channel') ?? 0),
+                channel5: String(val('wifi_channel_5') || 0),
                 security: String(val('wifi_security') || 'wpa2'),
                 hidden: isChecked('wifi_hidden'),
               }}

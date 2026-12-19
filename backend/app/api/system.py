@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.core import ipv6
+from app.core import ipv6, lan_change
 from app.core.dataplane import dispatch_dataplane
 from app.core.network_config import read_interface_address
 from app.database import get_async_engine, get_session
@@ -501,7 +501,7 @@ async def reload_config(
     await dispatch_dataplane(background_tasks, "reload")
 
 
-@router.post("/https-cert/reissue", response_model=HttpsCertReissueResult)
+@router.post("/https-cert/reissue", response_model=HttpsCertReissueResult, dependencies=[Depends(lan_change.guard)])
 async def reissue_https_cert():
     """Force re-issue of the panel's HTTPS leaf certificate.
 
@@ -775,6 +775,7 @@ async def get_settings(session: AsyncSession = Depends(get_session)):
         wifi_country=m.get("wifi_country", ""),
         wifi_band=m.get("wifi_band", "2.4"),
         wifi_channel=_safe_int(m, "wifi_channel", 0),
+        wifi_channel_5=_safe_int(m, "wifi_channel_5", 0),
         wifi_security=m.get("wifi_security", "wpa2"),
         wifi_hidden=(m.get("wifi_hidden", "false").lower() == "true"),
         wan_mode=m.get("wan_mode", "dhcp"),
@@ -969,7 +970,7 @@ async def update_gateway_lan(body: GatewayLanUpdate, session: AsyncSession = Dep
     await session.commit()
 
 
-@router.patch("/settings", status_code=204)
+@router.patch("/settings", status_code=204, dependencies=[Depends(lan_change.guard)])
 async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(get_session)):
     patches = body.model_dump(exclude_unset=True)
 
@@ -1053,7 +1054,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
     # ever persist and then try to apply.
     if any(k in patches for k in (
         "wan_interface", "lan_interface", "lan_extra_interfaces",
-        "operating_mode", "wifi_enabled",
+        "operating_mode", "wifi_enabled", "wifi_band", "wifi_channel", "wifi_channel_5",
     )):
         from app.core.network_config import list_interfaces, wifi_capabilities
 
@@ -1120,19 +1121,25 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
                         f"put the ISP and your network on the same segment.",
                     )
             radios = [p for p in members if wifi_capabilities(p)["wireless"]]
-            if len(radios) > 1:
-                raise HTTPException(
-                    400,
-                    f"Only one radio can serve the LAN ({', '.join(radios)}). "
-                    f"A second access point needs its own SSID and channel, "
-                    f"which is not something this page configures.",
-                )
-            if len(members) > 1 and len(radios) == len(members):
-                raise HTTPException(
-                    400,
-                    "A LAN of several ports is built as a bridge, which needs "
-                    "at least one wired port to build on.",
-                )
+            band = patches.get("wifi_band") or await _current("wifi_band") or "2.4"
+            enabled = patches.get("wifi_enabled")
+            if enabled is None:
+                enabled = await _current("wifi_enabled") == "true"
+            dual = enabled and band == "dual"
+            if len(radios) > (2 if dual else 1):
+                raise HTTPException(400, "Select dual band for two LAN radios, or remove the extra radio.")
+            if dual:
+                from app.core.wifi_analysis import dual_plan
+                try:
+                    await asyncio.to_thread(dual_plan, radios, wan,
+                        int(patches.get("wifi_channel", await _current("wifi_channel")) or 0),
+                        int(patches.get("wifi_channel_5", await _current("wifi_channel_5")) or 0))
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+            elif enabled and patches.get("wifi_channel"):
+                from app.core import wifi
+                if patches["wifi_channel"] not in (wifi._CHANNELS_24 if band == "2.4" else wifi._CHANNELS_5):
+                    raise HTTPException(400, "Channel does not match the Wi-Fi band.")
             # Serving the LAN over WiFi means running an access point, which
             # only some radios can do. Catch it here rather than at hostapd
             # start, which happens after the working setup is torn down.
@@ -1143,7 +1150,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
             if wan and lan:
                 from app.core.network_config import _phy_for
                 wan_phy, lan_phy = _phy_for(wan), _phy_for(lan)
-                if wan_phy and lan_phy and wan_phy == lan_phy:
+                if wan_phy and (wan_phy == lan_phy or any(wan_phy == _phy_for(p) for p in radios)):
                     raise HTTPException(
                         400,
                         f"'{wan}' and '{lan}' are the same radio ({wan_phy}). One "
@@ -1264,6 +1271,21 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
             return str(value).lower()
         return json.dumps(value) if isinstance(value, list) else str(value)
 
+    from app.core import router_watchdog
+    wifi_trial = False
+    if _before.get("operating_mode") == "router" and patches.get("operating_mode", "router") == "router":
+        changes = {key for key, value in patches.items() if value is not None
+                   and not (key in _WRITE_ONLY_SECRETS and value == "")
+                   and _as_stored(value) != _before.get(key, "")}
+        if _before.get(router_watchdog.WIFI_TRIAL) and changes:
+            raise HTTPException(409, "Confirm the Wi-Fi change before making another change.")
+        if (not retry_dhcp and changes <= router_watchdog.WIFI_KEYS
+                and changes & {"wifi_band", "wifi_channel", "wifi_channel_5", "lan_extra_interfaces"}
+                and (_before.get("wifi_enabled") == "true" or patches.get("wifi_enabled"))):
+            if _before.get(router_watchdog.PENDING_KEY):
+                raise HTTPException(409, "Confirm the previous router settings first.")
+            await router_watchdog.stage_wifi(session, {k: _before.get(k, "") for k in changes})
+            wifi_trial = True
     for key, value in patches.items():
         if value is None:
             continue
@@ -1394,7 +1416,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
         "operating_mode", "wan_interface", "lan_interface",
         "dhcp_enabled", "dhcp_pool_start", "dhcp_pool_end", "dhcp_lease_hours",
         "wifi_enabled", "wifi_ssid", "wifi_passphrase", "wifi_country",
-        "wifi_band", "wifi_channel", "wifi_security", "wifi_hidden",
+        "wifi_band", "wifi_channel", "wifi_channel_5", "wifi_security", "wifi_hidden",
         "lan_extra_interfaces",
         "wan_admin_access", "wan_ssh_access", "wan_allow_tcp", "wan_allow_udp",
         "wan_mode", "wan_vlan_id", "wan_mac_clone",
@@ -1431,7 +1453,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
         #
         # Arming early is harmless if the apply then fails: teardown has
         # already run, and the disarm below clears the window.
-        if going_router:
+        if going_router and not wifi_trial:
             await router_watchdog.arm(session)
         try:
             result = await router_mode.apply(session)
@@ -1441,6 +1463,13 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
             if result.get("mode") != "router":
                 await router_watchdog.confirm(session)
         except router_mode.RouterModeError as exc:
+            if wifi_trial:
+                try:
+                    await router_watchdog.restore_wifi(session)
+                except Exception:
+                    logger.exception("Could not restart the previous Wi-Fi configuration")
+                    raise HTTPException(503, "Previous Wi-Fi settings restored, but the router could not start.") from exc
+                raise HTTPException(400, "Wi-Fi could not start. Previous settings restored.") from exc
             # Unconditional: apply() has already torn the dataplane down, so
             # the box IS in gateway mode. Gating this on "did this request set
             # the mode" left a row saying "router" over a gateway dataplane

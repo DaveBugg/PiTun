@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 CONTAINER_NAME = "pitun-hostapd"
 CONF_DIR = "/etc/pitun"
 CONF_NAME = "hostapd.conf"
+SECOND_CONF = "hostapd-5.conf"
+SECOND_AP = "ptap.5"  # Excluded from the physical port picker.
+SECOND_ALIAS = "pitun:dual-ap"
 
 # 2.4 GHz: 1-14 (14 is Japan-only, and only for 802.11b — we allow it and let
 # the regulatory domain reject it rather than second-guessing every country).
@@ -317,10 +320,11 @@ def create_lan_bridge(wired_lan, address_cidr: str,
         raise WifiConfigError(f"Invalid bridge name ({name!r})")
     if not _CIDR_RE.match(address_cidr or ""):
         raise WifiConfigError(f"{address_cidr!r} is not an address in CIDR form")
-    if not members:
-        raise WifiConfigError("A LAN bridge needs at least one wired port")
-
-    primary = members[0]
+    if not members and not also_flush:
+        raise WifiConfigError("A LAN bridge needs at least one port")
+    primary = (members or also_flush)[0]
+    if not _IFACE_RE.fullmatch(primary):
+        raise WifiConfigError("Invalid LAN port")
     steps: list[str] = []
 
     if bridge_exists(name):
@@ -331,6 +335,8 @@ def create_lan_bridge(wired_lan, address_cidr: str,
         # enslaving: a member that NetworkManager has since re-addressed would
         # otherwise keep the gateway address alongside the bridge, and re-applying
         # settings is exactly when that has happened.
+        if not members and _ip("link", "set", name, "alias", "pitun:radio:" + primary).returncode:
+            raise WifiConfigError("Cannot mark wireless LAN bridge")
         for m in members + [f for f in (also_flush or ()) if f and f not in members]:
             _set_nm_managed(m, False)
             _ip("addr", "flush", "dev", m)
@@ -346,6 +352,9 @@ def create_lan_bridge(wired_lan, address_cidr: str,
 
     if _ip("link", "add", "name", name, "type", "bridge").returncode != 0:
         raise WifiConfigError(f"Could not create bridge {name}")
+    if not members and _ip("link", "set", name, "alias", "pitun:radio:" + primary).returncode:
+        _ip("link", "delete", name)
+        raise WifiConfigError("Cannot mark wireless LAN bridge")
     steps.append(f"created {name}")
 
     def _undo(reason: str):
@@ -420,6 +429,7 @@ def dissolve_lan_bridge(name: str = BRIDGE_NAME) -> dict:
     # with hostapd and would not keep it.
     from app.core.network_config import is_wireless
     target = next((m for m in members if not is_wireless(m)), members[0] if members else "")
+    target = target or wireless_bridge_owner(name)
 
     for m in members:
         _ip("link", "set", m, "nomaster")
@@ -466,12 +476,21 @@ import os  # noqa: E402
 from app.config import settings  # noqa: E402
 
 
-def write_conf(conf: str) -> str:
+def wireless_bridge_owner(name=BRIDGE_NAME):
+    try:
+        alias = (_SYS_NET / name / "ifalias").read_text().strip()
+    except OSError:
+        return ""
+    match = re.fullmatch(r"pitun:radio:([A-Za-z0-9_.-]{1,15})", alias)
+    return match[1] if match else ""
+
+
+def write_conf(conf: str, filename=CONF_NAME) -> str:
     os.makedirs(CONF_DIR, exist_ok=True)
-    path = os.path.join(CONF_DIR, CONF_NAME)
+    path = os.path.join(CONF_DIR, filename)
     # The passphrase lives here in the clear (hostapd needs it that way), so
     # keep it off other users' eyes at least.
-    with open(path, "w") as f:
+    with open(path, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
         f.write(conf)
     try:
         os.chmod(path, 0o600)
@@ -485,10 +504,17 @@ def _docker_client():
     return docker.DockerClient(base_url=os.environ.get("DOCKER_HOST", settings.docker_host))
 
 
-def _start_sync(cfg: WifiConfig) -> dict:
+def _start_sync(cfg: WifiConfig, second: WifiConfig | None = None) -> dict:
     from docker.errors import ImageNotFound
 
     conf = render_hostapd_conf(cfg)      # validates before anything runs
+    options = {}
+    if second:
+        write_conf(render_hostapd_conf(second), SECOND_CONF)
+        # The image entrypoint already names the first hostapd file.
+        options["command"] = ["/etc/hostapd/" + SECOND_CONF]
+    else:
+        (Path(CONF_DIR) / SECOND_CONF).unlink(missing_ok=True)
     write_conf(conf)
     logger.info("hostapd config:\n%s", redact(conf))
 
@@ -504,6 +530,7 @@ def _start_sync(cfg: WifiConfig) -> dict:
             # NET_ADMIN to drive the radio and the bridge port.
             cap_add=["NET_ADMIN", "NET_RAW"],
             volumes={CONF_DIR: {"bind": "/etc/hostapd", "mode": "ro"}},
+            **options,
         )
     except ImageNotFound:
         raise WifiConfigError(
@@ -535,7 +562,10 @@ def _start_sync(cfg: WifiConfig) -> dict:
     # running — the container looks healthy and no client can see an SSID.
     # Ask the radio instead: it reports AP mode only once the AP is actually
     # on the air, which is what the caller's rollback needs to know.
-    if not _radio_is_ap(cfg.interface, bridge=cfg.bridge, timeout=15.0):
+    failed = next((item for item in ([cfg, second] if second else [cfg])
+                   if not _radio_is_ap(item.interface, bridge=item.bridge, timeout=15.0,
+                                       **({"channel": item.channel} if second else {}))), None)
+    if failed:
         tail = ""
         try:
             tail = c.logs(tail=25).decode(errors="replace").strip()
@@ -547,7 +577,7 @@ def _start_sync(cfg: WifiConfig) -> dict:
         except Exception:  # noqa: BLE001
             pass
         raise WifiConfigError(
-            f"{cfg.interface} never entered AP mode with a ready LAN link. "
+            f"{failed.interface} never entered AP mode with a ready LAN link. "
             "hostapd output:\n" + tail
         )
 
@@ -555,7 +585,7 @@ def _start_sync(cfg: WifiConfig) -> dict:
     return {"running": True, "interface": cfg.interface}
 
 
-def _radio_is_ap(interface: str, *, bridge: str = "", timeout: float = 15.0) -> bool:
+def _radio_is_ap(interface: str, *, bridge: str = "", timeout: float = 15.0, channel=0) -> bool:
     """Require an operating AP, including a forwarding port for a bridged LAN."""
     from app.core.network_config import host_run
 
@@ -564,7 +594,8 @@ def _radio_is_ap(interface: str, *, bridge: str = "", timeout: float = 15.0) -> 
         try:
             proc = host_run(["iw", "dev", interface, "info"], timeout=5)
             lines = [line.strip() for line in (proc.stdout or "").splitlines()]
-            if proc.returncode == 0 and "type AP" in lines and any(s.startswith("channel ") for s in lines):
+            expected = f"channel {channel} (" if channel else "channel "
+            if proc.returncode == 0 and "type AP" in lines and any(s.startswith(expected) for s in lines):
                 radio = _SYS_NET / interface
                 state = (radio / "operstate").read_text().strip()
                 if state == "up" or (state == "unknown" and (radio / "carrier").read_text().strip() == "1"):
@@ -576,15 +607,60 @@ def _radio_is_ap(interface: str, *, bridge: str = "", timeout: float = 15.0) -> 
     return False
 
 
+def _remove_virtual():
+    from app.core.network_config import host_run
+    try:
+        alias = (_SYS_NET / SECOND_AP / "ifalias").read_text().strip()
+    except FileNotFoundError:
+        return
+    if alias == SECOND_ALIAS:
+        host_run(["iw", "dev", SECOND_AP, "del"], check=True)
+
+
+def _dual_sync(cfg: WifiConfig, plan):
+    from app.core.network_config import host_run
+    low, high, ch, ch5 = plan
+    first = replace(cfg, interface=low, band="2.4", channel=ch)
+    second = replace(cfg, interface=SECOND_AP if low == high else high, band="5", channel=ch5)
+    _validate(first)
+    _validate(second)
+    virtual = low == high
+    if virtual:
+        # Create, never take over an existing interface. Use a distinct local MAC.
+        mac = bytearray.fromhex((_SYS_NET / low / "address").read_text().strip().replace(":", ""))
+        mac[0] = (mac[0] | 2) & 254
+        mac[-1] ^= 128
+        created = host_run(["iw", "dev", low, "interface", "add", SECOND_AP,
+                            "type", "__ap", "addr", mac.hex(":")])
+        if created.returncode:
+            raise WifiConfigError("Driver could not create the second AP interface")
+        if _ip("link", "set", SECOND_AP, "alias", SECOND_ALIAS).returncode:
+            host_run(["iw", "dev", SECOND_AP, "del"])
+            raise WifiConfigError("Cannot mark the second AP interface")
+    try:
+        if virtual:
+            prepare_radio(SECOND_AP)
+        return _start_sync(first, second)
+    except Exception:
+        if virtual:
+            _remove_virtual()
+        raise
+
+
+async def start_dual(cfg, plan):
+    return await asyncio.to_thread(_dual_sync, cfg, plan)
+
+
 def _stop_sync() -> dict:
     from docker.errors import NotFound
     try:
         c = _docker_client().containers.get(CONTAINER_NAME)
         c.stop(timeout=5)
         c.remove()
-        return {"running": False}
     except NotFound:
-        return {"running": False}
+        pass
+    _remove_virtual()
+    return {"running": False}
 
 
 def _status_sync() -> dict:

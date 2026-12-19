@@ -704,6 +704,43 @@ class TestOrchestration:
             aio.run(rm.apply(session))
         rm.teardown.assert_awaited_once()
 
+    def test_static_wan_overlap_is_rejected_before_wan_changes(self, monkeypatch):
+        import pytest
+        rm, calls, aio = self._mod(monkeypatch)
+        activate = mock.Mock()
+        monkeypatch.setattr(rm.wan_mod, "apply", activate)
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": "eth1", "wan_mode": "static",
+                                 "wan_static_address": "192.168.42.8/16",
+                                 "wan_static_gateway": "192.168.42.1"})
+        with pytest.raises(rm.RouterModeError, match="overlap"):
+            aio.run(rm.apply(session))
+        activate.assert_not_called()
+        assert not calls
+
+    def test_dhcp_wan_lease_can_change_after_review(self, monkeypatch):
+        import pytest
+        rm, calls, aio = self._mod(monkeypatch)
+        monkeypatch.setattr(nc, "read_interface_address",
+                            lambda n: ("192.168.42.130", 25) if n == "eth0" else ("192.168.42.1", 24))
+        monkeypatch.setattr(rm.wan_mod, "dhcp_ready", mock.Mock(side_effect=[False, True]))
+        monkeypatch.setattr(rm.wan_mod, "apply", mock.Mock(return_value={"interface": "eth0"}))
+        monkeypatch.setattr(rm, "teardown", mock.AsyncMock())
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": "eth1", "wan_mode": "dhcp", "wan_manage_dhcp": "true"})
+        with pytest.raises(rm.RouterModeError, match="overlap"):
+            aio.run(rm.apply(session))
+        rm.teardown.assert_awaited_once()
+        assert not calls
+
+    def test_disabled_dhcp_does_not_apply_a_stale_pool(self, monkeypatch):
+        rm, calls, aio = self._mod(monkeypatch)
+        session = self._Session({"operating_mode": "router", "wan_interface": "eth0",
+                                 "lan_interface": "eth1", "dhcp_enabled": "false",
+                                 "dhcp_pool_start": "192.0.2.10", "dhcp_pool_end": "192.0.2.20"})
+        aio.run(rm.apply(session))
+        assert ("dhcp_stop",) in calls
+
     def test_gateway_mode_tears_everything_down(self, monkeypatch):
         rm, calls, aio = self._mod(monkeypatch)
         res = aio.run(rm.apply(self._Session({"operating_mode": "gateway"})))

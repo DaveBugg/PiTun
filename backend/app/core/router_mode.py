@@ -383,12 +383,20 @@ async def _apply_locked(session: AsyncSession) -> dict:
     # must name the bridge rather than any single port. A wireless member is
     # NOT enslaved here; hostapd joins it via `bridge=`, and doing it from
     # both sides races.
-    bridged = len(lan_members) > 1
-    if bridged and not wired_lan:
-        raise RouterModeError(
-            "A LAN of several ports needs at least one wired one to build the "
-            "bridge on."
-        )
+    radios = [p for p in lan_members if p not in wired_lan]
+    wifi_enabled = (m.get("wifi_enabled") or "false").lower() == "true"
+    dual = wifi_enabled and m.get("wifi_band") == "dual"
+    plan = None
+    if dual:
+        from app.core.wifi_analysis import dual_plan
+        try:
+            plan = await asyncio.to_thread(dual_plan, radios, wan,
+                                           int(m.get("wifi_channel") or 0), int(m.get("wifi_channel_5") or 0))
+        except ValueError as exc:
+            raise RouterModeError(str(exc)) from exc
+    if len(radios) > (2 if dual else 1):
+        raise RouterModeError("Select one LAN radio per band")
+    bridged = len(lan_members) > 1 or dual
     lan_link = wifi_mod.BRIDGE_NAME if bridged else lan_members[0]
 
     # DHCP config is built (and validated) BEFORE anything is applied, so a bad
@@ -396,8 +404,12 @@ async def _apply_locked(session: AsyncSession) -> dict:
     lease_hours = int(m.get("dhcp_lease_hours") or 12)
     pool_start = (m.get("dhcp_pool_start") or "").strip()
     pool_end = (m.get("dhcp_pool_end") or "").strip()
-    if not pool_start or not pool_end:
-        pool_start, pool_end = dhcp_mod.default_pool_for(lan_cidr, lan_address)
+    dhcp_enabled = (m.get("dhcp_enabled") or "true").lower() == "true"
+    if dhcp_enabled and (not pool_start or not pool_end):
+        try:
+            pool_start, pool_end = dhcp_mod.default_pool_for(lan_cidr, lan_address)
+        except dhcp_mod.DhcpConfigError as exc:
+            raise RouterModeError(f"DHCP settings are not usable: {exc}") from exc
     # Reservations come from devices the operator explicitly pinned. Ones that
     # don't fit the current subnet are dropped by the renderer with a log line
     # rather than failing the whole apply — a stale reservation from a previous
@@ -426,7 +438,8 @@ async def _apply_locked(session: AsyncSession) -> dict:
         static_leases=leases,
     )
     try:
-        dhcp_mod.render_dnsmasq_conf(dhcp_cfg)
+        if dhcp_enabled:
+            dhcp_mod.render_dnsmasq_conf(dhcp_cfg)
     except dhcp_mod.DhcpConfigError as exc:
         raise RouterModeError(f"DHCP settings are not usable: {exc}")
 
@@ -450,6 +463,10 @@ async def _apply_locked(session: AsyncSession) -> dict:
         wan_mod.validate(wan_cfg)
     except wan_mod.WanConfigError as exc:
         raise RouterModeError(f"WAN settings are not usable: {exc}")
+    if wan_cfg.mode == "static":
+        uplink = ipaddress.ip_interface(wan_cfg.address)
+        if uplink.version != 4 or ipaddress.ip_network(lan_cidr).overlaps(uplink.network):
+            raise RouterModeError("Use a separate IPv4 WAN subnet that does not overlap LAN.")
     # Provisional: replaced by what apply() actually produced when the
     # uplink has to be built (PPPoE in particular).
     wan_iface = wan_mod.effective_interface(wan_cfg)
@@ -483,13 +500,15 @@ async def _apply_locked(session: AsyncSession) -> dict:
             raise RouterModeError("Could not enable IPv4 forwarding on the host.")
         applied.append("ip_forward")
 
-        wifi_enabled = (m.get("wifi_enabled") or "false").lower() == "true"
-        radio = next((p for p in lan_members if p not in wired_lan), "")
+        radio = radios[0] if radios else ""
         if wifi_enabled and radio:
             # Retire legacy auto-starting containers before changing the link.
             await wifi_mod.stop()
-            await asyncio.to_thread(wifi_mod.prepare_radio, radio)
+            for port in radios:
+                await asyncio.to_thread(wifi_mod.prepare_radio, port)
             if not bridged:
+                if wifi_mod.wireless_bridge_owner() == radio:
+                    await asyncio.to_thread(wifi_mod.dissolve_lan_bridge)
                 # NM can drop the static address when relinquishing a standalone AP.
                 await asyncio.to_thread(wifi_mod.restore_radio_address, radio, f"{lan_address}/{lan_prefix}")
 
@@ -522,7 +541,7 @@ async def _apply_locked(session: AsyncSession) -> dict:
         # the panel returned 200 while the daemon kept running — so "disable
         # WiFi" left hostapd broadcasting, which is exactly what an operator
         # does when rotating a leaked passphrase.
-        if (m.get("dhcp_enabled") or "true").lower() == "true":
+        if dhcp_enabled:
             await dhcp_mod.start(dhcp_cfg)
             applied.append("dhcp")
         else:
@@ -554,7 +573,10 @@ async def _apply_locked(session: AsyncSession) -> dict:
                 bridge=wifi_mod.BRIDGE_NAME if bridged else "",
             )
             try:
-                await wifi_mod.start(wifi_cfg)
+                if plan:
+                    await wifi_mod.start_dual(wifi_cfg, plan)
+                else:
+                    await wifi_mod.start(wifi_cfg)
             except wifi_mod.WifiConfigError as exc:
                 raise RouterModeError(f"WiFi could not start: {exc}")
             applied.append("wifi")
