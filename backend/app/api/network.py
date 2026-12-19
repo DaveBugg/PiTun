@@ -137,23 +137,28 @@ async def survey_wifi(body: WifiSurvey, session=Depends(get_session)):
         settings = await router_mode._settings_map(session)
         wan = settings.get("wan_interface", "")
         items = await asyncio.to_thread(network_config.list_interfaces)
-        candidates = {i["name"] for i in items if i.get("wireless") and not i.get("is_default_route")}
+        candidates = {i["name"]: i for i in items if i.get("wireless") and not i.get("is_default_route")}
         if (len(set(body.ports)) != len(body.ports)
-                or not set(body.ports) <= candidates - {wan, body.wan}):
+                or not set(body.ports) <= candidates.keys() - {wan, body.wan}):
             raise HTTPException(400, "Select LAN wireless adapters")
-        for uplink in {wan, body.wan}.intersection(i["name"] for i in items):
+        # Preserve the selected band order, but use only inventory names for sysfs and iw.
+        ports = [candidates[name]["name"] for name in body.ports]
+        for item in items:
+            uplink = item["name"]
+            if uplink not in (wan, body.wan):
+                continue
             phy = network_config._phy_for(uplink)
-            if phy and any(network_config._phy_for(port) == phy for port in body.ports):
+            if phy and any(network_config._phy_for(port) == phy for port in ports):
                 raise HTTPException(400, "WAN and LAN share the same radio")
         if body.scan:
             if (not body.analyze or settings.get("operating_mode") != "router"
-                    or not set(body.ports) <= set(router_mode._lan_members(settings))
+                    or not set(ports) <= set(router_mode._lan_members(settings))
                     or settings.get("router_mode_confirm_deadline") or lan_change.pending()):
                 raise HTTPException(409, "Confirm the LAN configuration before scanning")
             if time.monotonic() < _next_scan:
                 raise HTTPException(429, "Wait a minute between Wi-Fi scans")
             _next_scan = time.monotonic() + 60
-        return await asyncio.to_thread(wifi_analysis.inspect, body.ports, wan,
+        return await asyncio.to_thread(wifi_analysis.inspect, ports, wan,
                                        analyze=body.analyze, scan=body.scan)
 
 

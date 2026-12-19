@@ -836,10 +836,20 @@ def unclaimed_network_devices() -> List[dict]:
 # be fine is worse than admitting we don't know.
 
 
+def _wireless_dir(ifname: str) -> Optional[str]:
+    """Resolve a single interface entry without accepting paths from callers."""
+    if not ifname or ifname in (".", "..") or any(c in ifname for c in ("/", "\\", "\x00")):
+        return None
+    return f"/sys/class/net/{ifname}"
+
+
 def _phy_for(ifname: str) -> Optional[str]:
     """Kernel phy name (`phy0`) backing a wireless interface, else None."""
+    base = _wireless_dir(ifname)
+    if not base:
+        return None
     try:
-        with open(f"/sys/class/net/{ifname}/phy80211/name") as f:
+        with open(f"{base}/phy80211/name") as f:
             return f.read().strip() or None
     except OSError:
         return None
@@ -847,7 +857,8 @@ def _phy_for(ifname: str) -> Optional[str]:
 
 def is_wireless(ifname: str) -> bool:
     """True for a WiFi interface. Filesystem check — no tooling required."""
-    return os.path.exists(f"/sys/class/net/{ifname}/wireless") or _phy_for(ifname) is not None
+    base = _wireless_dir(ifname)
+    return bool(base) and (os.path.exists(f"{base}/wireless") or _phy_for(ifname) is not None)
 
 
 def wifi_capabilities(ifname: str) -> dict:

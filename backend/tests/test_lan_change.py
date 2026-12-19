@@ -3,6 +3,8 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address, IPv4Interface
 import json
+import os
+import stat
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
@@ -168,6 +170,16 @@ def test_new_neighbor_blocks_an_already_reviewed_address(box):
     assert box.post("apply", address=NEW, revision=revision).json()["detail"]["code"] == "occupied"
     assert box.post("preview", address=NEW).json()["detail"]["code"] == "occupied"
     assert not box.commands and not host.PENDING.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX file modes")
+def test_trial_and_rollback_keep_files_private(box):
+    trial = box.start().json()
+    for path in (host.CERT, host.DNS, host.PENDING):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert box.post("rollback", trial_id=trial["id"]).status_code == 204
+    for path in (host.CERT, host.DNS):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_apply_confirm_preserves_ca_wan_and_wifi(box, session):

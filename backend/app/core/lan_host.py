@@ -21,14 +21,15 @@ WINDOW = 180
 SYS_NET = Path("/sys/class/net")
 
 
-def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+def atomic(path: Path, data: bytes) -> None:
+    # Keep the private mode of the temporary file on both apply and rollback.
+    # nginx and dnsmasq read these files as root before dropping privileges.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         temp = Path(out.name)
         out.write(data)
         out.flush()
         os.fsync(out.fileno())
     try:
-        os.chmod(temp, mode)
         os.replace(temp, path)
         if os.name == "posix":
             fd = os.open(path.parent, os.O_DIRECTORY)
@@ -113,9 +114,9 @@ def rollback(state: dict) -> None:
     if state["phase"] == "committing":
         attempt(persist, state, old)
     attempt(restore_address)
-    attempt(lambda: atomic(CERT, (DIR / "old.crt").read_bytes(), 0o644))
+    attempt(lambda: atomic(CERT, (DIR / "old.crt").read_bytes()))
     if state["dhcp"]:
-        attempt(lambda: atomic(DNS, (DIR / "old.conf").read_bytes(), 0o644))
+        attempt(lambda: atomic(DNS, (DIR / "old.conf").read_bytes()))
         attempt(restart_dhcp)
     attempt(reload_web)
     if failed:
@@ -134,12 +135,12 @@ def apply(state: dict) -> None:
         f"--on-active={WINDOW}s", "--timer-property=AccuracySec=1s",
         "/usr/bin/python3", "-I", str(DIR / "host.py"), "timeout", state["id"])
     save(state, "switching")
-    atomic(CERT, (DIR / "new.crt").read_bytes(), 0o644)
+    atomic(CERT, (DIR / "new.crt").read_bytes())
     reload_web()
     run("ip", "-4", "addr", "del", old, "dev", link)
     run("ip", "-4", "addr", "add", new, "dev", link)
     if state["dhcp"]:
-        atomic(DNS, (DIR / "new.conf").read_bytes(), 0o644)
+        atomic(DNS, (DIR / "new.conf").read_bytes())
         restart_dhcp()
     if addresses(link) != {new}:
         raise RuntimeError("LAN address not active")

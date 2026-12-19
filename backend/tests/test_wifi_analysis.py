@@ -146,6 +146,27 @@ def test_reject_unsupported_dual_before_touching_live_router(router):
     apply.assert_not_awaited()
 
 
+def test_wifi_sysfs_only_accepts_interface_names(monkeypatch):
+    read = Mock(side_effect=AssertionError("unexpected sysfs read"))
+    monkeypatch.setattr(survey.nc, "open", read, raising=False)
+    for invalid in ("", ".", "..", "port/name", "port\\name", "port\x00"):
+        assert survey.nc._phy_for(invalid) is None
+        assert not survey.nc.is_wireless(invalid)
+    read.assert_not_called()
+    assert survey.nc._wireless_dir("wl-0.1") == "/sys/class/net/wl-0.1"
+
+
+def test_survey_preserves_radio_order_and_checks_selected_uplink(router, client, auth_headers, monkeypatch):
+    inspect = Mock(return_value={"radios": [], "dual": None})
+    monkeypatch.setattr(survey, "inspect", inspect)
+    url = "/api/network/wifi/survey"
+    assert client.post(url, json=dict(ports=["wifi1", "wifi0"]), headers=auth_headers).status_code == 200
+    inspect.assert_called_once_with(["wifi1", "wifi0"], "wan", analyze=False, scan=False)
+    monkeypatch.setattr(survey.nc, "_phy_for", {"wifi0": "phy1", "wifi1": "phy1"}.get)
+    assert client.post(url, json=dict(ports=["wifi0"], wan="wifi1"), headers=auth_headers).status_code == 400
+    assert inspect.call_count == 1
+
+
 def test_survey_restricts_passive_scan_to_confirmed_lan(router, client, auth_headers, monkeypatch):
     from app.api import network
     monkeypatch.setattr(network, "_next_scan", 0)
