@@ -1249,7 +1249,6 @@ npm ci
 npm run dev          # http://localhost:5173
 npm run build        # tsc + vite (catches type errors)
 npm run test:ci
-npm run lint
 ```
 
 The full Docker stack lives in `docker-compose.yml`. For local UI work

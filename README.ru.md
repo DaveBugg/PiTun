@@ -932,7 +932,6 @@ npm ci
 npm run dev          # http://localhost:5173
 npm run build        # tsc + vite (отлавливает type errors)
 npm run test:ci
-npm run lint
 ```
 
 Полный Docker-стек — в `docker-compose.yml`. Для локальной разработки

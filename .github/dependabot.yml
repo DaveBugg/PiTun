@@ -76,16 +76,6 @@ updates:
       # opening — and us keep closing — a doomed major-bump PR.
       - dependency-name: "tailwindcss"
         update-types: ["version-update:semver-major"]
-      # ESLint 9+ requires flat-config (eslint.config.js, no .eslintrc).
-      # We don't actually run ESLint in CI yet (no config file tracked),
-      # so blocking the major also blocks the typescript-eslint companion
-      # bumps that fail in lockstep. Revisit if/when we add a config.
-      - dependency-name: "eslint"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@typescript-eslint/eslint-plugin"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "@typescript-eslint/parser"
-        update-types: ["version-update:semver-major"]
       # Vite 6+ drops Node 18 support and changes the plugin/HMR APIs.
       # Vitest pins its supported Vite range — they'll need to be
       # upgraded together. Plan as one epic; meanwhile stay on 5.x.
@@ -115,10 +105,6 @@ updates:
       # the broader ecosystem aligns.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-      # eslint-plugin-react-refresh ≥0.5 needs eslint 9 (flat config).
-      # Cascade with our eslint-major pin above.
-      - dependency-name: "eslint-plugin-react-refresh"
-        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # Backend Docker base image (python:3.11-slim) — bumps the digest
   # pinned in backend/Dockerfile.

@@ -94,11 +94,6 @@ jobs:
       # React 19 in older lockfiles) without weakening prod resolution.
       - name: Install dependencies (npm ci, locked)
         run: npm ci --legacy-peer-deps --no-audit --no-fund
-      # `npm run lint` is intentionally skipped — there's no ESLint
-      # config tracked in the repo yet (the `lint` script in
-      # package.json invokes eslint without a `.eslintrc.*` /
-      # `eslint.config.js`). When we add one, drop this comment and
-      # re-enable: `- run: npm run lint`.
       - run: npm run test:ci
       - run: npm run build
 
