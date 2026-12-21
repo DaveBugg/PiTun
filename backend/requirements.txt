@@ -19,7 +19,7 @@ docker==7.1.0
 # user-registered VPS hosts. Pure Python; it pulls in `cryptography` (left
 # unpinned on purpose: asyncssh sets the lower bound). Pinned to 2.x — the
 # 1.x line had several auth bugs we don't want to accidentally regress to.
-asyncssh==2.24.0
+asyncssh==2.24.2
 
 # maxminddb: reads MaxMind GeoLite2 .mmdb for optional node-name flag
 # enrichment (core/geoip_lookup.py). Lightweight, pure-Python fallback.
