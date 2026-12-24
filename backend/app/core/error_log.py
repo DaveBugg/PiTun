@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.config import settings
-from app.core.log_buffer import SingleLineFormatter
+from app.core.log_buffer import SingleLineFormatter, single_line
 
 _log = logging.getLogger("pitun.errors")
 _log.setLevel(logging.INFO)
@@ -81,7 +81,7 @@ def public_message(exc: BaseException) -> str:
 def record(scope: str, exc: BaseException, **context: object) -> str:
     """Write the full detail to the error log and return the safe message."""
     _ensure_handler()
-    ctx = " ".join(f"{k}={v!r}" for k, v in context.items()).replace("\r", "␍").replace("\n", "␊")
+    ctx = single_line(" ".join(f"{k}={v!r}" for k, v in context.items()))
     _log.error("[%s] %s: %s %s", scope, type(exc).__name__, exc, ctx, exc_info=exc)
     return public_message(exc)
 

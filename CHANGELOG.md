@@ -12,7 +12,8 @@ committed summary.
   passwords and show local error hints instead of raw model provider responses.
 - Validate the lengths in DNS route diagnostics and require TLS 1.2 or newer
   for new installations of the host DoH helper and its preflight check.
-- Use private temporary files for Naive configurations and clean up failed writes.
+- Keep imported links and parser input out of logs. Use private temporary files
+  for Naive configurations and clean up failed writes.
 - Update backend and frontend dependencies, including Uvicorn, and CI actions.
   Repeating an artifact upload preserves manually edited release descriptions.
 

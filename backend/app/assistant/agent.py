@@ -21,6 +21,7 @@ from app.assistant.redact import Redactor, mask_fields, scrub_credentials
 from app.assistant.storage import ProtectedStateError, active_mcp_conversations, new_plan, seal, unpack
 from app.assistant.tools import MEMORY_SPECS, TOOL_SPECS, ToolContext, run_tool
 from app.assistant.web import WEB_SPECS
+from app.core.log_buffer import single_line
 from app.database import get_async_engine
 from app.models import AssistantConversation, AssistantMessage, AssistantPlan
 
@@ -646,7 +647,8 @@ async def execute_plan(plan_id: int, username: str, approve: bool) -> Optional[d
         session.add(plan)
         await session.commit()
         await session.refresh(plan)
-        logger.info("Assistant plan %d %s by %r (%d step(s))", plan.id, plan.status, username, len(results))
+        logger.info("Assistant plan %d %s by %r (%d step(s))", plan.id, plan.status,
+                    single_line(username), len(results))
         return plan_view(plan)
 
 
@@ -696,7 +698,8 @@ async def undo_plan(plan_id: int, username: str) -> Optional[dict]:
                                      content=json.dumps({"role": "user", "content": note, "note": True})))
         await session.commit()
         await session.refresh(plan)
-        logger.info("Assistant plan %d undo %s by %r", plan.id, "ok" if ok else "failed", username)
+        logger.info("Assistant plan %d undo %s by %r", plan.id, "ok" if ok else "failed",
+                    single_line(username))
         view = plan_view(plan)
         view["undo_ok"] = ok
         view["undo_error"] = None if ok else (results[-1].get("body") if results else None)

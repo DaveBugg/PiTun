@@ -7,14 +7,19 @@ _MAX_LINES = 2000
 _buffer: deque[str] = deque(maxlen=_MAX_LINES)
 _lock = Lock()
 _FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s — %(message)s"
-_BREAKS = str.maketrans({ch: "␊" for ch in "\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"} | {"\r": "␍"})
+_OTHER_BREAKS = str.maketrans({ch: "␊" for ch in "\v\f\x1c\x1d\x1e\x85\u2028\u2029"})
+
+
+def single_line(text: str) -> str:
+    """Escape line breaks in audit fields and in fully rendered log events."""
+    return text.replace("\r", "␍").replace("\n", "␊").translate(_OTHER_BREAKS)
 
 
 class SingleLineFormatter(logging.Formatter):
     """Keep each event on one line, including arguments and exception text."""
 
     def format(self, record: logging.LogRecord) -> str:
-        return super().format(record).translate(_BREAKS)
+        return single_line(super().format(record))
 
 
 class BufferHandler(logging.Handler):

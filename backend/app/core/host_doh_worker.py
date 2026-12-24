@@ -16,8 +16,12 @@ BASE_PORT = 17530
 
 def tls_context():
     context = ssl.create_default_context()
-    if context.minimum_version < ssl.TLSVersion.TLSv1_2:
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Apply the application floor, preserving any stricter system policy
+    # before the context is shared with the worker threads.
+    system_minimum = context.minimum_version
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if system_minimum > ssl.TLSVersion.TLSv1_2:
+        context.minimum_version = system_minimum
     return context
 
 

@@ -246,7 +246,7 @@ async def stream_server_task(websocket: WebSocket, job_id: str, token: str = Que
     except WebSocketDisconnect:
         logger.debug("Server-tasks stream client disconnected: job=%r", job_id)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Server-tasks stream error for job=%r: %s", job_id, exc)
+        logger.warning("Server-tasks stream error for job=%r: %s", job_id, type(exc).__name__)
     finally:
         try:
             await websocket.close()

@@ -62,3 +62,16 @@ def test_ipv6_probe_does_not_subscribe_on_unspecified_interface():
     with patch.object(ipv6_probe, "_listen") as listen:
         assert ipv6_probe._lan("")["status"] == "unavailable"
         listen.assert_not_called()
+
+
+def test_import_errors_do_not_log_links_or_parser_input(caplog):
+    import logging
+    from app.core import uri_parser
+
+    parser = Mock(side_effect=ValueError("private input"))
+    with caplog.at_level(logging.DEBUG, logger=uri_parser.__name__), \
+            patch.dict(uri_parser._PARSERS, {"sample://": parser}):
+        assert uri_parser.parse_uri("sample://private-link") is None
+        assert uri_parser.parse_uri_list("proxies: [private-value") == []
+    assert "private" not in caplog.text
+    assert "ValueError" in caplog.text and "YAML parse error" in caplog.text

@@ -513,7 +513,7 @@ async def delete_node(
             log.warning(
                 "Failed to stop naive sidecar for node %d during delete: %s — "
                 "proceeding with DB removal anyway; next sync_all will reconcile",
-                node_id, exc,
+                node_id, type(exc).__name__,
             )
 
     await session.delete(node)
