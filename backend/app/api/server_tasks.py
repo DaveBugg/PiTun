@@ -37,6 +37,7 @@ from fastapi import (
 )
 
 from app.core.jobs import job_manager
+from app.core.log_buffer import single_line
 from app.schemas import JobListResponse, JobRead, JobSummaryRead
 
 logger = logging.getLogger(__name__)
@@ -212,8 +213,8 @@ async def stream_server_task(websocket: WebSocket, job_id: str, token: str = Que
         return
 
     await websocket.accept()
-    # Quote user-controlled job IDs in addition to single-line formatting.
-    logger.debug("Server-tasks stream client connected: job=%r", job_id)
+    log_id = single_line(job_id)
+    logger.debug("Server-tasks stream client connected: job=%r", log_id)
 
     try:
         # If the job's RAM buffer is gone (already drained past grace
@@ -244,12 +245,12 @@ async def stream_server_task(websocket: WebSocket, job_id: str, token: str = Que
         except Exception:  # noqa: BLE001
             pass
     except WebSocketDisconnect:
-        logger.debug("Server-tasks stream client disconnected: job=%r", job_id)
+        logger.debug("Server-tasks stream client disconnected: job=%r", log_id)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Server-tasks stream error for job=%r: %s", job_id, type(exc).__name__)
+        logger.warning("Server-tasks stream error for job=%r: %s", log_id, type(exc).__name__)
     finally:
         try:
             await websocket.close()
         except Exception:  # noqa: BLE001
             pass
-        logger.debug("Server-tasks stream closed: job=%r", job_id)
+        logger.debug("Server-tasks stream closed: job=%r", log_id)
