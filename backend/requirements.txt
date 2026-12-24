@@ -2,7 +2,7 @@ fastapi==0.111.1
 uvicorn[standard]==0.48.0
 sqlmodel==0.0.19
 pydantic==2.13.4
-pydantic-settings==2.14.2
+pydantic-settings==2.16.4
 httpx[socks]==0.28.1
 aiofiles==25.1.0
 python-multipart==0.0.32
@@ -11,7 +11,7 @@ PyYAML==6.0.3
 bcrypt==5.0.0
 # PyJWT replaced python-jose (unmaintained; open advisory without a fix).
 PyJWT==2.15.1
-alembic==1.18.4
+alembic==1.20.1
 aiosqlite==0.22.1
 psutil>=7.2.2
 docker==7.1.0
@@ -19,7 +19,7 @@ docker==7.1.0
 # user-registered VPS hosts. Pure Python; it pulls in `cryptography` (left
 # unpinned on purpose: asyncssh sets the lower bound). Pinned to 2.x — the
 # 1.x line had several auth bugs we don't want to accidentally regress to.
-asyncssh==2.24.0
+asyncssh==2.24.2
 
 # maxminddb: reads MaxMind GeoLite2 .mmdb for optional node-name flag
 # enrichment (core/geoip_lookup.py). Lightweight, pure-Python fallback.
