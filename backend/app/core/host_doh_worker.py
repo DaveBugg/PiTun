@@ -14,6 +14,13 @@ ENDPOINTS = ("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "77.88.8.8", "77.88.8.1
 BASE_PORT = 17530
 
 
+def tls_context():
+    context = ssl.create_default_context()
+    if context.minimum_version < ssl.TLSVersion.TLSv1_2:
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def exchange(ip, query, context):
     if len(query) < 12 or query[2] & 0x80:
         raise ValueError("Invalid DNS query")
@@ -50,7 +57,7 @@ def _receive(conn, size):
 
 
 def serve(ips):
-    context = ssl.create_default_context()
+    context = tls_context()
     slots = threading.BoundedSemaphore(16)
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
     selector = selectors.DefaultSelector()

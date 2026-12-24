@@ -645,10 +645,7 @@ async def import_nodes(
             #      triggered it (IntegrityError echoes the offending
             #      column value; Pydantic ValidationError prints input
             #      dict). Log only the class name.
-            #   3. CWE-117 (log injection via user-controlled `name`)
-            #      — `_NoNewlineFilter` on root logger (v1.2.2) strips
-            #      \n/\r; %r additionally satisfies CodeQL's sanitiser
-            #      detection.
+            #   3. Quote user-controlled names in addition to single-line formatting.
             #
             # The pre-extracted local `row_name` (a typed `str`) detaches
             # CodeQL's taint analysis from the parent `node_dict` —

@@ -212,10 +212,7 @@ async def stream_server_task(websocket: WebSocket, job_id: str, token: str = Que
         return
 
     await websocket.accept()
-    # `%r` on user-controlled `job_id` — CWE-117 hardening. See the
-    # matching note in `api/nodes.py`: root logger's `_NoNewlineFilter`
-    # already neutralises \n/\r, the `%r` adds repr()-quoting that
-    # CodeQL recognises as a log sanitiser.
+    # Quote user-controlled job IDs in addition to single-line formatting.
     logger.debug("Server-tasks stream client connected: job=%r", job_id)
 
     try:

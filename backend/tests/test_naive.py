@@ -179,6 +179,21 @@ class TestNaiveManager:
         assert data["listen"] == "socks://127.0.0.1:20802"
         assert "proxy" in data
 
+    def test_failed_replace_preserves_previous_config(self, tmp_path, monkeypatch):
+        from app.core.naive_manager import NaiveManager
+        from app.config import settings
+        from app.models import Node
+
+        monkeypatch.setattr(settings, "naive_config_dir", str(tmp_path))
+        path = tmp_path / "9.json"
+        path.write_text("previous")
+        node = Node(id=9, name="n", protocol="naive", address="node.example.test",
+                    port=443, internal_port=20802)
+        with patch("app.core.naive_manager.os.replace", side_effect=OSError), pytest.raises(OSError):
+            NaiveManager._write_config_sync(node)
+        assert path.read_text() == "previous"
+        assert list(tmp_path.iterdir()) == [path]
+
     def test_delete_config_sync_missing_is_noop(self, tmp_path, monkeypatch):
         from app.core.naive_manager import NaiveManager
         from app.config import settings as app_settings

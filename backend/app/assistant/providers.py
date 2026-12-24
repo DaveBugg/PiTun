@@ -28,7 +28,29 @@ _REFERER = "https://github.com/DaveBugg/PiTun"
 
 
 class ProviderError(Exception):
-    """Safe to show: never contains the API key."""
+    """Only local messages and HTTP status codes may reach the chat."""
+
+    _MESSAGES = {
+        "server": "set the server URL for the local model",
+        "key": "no API key saved for this provider",
+        "anthropic_key": "no API key saved for Anthropic",
+        "model": "pick a model first",
+        "timeout": "the model did not answer in time",
+        "connection": "could not connect to the provider",
+        401: "the API key was rejected",
+        402: "the account is out of credit",
+        403: "access denied (the provider may block this country: try another egress)",
+        404: "model or endpoint not found",
+        429: "rate limited, try again shortly",
+    }
+
+    def __init__(self, code: str | int):
+        hint = self._MESSAGES.get(code)
+        if isinstance(code, int) and 100 <= code <= 599:
+            self.public_message = f"HTTP {code}" + (f": {hint}" if hint else "")
+        else:
+            self.public_message = hint or "the provider request failed"
+        super().__init__(self.public_message)
 
 
 @dataclass
@@ -61,21 +83,12 @@ def _parse_args(raw: Any) -> dict:
 
 def _http_error(exc: Exception) -> ProviderError:
     if isinstance(exc, httpx.HTTPStatusError):
-        code = exc.response.status_code
-        try:
-            body = exc.response.json()
-            msg = (body.get("error") or {}).get("message") if isinstance(body.get("error"), dict) else body.get("error")
-        except ValueError:
-            msg = None
-        hint = {401: "the API key was rejected", 402: "the account is out of credit",
-                403: "access denied (the provider may block this country: try another egress)",
-                404: "model or endpoint not found", 429: "rate limited, try again shortly"}.get(code, "")
-        return ProviderError(f"HTTP {code}" + (f": {hint}" if hint else "") + (f" ({str(msg)[:200]})" if msg else ""))
+        return ProviderError(exc.response.status_code)
     if isinstance(exc, httpx.TimeoutException):
-        return ProviderError("the model did not answer in time")
+        return ProviderError("timeout")
     if isinstance(exc, httpx.ConnectError):
-        return ProviderError("could not connect to the provider")
-    return ProviderError(f"{type(exc).__name__}: {str(exc)[:200]}")
+        return ProviderError("connection")
+    return ProviderError("request")
 
 
 # (base_url, model) of local servers that refused a request with tools.
@@ -93,9 +106,9 @@ def _refuses_tools(text: str) -> bool:
 class OpenAICompatProvider:
     def __init__(self, s: AssistantSettings):
         if not s.base_url:
-            raise ProviderError("set the server URL for the local model")
+            raise ProviderError("server")
         if s.provider != "local" and not s.api_key:
-            raise ProviderError("no API key saved for this provider")
+            raise ProviderError("key")
         self.s = s
         headers = {"Content-Type": "application/json"}
         if s.api_key:
@@ -165,7 +178,7 @@ class OpenAICompatProvider:
         except Exception as exc:  # noqa: BLE001
             raise _http_error(exc) from None
         if isinstance(data.get("error"), dict):
-            raise ProviderError(str(data["error"].get("message") or data["error"])[:300])
+            raise ProviderError("request")
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         usage = data.get("usage") or {}
@@ -270,7 +283,7 @@ class AnthropicProvider:
     def __init__(self, s: AssistantSettings):
         import anthropic
         if not s.api_key:
-            raise ProviderError("no API key saved for Anthropic")
+            raise ProviderError("anthropic_key")
         self.s = s
         self.model = s.model or DEFAULT_ANTHROPIC_MODEL
         proxy = _proxy(s)
@@ -355,18 +368,10 @@ class AnthropicProvider:
                 resp = await self.client.beta.messages.create(betas=betas, **params)
             else:
                 resp = await self.client.messages.create(**params)
-        except anthropic.AuthenticationError:
-            raise ProviderError("the API key was rejected") from None
-        except anthropic.PermissionDeniedError:
-            raise ProviderError("access denied (the provider may block this country: try another egress)") from None
-        except anthropic.NotFoundError:
-            raise ProviderError(f"model '{self.model}' not found") from None
-        except anthropic.RateLimitError:
-            raise ProviderError("rate limited, try again shortly") from None
         except anthropic.APIStatusError as exc:
-            raise ProviderError(f"HTTP {exc.status_code}: {str(exc.message)[:200]}") from None
+            raise ProviderError(exc.status_code) from None
         except anthropic.APIConnectionError:
-            raise ProviderError("could not connect to the provider") from None
+            raise ProviderError("connection") from None
 
         turn = ModelTurn(stop=resp.stop_reason or "")
         keep = []
@@ -399,17 +404,17 @@ class AnthropicProvider:
                             "tools": True, "vision": True,
                             "context": getattr(m, "max_input_tokens", None)})
             return out
-        except anthropic.AuthenticationError:
-            raise ProviderError("the API key was rejected") from None
-        except anthropic.APIError as exc:
-            raise ProviderError(f"{type(exc).__name__}: {str(exc)[:200]}") from None
+        except anthropic.APIStatusError as exc:
+            raise ProviderError(exc.status_code) from None
+        except anthropic.APIError:
+            raise ProviderError("request") from None
 
 
 def make_provider(s: AssistantSettings):
     if s.provider == "anthropic":
         return AnthropicProvider(s)
     if not s.model:
-        raise ProviderError("pick a model first")
+        raise ProviderError("model")
     return OpenAICompatProvider(s)
 
 

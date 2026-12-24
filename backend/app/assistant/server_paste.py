@@ -26,7 +26,6 @@ _KEYS = {
     "port": ("port", "ssh port", "порт"),
     "name": ("name", "имя", "название"),
 }
-_KV = re.compile(r"^\s*([a-zа-яё ]{2,20}?)\s*[:=]\s*(.+?)\s*$", re.I)
 _HEADER = re.compile(r"(server|сервер|vps|впс|добав|add)", re.I)
 
 
@@ -44,8 +43,12 @@ def _host(v: str) -> Optional[str]:
 
 def _port(v: str) -> Optional[int]:
     v = v.strip()
-    if v.isdigit() and 1 <= int(v) <= 65535:
-        return int(v)
+    if v.isdecimal():
+        digits = v.lstrip("0")
+        if 1 <= len(digits) <= 5:
+            port = int(digits)
+            if 1 <= port <= 65535:
+                return port
     return None
 
 
@@ -83,15 +86,17 @@ def parse(text: str) -> Optional[dict]:
     if not 2 <= len(lines) <= 5:
         return None
 
-    kv = [_KV.match(ln) for ln in lines]
-    if all(kv):
+    # Split once so passwords can contain both separators and internal spaces.
+    kv = [re.split("[:=]", ln, maxsplit=1) for ln in lines]
+    if all(len(pair) == 2 and re.fullmatch(r"[a-zа-яё ]{2,20}", pair[0].strip(), re.I)
+           and pair[1].strip() for pair in kv):
         vals: dict = {}
-        for m in kv:
-            key = m.group(1).strip().lower()
+        for key, value in kv:
+            key = key.strip().lower()
             field = next((f for f, names in _KEYS.items() if key in names), None)
             if field is None:
                 return None
-            vals[field] = m.group(2)
+            vals[field] = value.strip()
         user, host, port = _split_host(vals.get("host", ""))
         if "port" in vals:
             port = _port(vals["port"])

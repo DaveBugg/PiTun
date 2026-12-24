@@ -39,7 +39,8 @@ _IPV6 = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}(?::[0-
 # Credentials inside free text.
 _PROXY_URI = re.compile(r"\b(?:vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|wireguard|wg|socks5?|naive\+https|"
                         r"happ|xui|anytls|juicity)://\S+", re.I)
-_URL_CRED = re.compile(r"\bhttps?://[^\s/@]+:[^\s/@]+@\S+", re.I)
+# Only the first colon separates user and password. The user may be empty.
+_URL_CRED = re.compile(r"\bhttps?://[^\s/@:]*:[^\s/@]+@\S+", re.I)
 _URL_SENSITIVE_PARAM = re.compile(
     r"\bhttps?://\S*?(?:[?&](?:"
     r"access_token|api_key|apikey|password|passwd|pass|subscription_url|subscription|sub_url|"

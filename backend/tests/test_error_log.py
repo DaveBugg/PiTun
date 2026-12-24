@@ -48,3 +48,34 @@ def test_tail_returns_the_last_lines(log_file):
         error_log.record("t", ValueError(f"e{i}"))
     got = error_log.tail(3)
     assert len(got) == 3
+
+
+def test_exception_and_context_are_one_event(log_file):
+    try:
+        raise ValueError("first\nsecond")
+    except ValueError as exc:
+        error_log.record("scope\rtest", exc, **{"key\nline": "a\r\nb"})
+    line, = log_file.read_text(encoding="utf-8").splitlines()
+    assert "Traceback" in line and "first␊second" in line and "key␊line" in line
+    assert error_log.tail() == [line]
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_child_logs_are_one_line_per_sink(monkeypatch, capsys, configured):
+    import logging
+    from collections import deque
+    from app.core import log_buffer
+
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [logging.StreamHandler()] if configured else [])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(log_buffer, "_buffer", deque())
+    log_buffer.install()
+    log_buffer.install()
+    try:
+        raise ValueError("first\nsecond")
+    except ValueError:
+        logging.getLogger("app.test.child").exception("value=%s", "a\r\nb\u2028c\x85d")
+    line, = capsys.readouterr().err.splitlines()
+    assert "a␍␊b␊c␊d" in line and "first␊second" in line
+    assert log_buffer.get_lines() == [line]

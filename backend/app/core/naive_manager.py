@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import stat
+import tempfile
 from typing import Any, Dict, List, Optional
 
 from sqlmodel import select
@@ -147,7 +148,7 @@ class NaiveManager:
             raise NaiveManagerError("Cannot write config for an unsaved node")
         path = cls.config_path(node.id)
         cfg_dir = os.path.dirname(path)
-        os.makedirs(cfg_dir, exist_ok=True)
+        os.makedirs(cfg_dir, mode=0o700, exist_ok=True)
         # Lock the directory down to root-only traversal. Per-file mode
         # has to stay world-readable (0o644) because the naive sidecar
         # container runs as the unprivileged `naive` user (different
@@ -164,11 +165,15 @@ class NaiveManager:
         except OSError:
             pass  # tolerate if dir lives on a filesystem that ignores chmod
         payload = json.dumps(cls._build_config(node), indent=2)
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(payload)
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-        os.replace(tmp, path)
+        fd, tmp = tempfile.mkstemp(dir=cfg_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+            os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
 
     @classmethod
     def _delete_config_sync(cls, node_id: int) -> None:
