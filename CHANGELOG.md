@@ -18,7 +18,7 @@ PiTun now routes a LAN device through a specific node by MAC address even when i
 ### 🛠️ Installation and updates
 
 - The installer and updater check whether memory accounting is available. On supported Raspberry Pi OS installations, `--enable-memory-cgroup` backs up the boot configuration and prepares the change for the next manual reboot. PiTun preserves explicit opt-outs in `cmdline.txt`. Normal updates leave boot settings alone.
-- Updated the chart library's `es-toolkit` dependency to `1.53.1`, removed unused frontend lint dependencies and refreshed the English screenshots.
+- Updated `axios` to `1.22.0` and `es-toolkit` to `1.53.1` for security fixes. Removed unused frontend lint dependencies and refreshed the English screenshots.
 
 ### ⚠️ Notes on upgrading
 
