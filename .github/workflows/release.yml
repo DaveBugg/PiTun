@@ -3,9 +3,8 @@ name: Release artifacts
 # Triggered manually or by pushing a `vX.Y.Z` tag.
 # Builds the backend & frontend Docker images for both linux/amd64 and
 # linux/arm64 (RPi 4/5), exports them as `.tar.gz` files, and uploads
-# them as artifacts. The maintainer then attaches the artifacts to a
-# GitHub Release manually — we deliberately don't push to a registry
-# from CI so a misclick on tag doesn't ship a broken build.
+# them as artifacts. Tag pushes also publish to GitHub Releases.
+# Manual runs only build artifacts.
 #
 # Why tar.gz instead of `docker push`?
 # - PiTun installs are typically air-gapped (RPi behind a captive portal,
@@ -229,6 +228,9 @@ jobs:
     name: Combine artifacts
     needs: [frontend, backend, naive]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-bundle-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       # Needed so the release-notes step can read CHANGELOG.md at this tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -282,13 +284,11 @@ jobs:
           stage=$(git log -1 --format='%(trailers:key=Release-Stage,valueonly)' "$GITHUB_SHA")
           if [[ "$GITHUB_REF_NAME" == *-* || "$stage" == prerelease ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "Publishing $GITHUB_REF_NAME as a pre-release."
           elif [[ -n "$stage" ]]; then
             echo "Unrecognized Release-Stage trailer" >&2
             exit 1
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "Publishing $GITHUB_REF_NAME as Latest."
           fi
 
       # Pull the human-written section for this exact tag out of
@@ -310,20 +310,42 @@ jobs:
           echo "---- release notes for $GITHUB_REF_NAME ----"
           cat RELEASE_NOTES.md
 
-      - name: Create / update GitHub Release with assets
+      # Only the create request may supply notes. Never send an existing
+      # release's body back to GitHub, even if it was empty when we read it.
+      - name: Find release or create a draft with notes
+        id: release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.prerelease.outputs.is_prerelease }}
+        run: python3 .github/scripts/prepare_release.py
+
+      - name: Upload release assets only
+        id: assets
+        if: steps.release.outputs.id != ''
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          # CHANGELOG section first; generate_release_notes appends the
-          # auto compare-link / PR list below it.
-          body_path: RELEASE_NOTES.md
-          generate_release_notes: true
+          # Suppress automatic publication of drafts. Published releases
+          # keep their current status, including previously promoted tags.
+          draft: true
           fail_on_unmatched_files: true
           files: release/*
-          prerelease: ${{ steps.prerelease.outputs.is_prerelease }}
-          # `make_latest: legacy` (default) gives Latest only to
-          # non-prerelease tags. Be explicit so this stays correct
-          # if a future action version changes the default.
-          make_latest: ${{ steps.prerelease.outputs.is_prerelease == 'false' && 'true' || 'false' }}
+
+      - name: Publish only the draft created by this run
+        if: steps.release.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+          UPLOAD_ID: ${{ steps.assets.outputs.id }}
+          CREATED: ${{ steps.release.outputs.created }}
+          MAKE_LATEST: ${{ steps.prerelease.outputs.is_prerelease == 'false' && 'true' || 'false' }}
+        run: |
+          if [[ "$UPLOAD_ID" != "$RELEASE_ID" ]]; then
+            echo "::error::Release changed during upload. Check the assets before publishing."
+            exit 1
+          fi
+          if [[ "$CREATED" == true ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+              -F draft=false -f make_latest="$MAKE_LATEST" --silent
+          fi
