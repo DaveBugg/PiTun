@@ -70,6 +70,8 @@
 #                          the host yourself.
 #   --non-interactive      Don't ask any questions; pick safe defaults.
 #                          Required when piping from `curl | bash`.
+#   --enable-memory-cgroup Prepare Raspberry Pi OS memory accounting for
+#                          the next manual reboot. Default is check only.
 #   --ipv6                 Allow IPv6 for downloads. Default is IPv4-only
 #                          since v1.3.0-beta.3 — saw too many devices where
 #                          IPv6 to GitHub silently hangs (Debian 13 RPi,
@@ -117,6 +119,7 @@ VERSION="${PITUN_VERSION:-latest}"
 USE_BUILD="${PITUN_BUILD:-0}"
 OFFLINE_DIR="${PITUN_OFFLINE:-}"
 SKIP_HOST_PREP="${PITUN_SKIP_HOST_PREP:-0}"
+MEMORY_ARGS=()
 NON_INTERACTIVE="${PITUN_NON_INTERACTIVE:-0}"
 # `--fix-blockers` (or PITUN_FIX_BLOCKERS=1) — pre-flush kill-switch
 # leftovers (nftables `inet pitun` + `ip rule fwmark 0x1 lookup 100`)
@@ -178,6 +181,7 @@ while [[ $# -gt 0 ]]; do
         --build)           USE_BUILD=1; shift ;;
         --offline)         OFFLINE_DIR="$2"; shift 2 ;;
         --skip-host-prep)  SKIP_HOST_PREP=1; shift ;;
+        --enable-memory-cgroup) MEMORY_ARGS=(--enable-memory-cgroup); shift ;;
         --non-interactive) NON_INTERACTIVE=1; shift ;;
         --ipv6)            PITUN_FORCE_IPV6=1; shift ;;
         --fix-blockers)    FIX_BLOCKERS=1; shift ;;
@@ -186,6 +190,10 @@ while [[ $# -gt 0 ]]; do
         *) error "Unknown option: $1 (use --help)" ;;
     esac
 done
+
+if [[ "$SKIP_HOST_PREP" == 1 && ${#MEMORY_ARGS[@]} != 0 ]]; then
+    error "--enable-memory-cgroup conflicts with --skip-host-prep"
+fi
 
 # ── Pre-flight checks ────────────────────────────────────────────────────────
 [[ $EUID -ne 0 ]] && error "Run as root: sudo bash $0 [...]"
@@ -1420,6 +1428,15 @@ if [[ "$DRY_RUN" != "1" ]]; then
         STACK_OK=0
         warn "These containers are not running: ${DEAD}"
         warn "Inspect with: docker compose -f $INSTALL_DIR/docker-compose.yml logs"
+    fi
+fi
+
+if [[ "$STACK_OK" == 1 && "$DRY_RUN" == 0 && "$SKIP_HOST_PREP" != 1 ]]; then
+    if [[ -f "$INSTALL_DIR/scripts/memory_cgroup.py" ]]; then
+        python3 -I "$INSTALL_DIR/scripts/memory_cgroup.py" "${MEMORY_ARGS[@]}" \
+            || warn "Could not check host memory accounting."
+    elif (( ${#MEMORY_ARGS[@]} )); then
+        warn "This release lacks the memory accounting helper. Boot settings unchanged."
     fi
 fi
 

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { balancersApi, http } from '@/api/client'
 import { useT } from '@/hooks/useT'
+import { useDevices } from '@/hooks/useDevices'
+import { X } from 'lucide-react'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import type { RoutingRule, RoutingRuleCreate, RuleType } from '@/types'
 
@@ -48,13 +50,69 @@ const RULE_TYPE_HINTS: Record<RuleType, string> = {
 
 interface Props {
   initial?: Partial<RoutingRule>
+  routingSetId?: number | null
   nodeOptions?: { id: number; name: string }[]
   onSave: (data: RoutingRuleCreate) => void
   onCancel: () => void
   loading?: boolean
 }
 
-export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loading }: Props) {
+const normalizeMac = (value: string) => value.trim().toLowerCase().replace(/-/g, ':')
+
+function MacDevicePicker({ value, setId, onChange }: {
+  value: string
+  setId?: number | null
+  onChange: (value: string) => void
+}) {
+  const t = useT()
+  const { data = [], isLoading, isError } = useDevices()
+  const selected = new Set(value.split(',').filter(Boolean).map(normalizeMac))
+  const seen = new Set<string>()
+  const options = data.flatMap(device => {
+    const mac = normalizeMac(device.mac)
+    if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac) || seen.has(mac)) return []
+    seen.add(mac)
+    const name = device.name || device.hostname || device.vendor
+    const hint = [device.hostname !== name && device.hostname, device.ip, mac,
+      selected.has(mac) && t('Added', 'Добавлено'),
+      setId != null && device.routing_set_id !== setId && t('Outside this set', 'Вне набора'),
+    ].filter(Boolean).join(' · ')
+    return [{
+      label: name || t('Unnamed device', 'Устройство без имени'), hint, value: mac,
+      group: device.is_online ? t('Online', 'В сети') : t('Offline', 'Не в сети'),
+      disabled: selected.has(mac), online: device.is_online,
+    }]
+  }).sort((a, b) => Number(b.online) - Number(a.online) || a.label.localeCompare(b.label))
+
+  if (!options.length) {
+    return <p role="status" className="text-xs text-gray-400">
+      {isLoading ? t('Loading devices…', 'Загрузка устройств…')
+        : isError ? t('Could not load devices. Enter a MAC below.', 'Не удалось загрузить устройства. Введите MAC вручную.')
+          : t('No known devices yet. Enter a MAC below.', 'Знакомых устройств пока нет. Введите MAC вручную.')}
+    </p>
+  }
+  const label = t('Add a known device', 'Добавить знакомое устройство')
+  return <div className="space-y-2">
+    <SearchableSelect value="" options={options} aria-label={label} placeholder={label}
+      searchPlaceholder={t('Name, IP or MAC', 'Имя, IP или MAC')}
+      className="w-full rounded-sm bg-gray-800 border border-gray-700 px-3 py-1.5 text-sm text-gray-100"
+      onChange={mac => onChange(value ? `${value},${mac}` : mac)} />
+    {setId != null && <p className="text-xs text-gray-400">
+      {t('Only devices assigned to this set will match.', 'Правило сработает только для участников этого набора.')}
+    </p>}
+    {selected.size > 0 && <div className="flex flex-wrap gap-1.5">
+      {options.filter(item => selected.has(item.value)).map(item =>
+        <button type="button" key={item.value} title={item.value}
+          aria-label={t(`Remove ${item.label} ${item.value}`, `Убрать ${item.label} ${item.value}`)}
+          className="flex max-w-full items-center gap-1 rounded-md bg-brand-500/10 px-2 py-1 text-xs text-brand-700 dark:text-brand-300 hover:bg-brand-500/20"
+          onClick={() => onChange(value.split(',').filter(v => normalizeMac(v) !== item.value).join(','))}>
+          <span className="truncate">{item.label}</span><X size={12} className="shrink-0" />
+        </button>)}
+    </div>}
+  </div>
+}
+
+export function RuleEditor({ initial, routingSetId, nodeOptions = [], onSave, onCancel, loading }: Props) {
   const t = useT()
   const { data: balancerGroups = [] } = useQuery({
     queryKey: ['balancers'],
@@ -144,7 +202,9 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
       // Canonicalise here — the textarea is the source of truth
       // while the dialog is open, but the API expects a flat
       // comma-joined string without trailing separators / spaces.
-      match_value: canonicalize(matchValueRaw),
+      match_value: form.rule_type === 'mac'
+        ? Array.from(new Set(canonicalize(matchValueRaw).split(',').map(normalizeMac))).join(',')
+        : canonicalize(matchValueRaw),
       action: action as RoutingRuleCreate['action'],
       order: form.order,
     })
@@ -188,16 +248,21 @@ export function RuleEditor({ initial, nodeOptions = [], onSave, onCancel, loadin
         </SearchableSelect>
       </div>
 
+      {form.rule_type === 'mac' && (
+        <MacDevicePicker value={canonicalize(matchValueRaw)} setId={routingSetId}
+          onChange={value => setMatchValueRaw(toDisplay(value))} />
+      )}
       <div>
         <label className="block text-xs font-medium text-gray-400 mb-1">
           {t('Match Value', 'Значение')}
           <span className="ml-2 font-normal text-gray-600">({RULE_TYPE_HINTS[form.rule_type]})</span>
         </label>
         <textarea
+          aria-label={t('Match Value', 'Значение')}
           value={matchValueRaw}
           onChange={(e) => setMatchValueRaw(e.target.value)}
           required
-          rows={8}
+          rows={form.rule_type === 'mac' ? 3 : 8}
           // `<datalist>` autocomplete only works on `<input>`, not
           // `<textarea>`. Comma-separated multi-tag entry is a textarea
           // here, so we keep the textarea for editing but show a

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
 from app.config import settings
+from app.core.mac_routing import normalize_mac
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class RoutingSetSpec:
     set_id: int
     macs: tuple[str, ...]
     tproxy_port: int
+    mac_rule: bool = False
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,10 @@ _CIDR_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}(/\d{1,2})?$")
 
 def _validate_mac(mac: str) -> bool:
     return bool(_MAC_RE.match(mac.strip()))
+
+
+def _unique_macs(values: Sequence[str]) -> list[str]:
+    return list(dict.fromkeys(m for m in map(normalize_mac, values) if _validate_mac(m)))
 
 
 def _validate_cidr(cidr: str) -> bool:
@@ -183,13 +189,13 @@ class NftablesManager:
         dns_p = dns_port or settings.dns_port
 
         if bypass_macs:
-            bypass_macs = [m for m in bypass_macs if _validate_mac(m)]
+            bypass_macs = _unique_macs(bypass_macs)
         if bypass_dst_cidrs:
             bypass_dst_cidrs = [c for c in bypass_dst_cidrs if _validate_cidr(c)]
         if proxy_src_cidrs:
             proxy_src_cidrs = [c for c in proxy_src_cidrs if _validate_cidr(c)]
         if include_macs:
-            include_macs = [m for m in include_macs if _validate_mac(m)]
+            include_macs = _unique_macs(include_macs)
 
         all_bypass = list(_PRIVATE_RANGES)
         if bypass_dst_cidrs:
@@ -244,12 +250,13 @@ class NftablesManager:
         per_set_matches = ""
         if routing_set_specs:
             for spec in routing_set_specs:
-                validated_macs = [m for m in spec.macs if _validate_mac(m)]
+                validated_macs = _unique_macs(spec.macs)
                 if not validated_macs:
                     continue
                 mac_list = ", ".join(validated_macs)
+                name = f"mac_rule_{spec.tproxy_port}" if spec.mac_rule else f"rset_{spec.set_id}_mac"
                 per_set_definitions += f"""
-    set rset_{spec.set_id}_mac {{
+    set {name} {{
         type ether_addr
         elements = {{ {mac_list} }}
     }}"""
@@ -273,11 +280,14 @@ class NftablesManager:
                 # need `accept` because they're the last tproxy in the
                 # chain — nothing after them rewrites the redirect.
                 per_set_matches += (
-                    f"        ether saddr @rset_{spec.set_id}_mac ip protocol tcp "
+                    f"        ether saddr @{name} ip protocol tcp "
                     f"tproxy ip to 127.0.0.1:{spec.tproxy_port} meta mark set 1 accept\n"
-                    f"        ether saddr @rset_{spec.set_id}_mac ip protocol udp "
+                    f"        ether saddr @{name} ip protocol udp "
                     f"tproxy ip to 127.0.0.1:{spec.tproxy_port} meta mark set 1 accept\n"
                 )
+                if spec.mac_rule:
+                    # A missing dedicated listener must not send the device to another node.
+                    per_set_matches += f"        ether saddr @{name} ip protocol {{ tcp, udp }} counter drop\n"
 
         script = f"""
 table inet {_TABLE} {{
@@ -295,6 +305,8 @@ table inet {_TABLE} {{
         type filter hook prerouting priority mangle - 1; policy accept;
 {_LOCAL_PANEL}        # Skip already-marked traffic (our own outbound)
         meta mark 255 return
+        # Replies to local sockets and masqueraded clients arrive before reverse NAT.
+        meta nfproto ipv4 ct direction reply ct state established,related fib daddr type local return
 {mac_match}{include_match}{proxy_src_match}        # Skip private / bypass destinations
         ip daddr @bypass_dst4 return
         # DNS redirect to xray DNS inbound. MUST trailing-`accept` so the

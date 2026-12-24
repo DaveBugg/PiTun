@@ -621,8 +621,18 @@ async def explain_route(body: RouteExplainRequest, session=Depends(get_session))
 
     # Optional per-device (routing set) context
     set_context = None
-    if body.from_mac:
-        mac = body.from_mac.strip().lower()
+    mac = None
+    device_bypass = False
+    if body.from_mac and settings_map.get("inbound_mode", "tproxy") in ("tproxy", "both"):
+        from app.core.device_scanner import get_device_macs_for_mode
+        from app.core.mac_routing import normalize_mac
+        mac = normalize_mac(body.from_mac)
+        if settings_map.get("device_routing_mode", "all") != "all":
+            filters = await get_device_macs_for_mode(session)
+            included = {normalize_mac(m) for m in filters["include_macs"]}
+            device_bypass = mac in map(normalize_mac, filters["exclude_macs"]) or (
+                bool(included) and mac not in included
+            )
         dev = (await session.exec(
             select(Device).where(Device.mac == mac)
         )).first()
@@ -657,8 +667,16 @@ async def explain_route(body: RouteExplainRequest, session=Depends(get_session))
         port=port, protocol=protocol, mode=mode,
         bypass_private=bypass_private, rules=routing_rules,
         active_node_id=active_node_id, node_labels=node_labels,
-        set_context=set_context,
+        set_context=set_context, from_mac=mac,
     )
+    if device_bypass:
+        route_x = rex.RoutingExplain(action="direct", outbound="direct",
+                                     notes=["Device policy bypasses transparent routing."])
+    elif route_x.matched_rule_type == "mac" and (route_x.action or "").startswith("node:"):
+        if not any(n.enabled and route_x.outbound == f"node-{n.id}" for n in nodes):
+            route_x.action = route_x.outbound = "block"
+            route_x.outbound_label = None
+            route_x.notes.append("The MAC rule targets a missing or disabled node.")
     method = "python_matcher"
     probe_detail = None
 
@@ -666,20 +684,26 @@ async def explain_route(body: RouteExplainRequest, session=Depends(get_session))
     if body.verify_routing and not route_x.certain and not is_ip:
         try:
             from app.core.config_gen import generate_config, collect_routing_set_context
+            from app.core.mac_routing import MacRouting
             from app.core.route_explain_probe import xray_probe_routing
             from app.models import BalancerGroup
             active_node = await session.get(Node, active_node_id) if active_node_id else None
             all_nodes = [n for n in nodes if n.enabled]
             balancers = list((await session.exec(select(BalancerGroup))).all())
             rsets, dmap = await collect_routing_set_context(session)
+            mac_routes = await MacRouting.load(session, routing_rules, dmap, settings_map)
             cfg = generate_config(
                 active_node, all_nodes,
                 [r for r in routing_rules if r.enabled],
                 mode, settings_map, dns_rules, balancers,
-                routing_sets=rsets, device_set_macs=dmap,
+                routing_sets=rsets, device_set_macs=dmap, mac_routes=mac_routes,
             )
+            tag = None
+            if mac:
+                tag = mac_routes.tag_for(mac, route_x.set_id)
             probe = await xray_probe_routing(
                 base_config=cfg, target=target, port=port, protocol=protocol,
+                inbound_tag=tag,
             )
             probe_detail = probe.get("detail")
             if probe.get("ok") and probe.get("outbound"):

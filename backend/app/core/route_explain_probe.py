@@ -51,7 +51,8 @@ def _reserve_local_port(fallback: int = 15359) -> int:
         return fallback
 
 
-def build_probe_config(base_config: dict, *, probe_port: int, log_path: str) -> dict:
+def build_probe_config(base_config: dict, *, probe_port: int, log_path: str,
+                       inbound_tag: Optional[str] = None) -> dict:
     """Transform the live xray config into a throwaway probe config.
 
     Pure + side-effect-free (the file write + process spawn live in the
@@ -61,9 +62,7 @@ def build_probe_config(base_config: dict, *, probe_port: int, log_path: str) -> 
          `api` inbound we remove, and xray refuses to start otherwise.
       2. Replace ALL inbounds with one loopback SOCKS inbound (sniffing
          on) so a domain target is routed by domain rules exactly like
-         real client traffic. Drop every inbound-scoped routing rule
-         (api/dns-in/per-set inboundTag) — only destination rules
-         (domain/ip/port/geosite/geoip) decide our probe.
+         real client traffic. Keep only the selected device's inbound scope.
       3. Stub real proxy outbounds as marked `freedom` (keeping their
          TAGS) so the probe's follow-through dial can't hang on a flaky
          node — we only read the routing verdict from the access log.
@@ -74,7 +73,7 @@ def build_probe_config(base_config: dict, *, probe_port: int, log_path: str) -> 
     cfg.pop("stats", None)
     cfg.pop("policy", None)
     cfg["inbounds"] = [{
-        "tag": "probe-in",
+        "tag": inbound_tag or "probe-in",
         "protocol": "socks",
         "listen": "127.0.0.1",
         "port": probe_port,
@@ -83,7 +82,7 @@ def build_probe_config(base_config: dict, *, probe_port: int, log_path: str) -> 
     }]
     cfg.setdefault("routing", {})["rules"] = [
         dict(r) for r in cfg.get("routing", {}).get("rules", [])
-        if not r.get("inboundTag")
+        if not r.get("inboundTag") or inbound_tag in r["inboundTag"]
     ]
     new_out = []
     for o in cfg.get("outbounds", []):
@@ -106,6 +105,7 @@ async def xray_probe_routing(
     target: str,
     port: int,
     protocol: str,
+    inbound_tag: Optional[str] = None,
 ) -> dict:
     """Return {"ok": bool, "outbound": str|None, "detail": str}.
 
@@ -125,7 +125,7 @@ async def xray_probe_routing(
     cfg_path = os.path.join(workdir, "probe.json")
     log_path = os.path.join(workdir, "access.log")
 
-    cfg = build_probe_config(base_config, probe_port=probe_port, log_path=log_path)
+    cfg = build_probe_config(base_config, probe_port=probe_port, log_path=log_path, inbound_tag=inbound_tag)
 
     with open(cfg_path, "w") as f:
         json.dump(cfg, f)

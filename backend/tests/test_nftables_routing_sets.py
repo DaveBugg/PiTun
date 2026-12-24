@@ -29,6 +29,21 @@ def captured_script(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_game_bypass_and_dedicated_node_redirect(captured_script):
+    spec = RoutingSetSpec(65499, ("02:00:00:00:aa:01",), 65499, mac_rule=True)
+    await NftablesManager().apply(bypass_macs=["02-00-00-00-AA-02"], block_quic=True,
+                                  routing_set_specs=[spec], kill_switch=True)
+    script = captured_script["script"]
+    assert "02:00:00:00:aa:02" in script
+    reply = "meta nfproto ipv4 ct direction reply ct state established,related fib daddr type local return"
+    assert script.index(reply) < script.index("udp dport 53") < script.index("counter drop")
+    assert script.index("ether saddr @bypass_mac return") < script.index("udp dport 53") < script.index("udp dport 443")
+    for proto in ("udp", "tcp"):
+        assert f"@mac_rule_65499 ip protocol {proto} tproxy ip to 127.0.0.1:65499 meta mark set 1 accept" in script
+    assert script.index("@mac_rule_65499 ip protocol { tcp, udp } counter drop") < script.index("127.0.0.1:7893")
+
+
+@pytest.mark.asyncio
 async def test_no_per_set_sections_when_specs_empty(captured_script):
     """v1.3.x behaviour preserved when no RoutingSets exist."""
     manager = NftablesManager()

@@ -4,6 +4,30 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.5 — 2026-12-24
+
+PiTun now routes a LAN device through a specific node by MAC address even when its IP changes. You can pick devices from a searchable list. This release also fixes a cause of UDP interruptions during Xray restarts.
+
+### ✨ Device routing
+
+- In **Routing → Add Rule → MAC Address**, search by name, IP or MAC. Combine online and offline devices with manually entered addresses. PiTun removes duplicates when saving. The same picker works when editing a rule.
+- In Rules mode, transparent IPv4 traffic can follow a MAC rule to a specific node, the active proxy, a balancer or the block action. DIRECT still bypasses Xray. The route explainer now accounts for device exclusions and uses the same private ranges as Xray.
+- Changes to the device filter mode and include/exclude policies take effect without restarting Xray. Changing routing set membership still rebuilds both layers.
+- Fixed interception of replies before reverse NAT. This could interrupt established UDP sessions on DIRECT devices and separate SOCKS endpoints when the main Xray process restarted.
+
+### 🛠️ Installation and updates
+
+- The installer and updater check whether memory accounting is available. On supported Raspberry Pi OS installations, `--enable-memory-cgroup` backs up the boot configuration and prepares the change for the next manual reboot. PiTun preserves explicit opt-outs in `cmdline.txt`. Normal updates leave boot settings alone.
+- Refreshed the English screenshots and removed unused frontend lint dependencies.
+
+### ⚠️ Notes on upgrading
+
+- **Review existing MAC rules before upgrading.** Previously ignored actions can now take effect. A missing or disabled node blocks matching traffic. Routing set rules run before global Xray rules.
+- PiTun must see the device's MAC on the LAN. Use TPROXY or Both mode. Explicit HTTP and SOCKS connections do not carry the source MAC.
+- No database migration is required. Xray stays at `26.11.9`. Expect a short interruption during the upgrade.
+
+[Full comparison with v1.9.4](https://github.com/DaveBugg/PiTun/compare/v1.9.4...v1.9.5)
+
 ## v1.9.4 — 2026-12-20
 
 PiTun now helps you choose a LAN subnet, change it with automatic rollback and check nearby Wi-Fi channels before changing your access point.

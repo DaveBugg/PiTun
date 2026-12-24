@@ -12,6 +12,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core.dataplane import dispatch_dataplane
+from app.core.mac_routing import normalize_mac
 from app.database import get_session
 from app.models import BalancerGroup, Node, RoutingRule, RoutingSet
 from app.schemas import (
@@ -148,11 +149,8 @@ async def _auto_reload_xray(
 ) -> None:
     """Re-apply BOTH dataplane layers after a rule change.
 
-    xray alone is not enough. `mac` rules never reach the xray config at
-    all (config_gen skips them — MAC is an L2 property nftables owns), and
-    `dst_ip + direct` rules become an nftables bypass set. Reloading only
-    xray meant a new MAC bypass silently did nothing, and — worse — a
-    DELETED one kept bypassing the proxy until the next restart.
+    nftables selects a dedicated inbound for MAC rules, while DIRECT
+    devices bypass interception. Both must match the new Xray config.
 
     Order is load-bearing and matches `routing_sets._auto_reload_dataplane`:
     xray first so its inbounds are live, nftables second so redirects point
@@ -823,14 +821,14 @@ async def list_devices(session: AsyncSession = Depends(get_session)):
     mac_to_set: dict[str, RoutingSet] = {}
     for d in db_devices:
         if d.mac and d.routing_set_id in set_by_id:
-            mac_to_set[d.mac.lower()] = set_by_id[d.routing_set_id]
+            mac_to_set[normalize_mac(d.mac)] = set_by_id[d.routing_set_id]
 
     for device in devices:
-        device.rule_action = _match_device_rule(device, rules)
-        rs = mac_to_set.get(device.mac.lower())
+        rs = mac_to_set.get(normalize_mac(device.mac))
         if rs is not None:
             device.routing_set_id = rs.id
             device.routing_set_name = rs.name
+        device.rule_action = _match_device_rule(device, rules)
 
     return devices
 
@@ -865,9 +863,11 @@ async def _get_arp_table() -> List[ArpDevice]:
 
 
 def _match_device_rule(device: ArpDevice, rules: List[RoutingRule]) -> Optional[str]:
-    for rule in rules:
+    for rule in sorted(rules, key=lambda r: (r.routing_set_id is None, r.order, r.id or 0)):
+        if not rule.enabled or rule.routing_set_id not in (None, device.routing_set_id):
+            continue
         values = [v.strip() for v in rule.match_value.split(",")]
-        if rule.rule_type == "mac" and device.mac in [v.lower() for v in values]:
+        if rule.rule_type == "mac" and normalize_mac(device.mac) in map(normalize_mac, values):
             return rule.action
         if rule.rule_type == "src_ip" and device.ip in values:
             return rule.action

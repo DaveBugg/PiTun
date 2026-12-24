@@ -428,8 +428,10 @@ Frontend is a single-page React app served by nginx.
 - Actions: `proxy`, `direct`, `block`, `node:<id>`, `balancer:<id>`
 - Drag-and-drop priority, bulk import, V2RayN/Shadowrocket JSON
   round-trip
-- Per-MAC overrides ("this device always direct, that one always
-  through node #5")
+- For MAC rules, pick known devices by name, IP or MAC, or type the addresses.
+  DIRECT bypasses Xray. Other actions use transparent IPv4 routing in rules
+  mode. PiTun must see the device's MAC on the LAN. Explicit HTTP and SOCKS
+  proxies do not carry the source MAC.
 - **Routing Sets** — per-device-group rule lists ("Kids" set blocks
   gambling, "Work" set routes corp domains direct). Assign devices
   individually or in bulk; per-set rules apply first, then fall through
@@ -606,6 +608,25 @@ Frontend is a single-page React app served by nginx.
   PiTun is to serve the WiFi — an adapter that can run an access point.
   PiTun checks the adapter for you and says so before anything is torn
   down
+
+### Raspberry Pi memory accounting
+
+The installer and updater check memory accounting automatically. If it is disabled,
+the process monitor can show memory for individual processes while containers and
+host services show a dash. Configured limits may also be unenforced.
+
+On supported Raspberry Pi OS hosts, pass `--enable-memory-cgroup` to a manual
+`install.sh` or `scripts/pitun-update.sh` run to prepare the next boot. To do
+this separately without installing or updating PiTun, run
+`sudo python3 -I /opt/pitun/scripts/memory_cgroup.py --enable-memory-cgroup`.
+Omit the flag for a read-only check.
+
+The helper checks for cgroup v2, a Raspberry Pi kernel with `CONFIG_MEMCG=y`
+and a standard mounted `/boot/firmware`. It preserves explicit opt-outs in
+`cmdline.txt` and skips unrecognized configurations. It saves
+`cmdline.txt.pitun-before-memory` beside the original before appending
+`cgroup_enable=memory`. Reboot manually when convenient, then repeat the
+read-only check. To undo the change, remove only the added option and reboot.
 
 ### Install — one-liner
 

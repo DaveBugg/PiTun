@@ -44,9 +44,72 @@ def running_xray_fixture():
         }
 
 
+def test_device_filters_follow_policy_changes_without_restarting_xray(
+    client, admin_user, auth_headers, default_settings, sample_device, running_xray,
+):
+    nft = running_xray["nft"]
+    path = f"/api/devices/{sample_device.id}"
+    assert client.patch(path, json={"routing_policy": "exclude"}, headers=auth_headers).status_code == 200
+    nft.assert_not_awaited()  # all devices mode
+
+    def mode(value):
+        response = client.patch("/api/system/settings", headers=auth_headers,
+                                json={"device_routing_mode": value})
+        assert response.status_code == 204, response.text
+        assert nft.await_args.kwargs["device_routing_mode"] == value
+
+    mode("exclude_list")
+    assert nft.await_args.kwargs["bypass_macs"] == [sample_device.mac]
+    assert client.patch(path, json={"routing_policy": "default"}, headers=auth_headers).status_code == 200
+    assert nft.await_args.kwargs["bypass_macs"] == []
+    mode("include_only")
+    response = client.post("/api/devices/bulk-policy", headers=auth_headers,
+                           json={"device_ids": [sample_device.id], "routing_policy": "include"})
+    assert response.status_code == 204
+    assert nft.await_args.kwargs["include_macs"] == [sample_device.mac]
+    assert client.post("/api/devices/reset-all-policies", headers=auth_headers).status_code == 204
+    assert nft.await_args.kwargs["include_macs"] == []
+    assert client.patch(path, json={"routing_policy": "include"}, headers=auth_headers).status_code == 200
+    assert nft.await_args.kwargs["include_macs"] == [sample_device.mac]
+    assert client.delete(path, headers=auth_headers).status_code == 204
+    assert nft.await_args.kwargs["include_macs"] == []
+    mode("all")
+    assert nft.await_args.kwargs["include_macs"] is None
+    running_xray["reload"].assert_not_awaited()
+    running_xray["restart"].assert_not_awaited()
+
+
 class TestRoutingRuleReappliesNftables:
-    """`mac` rules never reach the xray config (config_gen skips them —
-    nftables owns L2), so reloading only xray made them a no-op."""
+    """The nftables redirect and Xray listener must agree after rule edits."""
+
+    def test_mac_node_installs_redirect(self, client, admin_user, auth_headers,
+                                         default_settings, sample_node, running_xray, session, engine):
+        import asyncio
+        from sqlmodel.ext.asyncio.session import AsyncSession
+        from app.api.system import _build_config
+        from app.models import ProxyEndpoint
+
+        # A stopped endpoint with a custom port must be able to start again.
+        session.add(ProxyEndpoint(name="game", socks_port=65499, enabled=False))
+        session.commit()
+        response = client.post("/api/routing/rules", json={
+            "name": "laptop", "rule_type": "mac", "match_value": "02-00-00-00-AA-01",
+            "action": f"node:{sample_node.id}", "enabled": True,
+        }, headers=auth_headers)
+        assert response.status_code == 201, response.text
+        args = running_xray["nft"].await_args.kwargs
+        assert not args["bypass_macs"]
+        spec, = args["routing_set_specs"]
+        assert spec.mac_rule and spec.macs == ("02:00:00:00:aa:01",)
+        assert spec.tproxy_port == 65498
+
+        async def current_config():
+            async with AsyncSession(engine[1]) as db:
+                return await _build_config(db)
+
+        cfg = asyncio.run(current_config())
+        listener, = [i for i in cfg["inbounds"] if i["tag"].startswith("tproxy-mac-")]
+        assert listener["port"] == spec.tproxy_port
 
     def test_create_mac_rule_reapplies_nftables(
         self, client, admin_user, auth_headers, default_settings, running_xray,

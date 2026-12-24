@@ -3,7 +3,7 @@ import asyncio
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TypedDict
 
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -158,14 +158,20 @@ async def scan_and_update_devices() -> Dict[str, int]:
     return {"discovered": discovered, "updated": updated, "total": total_count}
 
 
-async def get_device_macs_for_mode(session: AsyncSession) -> Dict[str, List[str]]:
+class DeviceFilter(TypedDict):
+    mode: str
+    include_macs: list[str]
+    exclude_macs: list[str]
+
+
+async def get_device_macs_for_mode(session: AsyncSession) -> DeviceFilter:
     """Return MAC lists based on device_routing_mode setting."""
     mode_row = (await session.exec(
         select(DBSettings).where(DBSettings.key == "device_routing_mode")
     )).first()
     mode = mode_row.value if mode_row else "all"
 
-    result: Dict[str, list] = {"mode": mode, "include_macs": [], "exclude_macs": []}
+    result: DeviceFilter = {"mode": mode, "include_macs": [], "exclude_macs": []}
 
     if mode == "all":
         return result

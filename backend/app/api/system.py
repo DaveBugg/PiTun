@@ -13,6 +13,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.core import ipv6, lan_change
 from app.core.dataplane import dispatch_dataplane
+from app.core.mac_routing import MacRouting
 from app.core.network_config import read_interface_address
 from app.database import get_async_engine, get_session
 from app.models import BalancerGroup, Device, DNSRule, Node, RoutingRule, RoutingSet, Settings as DBSettings
@@ -355,7 +356,9 @@ async def _apply_nftables(session: AsyncSession, settings_map: dict) -> str:
         return inbound_mode
 
     rules = list((await session.exec(select(RoutingRule).where(RoutingRule.enabled == True))).all())
-    bypass_macs = _collect_bypass_macs(rules)
+    routing_sets, device_set_macs = await collect_routing_set_context(session)
+    mac_routes = await MacRouting.load(session, rules, device_set_macs, settings_map)
+    bypass_macs = list(mac_routes.bypass)
     bypass_dsts = _collect_bypass_dsts(rules)
 
     # Auto-bypass all enabled naive upstream server IPs. The sidecar runs in
@@ -383,9 +386,15 @@ async def _apply_nftables(session: AsyncSession, settings_map: dict) -> str:
     # TPROXY redirect. Empty sets are skipped — they generate no
     # plumbing and config_gen also omits their xray inbound, so the
     # rendering stays in sync between the two layers.
-    routing_sets, device_set_macs = await collect_routing_set_context(session)
     routing_set_specs: list[RoutingSetSpec] = []
+    if mode == "rules" and inbound_mode in ("tproxy", "both"):
+        for path in mac_routes.paths:
+            routing_set_specs.append(RoutingSetSpec(
+                set_id=path.port, macs=tuple(path.macs), tproxy_port=path.port, mac_rule=True,
+            ))
     for rs in routing_sets:
+        if rs.id is None:
+            continue
         macs = device_set_macs.get(rs.id) or []
         if not macs:
             continue
@@ -1342,6 +1351,7 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
             settings_map.get("mode", "rules"),
             settings_map, dns_rules, balancer_groups,
             routing_sets=routing_sets, device_set_macs=device_set_macs,
+            mac_routes=await MacRouting.load(session, rules, device_set_macs, settings_map),
         )
 
         # In-process pre-flight: write to a tmp path and run xray -test
@@ -1521,7 +1531,9 @@ async def update_settings(body: SettingsUpdate, session: AsyncSession = Depends(
     # the fly so the user sees the change without going to /restart —
     # they toggle this from the Dashboard inline UI and expect
     # immediate effect. Skipped silently if xray isn't running.
-    if "xui_panel_bypass" in patches:
+    if "device_routing_mode" in patches and patches["device_routing_mode"] != _before.get("device_routing_mode", "all"):
+        await refresh_device_filters(session, mode_changed=True)
+    elif "xui_panel_bypass" in patches:
         await refresh_panel_bypass(session)
 
     lan_auth_keys = {
@@ -1590,6 +1602,7 @@ async def _build_config(session: AsyncSession, *, skip_rules: frozenset[int] = f
         active_node, all_nodes, rules, mode, settings_map, dns_rules, balancer_groups,
         routing_sets=routing_sets, device_set_macs=device_set_macs,
         active_circle_id=active_circle_id, active_circle_node_ids=active_circle_node_ids,
+        mac_routes=await MacRouting.load(session, rules, device_set_macs, settings_map),
     )
 
 
@@ -1744,18 +1757,10 @@ async def _load_settings_map(session: AsyncSession) -> dict:
     return {row.key: row.value for row in rows}
 
 
-def _collect_bypass_macs(rules: List[RoutingRule]) -> List[str]:
-    macs = []
-    for rule in rules:
-        if rule.rule_type == "mac" and rule.action == "direct":
-            macs.extend(v.strip() for v in rule.match_value.split(","))
-    return macs
-
-
 def _collect_bypass_dsts(rules: List[RoutingRule]) -> List[str]:
     cidrs = []
     for rule in rules:
-        if rule.rule_type == "dst_ip" and rule.action == "direct":
+        if rule.rule_type == "dst_ip" and rule.action == "direct" and rule.routing_set_id is None:
             cidrs.extend(v.strip() for v in rule.match_value.split(","))
     return cidrs
 
@@ -1818,6 +1823,22 @@ async def _collect_panel_bypass_dsts(session: AsyncSession, settings_map: dict) 
         select(Server.host).join(XuiServer, XuiServer.server_id == Server.id)
     )).all())
     return await _resolve_hosts_to_cidrs(hosts, "panel bypass")
+
+
+async def refresh_device_filters(session: AsyncSession, *, mode_changed: bool = False) -> None:
+    """Include/exclude policies only affect nftables. Keep active Xray sessions alive."""
+    from app.core.xray import xray_manager
+    if not xray_manager.is_running:
+        return
+    settings_map = await _load_settings_map(session)
+    if settings_map.get("mode") == "bypass" or settings_map.get("inbound_mode") == "tun":
+        return
+    if mode_changed or settings_map.get("device_routing_mode", "all") != "all":
+        try:
+            await _apply_nftables(session, settings_map)
+        except Exception as exc:
+            logger.exception("Could not apply device policies")
+            raise HTTPException(503, "Device settings saved. Reload the proxy to retry applying them.") from exc
 
 
 async def refresh_panel_bypass(session: AsyncSession) -> None:

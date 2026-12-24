@@ -16,6 +16,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/devices", tags=["devices"])
 
 
+async def _apply_device_changes(session: AsyncSession, background_tasks: BackgroundTasks,
+                                membership_changed: bool, policy_changed: bool) -> None:
+    if membership_changed:
+        from app.api.routing_sets import _auto_reload_dataplane
+        await _auto_reload_dataplane(session, background_tasks)
+    elif policy_changed:
+        from app.api.system import refresh_device_filters
+        await refresh_device_filters(session)
+
+
 @router.get("", response_model=List[DeviceRead])
 async def list_devices(
     online_only: bool = Query(False),
@@ -135,6 +145,7 @@ async def update_device(
     routing_membership_changed = (
         "routing_set_id" in patch and patch["routing_set_id"] != dev.routing_set_id
     )
+    policy_changed = final_policy != dev.routing_policy
 
     for k, v in patch.items():
         setattr(dev, k, v)
@@ -142,24 +153,21 @@ async def update_device(
     await session.commit()
     await session.refresh(dev)
 
-    # Single-device reassignment changes which set the device's traffic
-    # falls into → nftables MAC sets need to be re-rendered. routing_policy
-    # changes already trigger their own reload path (see system.py), so
-    # we only need to handle the routing_set_id case here.
-    if routing_membership_changed:
-        from app.api.routing_sets import _auto_reload_dataplane
-        await _auto_reload_dataplane(session, background_tasks)
+    await _apply_device_changes(session, background_tasks, routing_membership_changed, policy_changed)
 
     return dev
 
 
 @router.delete("/{device_id}", status_code=204, dependencies=[Depends(lan_change.guard)])
-async def delete_device(device_id: int, session: AsyncSession = Depends(get_session)):
+async def delete_device(device_id: int, background_tasks: BackgroundTasks, session: AsyncSession = Depends(get_session)):
     dev = await session.get(Device, device_id)
     if not dev:
         raise HTTPException(404, "Device not found")
+    member = dev.routing_set_id is not None
+    filtered = dev.routing_policy != "default"
     await session.delete(dev)
     await session.commit()
+    await _apply_device_changes(session, background_tasks, member, filtered)
 
 
 @router.post("/bulk-policy", status_code=204)
@@ -167,11 +175,12 @@ async def bulk_update_policy(
     body: DeviceBulkUpdate,
     background_tasks: BackgroundTasks, session: AsyncSession = Depends(get_session)
 ):
-    membership_changes = 0
+    membership_changed = policy_changed = False
     for did in body.device_ids:
         dev = await session.get(Device, did)
         if not dev:
             continue
+        policy_changed |= dev.routing_policy != body.routing_policy
         dev.routing_policy = body.routing_policy
         # Excluded devices bypass TPROXY → any set assignment is dead
         # weight. Auto-null the set_id to keep the two states
@@ -179,15 +188,11 @@ async def bulk_update_policy(
         # excluded rows). User can re-assign later if they un-exclude.
         if body.routing_policy == "exclude" and dev.routing_set_id is not None:
             dev.routing_set_id = None
-            membership_changes += 1
+            membership_changed = True
         session.add(dev)
     await session.commit()
 
-    # If any device lost its set membership, re-render nftables so the
-    # affected MACs disappear from the per-set redirect.
-    if membership_changes > 0:
-        from app.api.routing_sets import _auto_reload_dataplane
-        await _auto_reload_dataplane(session, background_tasks)
+    await _apply_device_changes(session, background_tasks, membership_changed, policy_changed)
 
 
 @router.post("/scan", response_model=DeviceScanResult)
@@ -199,8 +204,11 @@ async def scan_devices():
 
 @router.post("/reset-all-policies", status_code=204)
 async def reset_all_policies(session: AsyncSession = Depends(get_session)):
-    devices = (await session.exec(select(Device))).all()
+    devices = (await session.exec(select(Device).where(Device.routing_policy != "default"))).all()
     for dev in devices:
         dev.routing_policy = "default"
         session.add(dev)
     await session.commit()
+    if devices:
+        from app.api.system import refresh_device_filters
+        await refresh_device_filters(session)

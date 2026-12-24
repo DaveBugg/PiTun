@@ -255,8 +255,7 @@ export function Routing() {
   }, [showPresets])
 
   // When the user creates a NEW rule, inject the current sub-tab's
-  // routing_set_id. The form (RuleEditor) doesn't know about v1.4 sets
-  // and won't supply this field; we wire it here so the rule lands in
+  // routing_set_id. The editor uses it only for device hints. The rule lands in
   // whichever set is active. Edits preserve whatever set_id the rule
   // already has (RuleEditor doesn't currently let you move a rule
   // between sets — that's done via the Edit set button + drag-or-
@@ -1008,6 +1007,7 @@ export function Routing() {
             </h2>
             <RuleEditor
               initial={editRule ?? undefined}
+              routingSetId={editRule ? editRule.routing_set_id : setIdForNewRule()}
               nodeOptions={nodeOptions}
               onSave={(v) => { createRule.reset(); updateRule.reset(); handleSave(v) }}
               onCancel={() => { createRule.reset(); updateRule.reset(); setModal('none') }}
@@ -1312,7 +1312,7 @@ export function Routing() {
                     <tbody className="divide-y divide-gray-800/60 align-top">
                       <tr>
                         <td className="py-2 pr-3"><span className="font-mono bg-purple-50 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300 px-1.5 py-0.5 rounded-sm">mac</span></td>
-                        <td className="py-2 pr-3 text-gray-400">{t('Source device MAC address (applied via nftables, not xray)', 'MAC-адрес устройства-источника (применяется через nftables, не xray)')}</td>
+                        <td className="py-2 pr-3 text-gray-400">{t('Source MAC on the local network. DIRECT bypasses Xray. Other actions use transparent routing.', 'MAC устройства в локальной сети. DIRECT обходит Xray. Остальные действия работают через TPROXY.')}</td>
                         <td className="py-2 font-mono text-gray-400">aa:bb:cc:dd:ee:ff</td>
                       </tr>
                       <tr>

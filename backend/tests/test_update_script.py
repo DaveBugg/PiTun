@@ -483,3 +483,52 @@ def test_the_installer_is_not_coloured_when_piped():
     root = Path(__file__).resolve().parents[2]
     src = (root / "install.sh").read_text(encoding="utf-8")
     assert "if [[ ! -t 1 ]]; then RED=''; GREEN=''; YELLOW=''; BLUE=''; NC=''; fi" in src
+
+
+@pytest.mark.parametrize("mode", ["--check", "--agent", "--install-timer"])
+def test_memory_flag_requires_manual_apply(mode):
+    result = run_bash(f'LOG_FILE=""; main {mode} --enable-memory-cgroup')
+    assert result.returncode == 30
+    assert "requires a manual update" in result.stdout
+
+
+@pytest.mark.parametrize("enable", [False, True])
+def test_installer_receives_only_requested_memory_flag(enable):
+    args = "--enable-memory-cgroup" if enable else ""
+    result = run_bash(r'''
+        LOG_FILE=/dev/null
+        status_write() { :; }
+        running_version() { echo 1.2.3; }
+        prune_old_images() { :; }
+        prune_old_snapshots() { :; }
+        curl() {
+            while [[ "$1" != -o ]]; do shift; done
+            echo 'echo "[memory] args $*"' > "$2"
+        }
+        MEMORY_ARGS=(''' + args + ''')
+        apply_update v1.2.3
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert f"[memory] args --version v1.2.3 {args}".rstrip() in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("mode, flag", [
+    ("check", ""),
+    ("apply", ""),
+    ("apply", "--enable-memory-cgroup"),
+])
+def test_current_release_checks_memory_without_reinstall(mode, flag):
+    result = run_bash(f'''
+        LOG_FILE=""
+        INSTALL_DIR="{SCRIPT.parents[1].as_posix()}"
+        MODE={mode} MEMORY_ARGS=({flag})
+        WANT_VERSION=v1.2.3 NET_PATH=direct
+        resolve_network_path() {{ :; }}
+        running_version() {{ echo 1.2.3; }}
+        status_write() {{ :; }}
+        python3() {{ shift 2; echo "checked $*"; }}
+        apply_update() {{ exit 1; }}
+        run_update
+    ''')
+    assert result.returncode == 0, result.stderr
+    assert f"checked {flag}".rstrip() in [line.rstrip() for line in result.stdout.splitlines()]

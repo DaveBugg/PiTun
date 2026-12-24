@@ -17,11 +17,15 @@
  * id shows the node's name, the empty fallback shows the placeholder.
  */
 import { describe, it, expect, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 
+const listDevices = vi.hoisted(() => vi.fn())
 vi.mock('@/api/client', () => ({
+  http: { get: vi.fn().mockResolvedValue({ data: { geosite: [], geoip: [] } }) },
+  devicesApi: { list: listDevices },
   balancersApi: { list: vi.fn().mockResolvedValue([]) },
 }))
 
@@ -31,6 +35,53 @@ function wrap(ui: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
 }
+
+describe('<RuleEditor> MAC matches', () => {
+  it('combines searched devices with manual entries and saves unique normalized addresses', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn()
+    listDevices.mockResolvedValueOnce([
+      { mac: '02:00:00:00:00:aa', name: 'Laptop', ip: '192.0.2.10', is_online: true, routing_set_id: 7 },
+      { mac: '02-00-00-00-00-BB', hostname: 'Console', is_online: false },
+    ])
+    render(wrap(<RuleEditor initial={{ name: 'Games', rule_type: 'mac', action: 'direct' }}
+      routingSetId={7} onSave={save} onCancel={vi.fn()} />))
+    const field = screen.getByRole('textbox', { name: 'Match Value' })
+    await user.type(field, '02-00-00-00-00-CC,02:00:00:00:00:cc')
+    const picker = await screen.findByRole('combobox', { name: 'Add a known device' })
+    await user.click(picker)
+    await user.type(screen.getByRole('searchbox'), '192.0.2.10')
+    expect(screen.queryByRole('option', { name: /Console/ })).toBeNull()
+    await user.click(screen.getByRole('option', { name: /Laptop/ }))
+    await user.click(picker)
+    expect(screen.getByRole('option', { name: /Laptop/ })).toBeDisabled()
+    await user.click(screen.getByRole('option', { name: /Console.*Outside this set/ }))
+    await user.click(screen.getByRole('button', { name: 'Save Rule' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      rule_type: 'mac', action: 'direct', match_value: '02:00:00:00:00:cc,02:00:00:00:00:aa,02:00:00:00:00:bb',
+    }))
+  })
+
+  it('recognizes existing MACs when editing and removes only the requested device', async () => {
+    const user = userEvent.setup()
+    listDevices.mockResolvedValueOnce([{ mac: '02:00:00:00:00:aa', name: 'Laptop', is_online: true }])
+    render(wrap(<RuleEditor initial={{ rule_type: 'mac', match_value: '02-00-00-00-00-AA,02:00:00:00:00:bb' }}
+      onSave={vi.fn()} onCancel={vi.fn()} />))
+    await user.click(await screen.findByRole('button', { name: /Remove Laptop/ }))
+    expect(screen.getByRole('textbox', { name: 'Match Value' })).toHaveValue('02:00:00:00:00:bb')
+  })
+
+  it('keeps manual entry available when the device list fails', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn()
+    listDevices.mockRejectedValueOnce(new Error('offline'))
+    render(wrap(<RuleEditor initial={{ name: 'New', rule_type: 'mac' }} onSave={save} onCancel={vi.fn()} />))
+    expect(await screen.findByText(/Could not load devices/)).toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Match Value' }), '02-00-00-00-00-AA')
+    await user.click(screen.getByRole('button', { name: 'Save Rule' }))
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ match_value: '02:00:00:00:00:aa' }))
+  })
+})
 
 describe('<RuleEditor> action parsing', () => {
   const nodeOptions = [

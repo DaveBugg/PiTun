@@ -30,6 +30,7 @@
 #   pitun-update.sh --version vX.Y.Z  pin a specific tag
 #   pitun-update.sh --prerelease    consider pre-releases too
 #   pitun-update.sh --no-proxy      always go direct
+#   pitun-update.sh --enable-memory-cgroup  prepare Pi memory accounting for next boot
 #   pitun-update.sh --install-timer install the daily systemd timer
 #   pitun-update.sh --remove-timer  remove it again
 #
@@ -56,6 +57,7 @@ CURL_TIMEOUT="${PITUN_CURL_TIMEOUT:-25}"
 
 MODE="apply"          # apply | check
 FORCE=0
+MEMORY_ARGS=()
 WANT_VERSION=""
 ALLOW_PRERELEASE=0
 USE_PROXY=1
@@ -385,9 +387,10 @@ apply_update() {
     # a child of it: the agent runs from systemd on the host, not from
     # the container.
     set -o pipefail
-    PITUN_NON_INTERACTIVE=1 bash "$tmp/install.sh" --version "$tag" 2>&1 \
+    PITUN_NON_INTERACTIVE=1 bash "$tmp/install.sh" --version "$tag" "${MEMORY_ARGS[@]}" 2>&1 \
         | while IFS= read -r line; do
             echo "$line" >>"$LOG_FILE" 2>/dev/null
+            [[ "$line" == "[memory] "* ]] && printf '%s\n' "$line"
             local mapped pct step_id
             mapped="$(step_to_pct "$line")"
             if [[ -n "$mapped" ]]; then
@@ -581,7 +584,20 @@ run_update() {
     STATE_TO="$latest"
     log "Installed: ${current:-unknown} · latest: ${latest} · path: ${NET_PATH}"
 
+    local up_to_date=0
     if [[ "$FORCE" != "1" && -n "$current" ]] && ! version_gt "$latest" "$current"; then
+        up_to_date=1
+    fi
+    # Actual upgrades run the helper from the new release via install.sh.
+    if [[ "$MODE" == check || "$up_to_date" == 1 ]]; then
+        if [[ -f "$INSTALL_DIR/scripts/memory_cgroup.py" ]]; then
+            python3 -I "$INSTALL_DIR/scripts/memory_cgroup.py" "${MEMORY_ARGS[@]}" \
+                || log "Could not check host memory accounting."
+        elif (( ${#MEMORY_ARGS[@]} )); then
+            log "Memory accounting helper missing. Boot settings unchanged."
+        fi
+    fi
+    if [[ "$up_to_date" == 1 ]]; then
         log "Already up to date."
         status_write idle 100 up-to-date "Already on ${current}" true
         return 0
@@ -608,6 +624,7 @@ main() {
         case "$1" in
             --check)          MODE="check"; shift ;;
             --force)          FORCE=1; shift ;;
+            --enable-memory-cgroup) MEMORY_ARGS=(--enable-memory-cgroup); shift ;;
             --version)        WANT_VERSION="$2"; shift 2 ;;
             --prerelease)     ALLOW_PRERELEASE=1; shift ;;
             --no-proxy)       USE_PROXY=0; shift ;;
@@ -622,6 +639,9 @@ main() {
         esac
     done
 
+    if (( ${#MEMORY_ARGS[@]} )) && [[ "$MODE" == check || -n "$do_timer$do_agent" ]]; then
+        die "--enable-memory-cgroup requires a manual update without --check" 30
+    fi
     [[ "$do_timer" == "install" ]] && { install_timer; exit 0; }
     [[ "$do_timer" == "remove"  ]] && { remove_timer;  exit 0; }
     [[ "$do_agent" == "install" ]] && { install_agent; exit 0; }

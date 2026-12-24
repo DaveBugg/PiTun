@@ -32,6 +32,30 @@ def _comparison_lines() -> str:
     return "\n".join(wanted)
 
 
+@pytest.mark.parametrize("flag, dry, skip, healthy, expected", [
+    ("", 0, 0, 1, "checked"),
+    ("--enable-memory-cgroup", 0, 0, 1, "checked --enable-memory-cgroup"),
+    ("--enable-memory-cgroup", 1, 0, 1, ""),
+    ("--enable-memory-cgroup", 0, 0, 0, ""),
+    ("", 0, 1, 1, ""),
+])
+def test_memory_helper_gate(flag, dry, skip, healthy, expected):
+    assert BASH is not None
+    source = INSTALL_SH.read_text(encoding="utf-8")
+    start = source.index('if [[ "$STACK_OK" == 1 && "$DRY_RUN"')
+    block = source[start:source.index("\nfi\n", start) + 4]
+    script = f'''
+        set -eu
+        INSTALL_DIR="{INSTALL_SH.parent.as_posix()}"
+        MEMORY_ARGS=({flag})
+        DRY_RUN={dry} SKIP_HOST_PREP={skip} STACK_OK={healthy}
+        python3() {{ shift 2; echo "checked $*"; }}
+        {block}
+    '''
+    result = subprocess.run([BASH, "-c", script], text=True, capture_output=True, check=True)
+    assert result.stdout.strip() == expected
+
+
 def is_downgrade(running: str, target: str) -> bool:
     """Run the installer's own comparison for one pair of versions."""
     body = f"""
