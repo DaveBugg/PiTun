@@ -21,6 +21,7 @@ from app.assistant.redact import Redactor, mask_fields, scrub_credentials
 from app.assistant.storage import ProtectedStateError, active_mcp_conversations, new_plan, seal, unpack
 from app.assistant.tools import MEMORY_SPECS, TOOL_SPECS, ToolContext, run_tool
 from app.assistant.web import WEB_SPECS
+from app.core.log_buffer import single_line
 from app.database import get_async_engine
 from app.models import AssistantConversation, AssistantMessage, AssistantPlan
 
@@ -377,7 +378,7 @@ async def _run(conversation_id: int, username: str, user_text: Optional[str],
         try:
             provider = make_provider(s)
         except ProviderError as exc:
-            yield {"type": "error", "message": str(exc)}
+            yield {"type": "error", "message": exc.public_message}
             return
 
         rows = (await session.exec(
@@ -487,7 +488,7 @@ async def _run(conversation_id: int, username: str, user_text: Optional[str],
                 try:
                     turn = await provider.chat(system, history, tools)
                 except ProviderError as exc:
-                    yield {"type": "error", "message": str(exc)}
+                    yield {"type": "error", "message": exc.public_message}
                     break
                 await asettings.add_usage(session, turn.input_tokens, turn.output_tokens, turn.cost)
                 yield {"type": "usage", "input": turn.input_tokens, "output": turn.output_tokens,
@@ -633,7 +634,7 @@ async def execute_plan(plan_id: int, username: str, approve: bool) -> Optional[d
         before = [await ex.snapshot_before(st) for st in steps]
         ok, results = await ex.run_plan(steps)
     except Exception as exc:  # noqa: BLE001 — never leave a plan stuck in "running"
-        logger.exception("Assistant plan %d crashed", plan_id)
+        logger.exception("Assistant plan %d crashed", plan.id)
         before, ok = [None] * len(steps), False
         results = [{"status": 0, "ok": False, "body": {"detail": f"{type(exc).__name__}: {str(exc)[:300]}"}}]
     undo, skipped = undo_steps(steps, before, results)
@@ -646,7 +647,8 @@ async def execute_plan(plan_id: int, username: str, approve: bool) -> Optional[d
         session.add(plan)
         await session.commit()
         await session.refresh(plan)
-        logger.info("Assistant plan %d %s by %s (%d step(s))", plan_id, plan.status, username, len(results))
+        logger.info("Assistant plan %d %s by %r (%d step(s))", plan.id, plan.status,
+                    single_line(username), len(results))
         return plan_view(plan)
 
 
@@ -676,7 +678,7 @@ async def undo_plan(plan_id: int, username: str) -> Optional[dict]:
     try:
         ok, results = await Executor(username).run_plan(steps)
     except Exception as exc:  # noqa: BLE001
-        logger.exception("Assistant plan %d undo crashed", plan_id)
+        logger.exception("Assistant plan %d undo crashed", plan.id)
         ok, results = False, [{"status": 0, "ok": False, "body": {"detail": f"{type(exc).__name__}: {str(exc)[:300]}"}}]
 
     async with AsyncSession(get_async_engine(), expire_on_commit=False) as session:
@@ -696,7 +698,8 @@ async def undo_plan(plan_id: int, username: str) -> Optional[dict]:
                                      content=json.dumps({"role": "user", "content": note, "note": True})))
         await session.commit()
         await session.refresh(plan)
-        logger.info("Assistant plan %d undo %s by %s", plan_id, "ok" if ok else "failed", username)
+        logger.info("Assistant plan %d undo %s by %r", plan.id, "ok" if ok else "failed",
+                    single_line(username))
         view = plan_view(plan)
         view["undo_ok"] = ok
         view["undo_error"] = None if ok else (results[-1].get("body") if results else None)

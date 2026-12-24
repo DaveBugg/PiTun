@@ -79,7 +79,7 @@ def _parse_vmess(uri: str) -> Optional[Dict[str, Any]]:
     try:
         obj = json.loads(_b64_decode(b64))
     except Exception as exc:
-        logger.debug("vmess decode failed: %s", exc)
+        logger.debug("vmess decode failed: %s", type(exc).__name__)
         return None
 
     net = obj.get("net", "tcp")
@@ -389,7 +389,8 @@ def parse_uri(uri: str) -> Optional[Dict[str, Any]]:
             try:
                 return _normalize_transport(parser(uri))
             except Exception as exc:
-                logger.debug("Failed to parse %s: %s", uri[:60], exc)
+                # Both the URI and parser error can contain credentials.
+                logger.debug("Failed to parse %s link: %s", prefix[:-3], type(exc).__name__)
                 return None
     return None
 
@@ -448,7 +449,7 @@ def _parse_clash_yaml(text: str) -> List[Dict[str, Any]]:
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        logger.warning("Clash YAML parse error: %s", exc)
+        logger.warning("Clash YAML parse error: %s", type(exc).__name__)
         return []
 
     if not isinstance(doc, dict):

@@ -94,8 +94,32 @@ def site_route(domain: str) -> str | None:
     data = resp.stdout
     if len(data) < 8 or data[0] or int.from_bytes(data[1:5], "big") != len(data) - 5:
         return None
-    match = re.fullmatch(rb"(?:\x5a.[\w.-]+)*\x62(.)((?:[\w.-]){1,100})", data[5:], re.S)
-    return match[2].decode() if match and match[1][0] == len(match[2]) else None
+    # Walk the length-delimited group tags (11) and final outbound (12)
+    # once. Both field keys are also legal characters inside tag names.
+    pos = 5
+    while pos < len(data):
+        key = data[pos]
+        pos += 1
+        if key not in (0x5A, 0x62):
+            return None
+        size = 0
+        for shift in range(0, 35, 7):
+            if pos == len(data):
+                return None
+            byte = data[pos]
+            pos += 1
+            size |= (byte & 127) << shift
+            if byte < 128:
+                break
+        else:
+            return None
+        end = pos + size
+        if end > len(data) or not re.fullmatch(rb"[\w.-]+", data[pos:end]):
+            return None
+        if key == 0x62:
+            return data[pos:end].decode("ascii") if size <= 100 and end == len(data) else None
+        pos = end
+    return None
 
 
 def trace(domain: str) -> dict:

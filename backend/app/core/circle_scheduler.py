@@ -73,7 +73,7 @@ class CircleScheduler:
                 session.add(circle)
                 await session.commit()
         except Exception as exc:  # noqa: BLE001 — bookkeeping only
-            logger.debug("NodeCircle %d: could not store the check outcome: %s", circle_id, exc)
+            logger.debug("NodeCircle %d: could not store the check outcome: %s", circle_id, type(exc).__name__)
 
     def _get_rotate_lock(self, circle_id: int) -> asyncio.Lock:
         lock = self._rotate_locks.get(circle_id)
@@ -750,7 +750,7 @@ class CircleScheduler:
                 best_mbps, selected = max(slow, key=lambda x: x[0])
                 reason = f"the fastest measured was '{selected['name']}' at {best_mbps:.1f} Mbit/s"
             logger.warning(
-                "NodeCircle '%s' (id=%d): no candidate reached %.0f Mbit/s; %s",
+                "NodeCircle %r (id=%d): no candidate reached %.0f Mbit/s; %r",
                 circle_name, circle_id, min_speed_mbps, reason,
             )
             await _safe_event(
@@ -768,8 +768,8 @@ class CircleScheduler:
             # keep rotating rather than freeze the circle.
             selected = tcp_only
             logger.warning(
-                "NodeCircle '%s' (id=%d): no candidate passed the HTTP check; "
-                "falling back to '%s' on its TCP result",
+                "NodeCircle %r (id=%d): no candidate passed the HTTP check; "
+                "falling back to %r on its TCP result",
                 circle_name, circle_id, tcp_only["name"],
             )
             await _safe_event(

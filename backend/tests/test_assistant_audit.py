@@ -71,6 +71,49 @@ def test_redactor_hides_secret_shapes_and_echoed_values():
         "see https://en.wikipedia.org/wiki/Example_dot_com and 192.168.50.10 at 12:30:45"
 
 
+@pytest.mark.parametrize("userinfo", ["name:one:two", ":value", "name:" + ":" * 8000],
+                         ids=["multiple", "empty-user", "long"])
+def test_redactor_handles_colons_in_credentials(userinfo):
+    from app.assistant.redact import Redactor
+    redactor = Redactor()
+    url = f"https://{userinfo}@node.example.test/path"
+    hidden = redactor.hide(url)
+    assert hidden == "‹s1›"
+    assert redactor.reveal(hidden) == url
+
+
+def test_pasted_credentials_keep_separators_and_bare_host_port():
+    from app.assistant.server_paste import parse
+    labeled = parse("Адрес = node.example.test\nПароль : a:b = c")
+    assert labeled and labeled["password"] == "a:b = c"
+    bare = parse("node.example.test:2200\na:b=c")
+    assert bare and bare["port"] == 2200 and bare["password"] == "a:b=c"
+    assert parse("host: node.example.test\npass: abc\nport: " + "9" * 8000) is None
+
+
+def test_provider_errors_do_not_echo_response_or_exception_text():
+    import httpx
+    from app.assistant.providers import _http_error, ProviderError
+
+    request = httpx.Request("GET", "https://model.example.test")
+    response = httpx.Response(429, json={"error": {"message": "private text"}})
+    error = _http_error(httpx.HTTPStatusError("private text", request=request, response=response))
+    assert str(error) == error.public_message == "HTTP 429: rate limited, try again shortly"
+    assert "private text" not in str(_http_error(RuntimeError("private text")))
+    assert str(ProviderError("model")) == "pick a model first"
+
+
+def test_chat_stream_hides_provider_setup_details(client, admin_user, auth_headers):
+    from app.assistant.providers import ProviderError
+    _enable(client, auth_headers)
+    cid = client.post("/api/assistant/conversations", headers=auth_headers).json()["id"]
+    with mock.patch("app.assistant.agent.make_provider", side_effect=ProviderError("private text")):
+        events = _events(client.post(f"/api/assistant/conversations/{cid}/messages",
+                                     headers=auth_headers, json={"text": "hello"}))
+    assert any(e.get("type") == "error" for e in events)
+    assert "private text" not in json.dumps(events)
+
+
 def test_redactor_hides_sensitive_url_query_params():
     from app.assistant.redact import Redactor
     r = Redactor()

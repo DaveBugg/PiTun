@@ -1,7 +1,6 @@
 """Opt-in DoH for the host's public IPv4 resolvers, independent of Docker/Xray."""
 from pathlib import Path
 import socket
-import ssl
 import threading
 import time
 
@@ -139,7 +138,7 @@ def apply(enabled: bool) -> dict:
         if not ips:
             raise ValueError("No supported resolver")
         query = _build_dns_a_query("example.com", b"\x17\x53")
-        ctx = ssl.create_default_context()
+        ctx = worker.tls_context()
         for ip in ips:
             if not _parse_dns_a_records(worker.exchange(ip, query, ctx), query[:2]):
                 raise RuntimeError("Resolver did not answer over HTTPS")

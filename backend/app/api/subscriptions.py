@@ -580,7 +580,7 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
             sub.last_updated = datetime.now(tz=timezone.utc)
             session.add(sub)
             await session.commit()
-            logger.warning("Subscription %d: panel returned dummy nodes: %s", sub_id, dummy_names)
+            logger.warning("Subscription %d: panel returned %d dummy nodes", sub_id, len(dummy_names))
             return
 
         if pattern:

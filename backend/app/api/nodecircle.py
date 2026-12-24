@@ -224,11 +224,11 @@ async def rotate_now(circle_id: int, session: AsyncSession = Depends(get_session
     """Manually trigger rotation to the next node."""
     from app.core.circle_scheduler import circle_scheduler
     circle = await session.get(NodeCircle, circle_id)
-    if not circle:
+    if not circle or circle.id is None:
         raise HTTPException(404, "NodeCircle not found")
     if not circle.enabled:
         raise HTTPException(400, "Cannot rotate a disabled circle")
-    await circle_scheduler.rotate_circle(circle_id)
+    await circle_scheduler.rotate_circle(circle.id)
     circle = await session.get(NodeCircle, circle_id)
     await session.refresh(circle)
     return NodeCircleRead.model_validate(circle)

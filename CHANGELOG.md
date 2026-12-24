@@ -4,6 +4,19 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.6 — Unreleased
+
+- Keep each backend log event on one line in the console, diagnostics and
+  operator error log, including messages from child loggers and tracebacks.
+- Mask credentials in URLs with multiple colons, preserve separators in pasted
+  passwords and show local error hints instead of raw model provider responses.
+- Validate the lengths in DNS route diagnostics and require TLS 1.2 or newer
+  for new installations of the host DoH helper and its preflight check.
+- Keep imported links and parser input out of logs. Use private temporary files
+  for Naive configurations and clean up failed writes.
+- Update backend and frontend dependencies, including Uvicorn, and CI actions.
+  Repeating an artifact upload preserves manually edited release descriptions.
+
 ## v1.9.5 — 2026-12-24
 
 PiTun now routes a LAN device through a specific node by MAC address even when its IP changes. You can pick devices from a searchable list. This release also fixes a cause of UDP interruptions during Xray restarts.
