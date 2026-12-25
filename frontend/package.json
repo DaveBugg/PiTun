@@ -44,7 +44,7 @@
     "@vitest/coverage-v8": "^4.1.12",
     "jsdom": "^29.0.2",
     "postcss": "^8.5.14",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.4.5",
     "vite": "^8.3.7",
     "vitest": "^4.1.12"
