@@ -624,6 +624,17 @@ class ConnectionSwitch(SQLModel, table=True):
     next_id: int
     reason: str
     errors: int
+    cause: Optional[str] = None
+    failed_checks: Optional[int] = None
+
+
+class ConnectionCheckFailure(SQLModel, table=True):
+    """Active route checks, independent of passive TCP counters."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    ts: int = Field(index=True)
+    node_id: int
+    cause: str
+    failures: int
 
 
 class SystemMetric(SQLModel, table=True):

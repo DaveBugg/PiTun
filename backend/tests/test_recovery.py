@@ -103,6 +103,7 @@ def test_busy_or_missing_backup(client, active, auth_headers, monkeypatch):
 @pytest.mark.asyncio
 async def test_boot_failure_is_contained(monkeypatch):
     from app import main
+    monkeypatch.setattr("app.core.healthcheck.health_checker.start", lambda: None)
     from types import SimpleNamespace
     app = SimpleNamespace(state=SimpleNamespace(network_booting=True))
     monkeypatch.setattr(main, "_boot_network", AsyncMock(side_effect=RuntimeError("test")))

@@ -4,7 +4,26 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
-## v1.9.6 — Unreleased
+## v1.9.6 — 2026-12-25
+
+PiTun detects lost connectivity sooner in Top by speed circles. The dashboard
+now shows why a node changed, and the Latest first view shows which route a
+device used most recently.
+
+### Failover and monitoring
+
+- Check the active tunnel in speed-ranked circles every six seconds and retry
+  every four seconds on failure. Keep the three-check threshold and verify
+  the backup before switching. Recovery time depends on standby availability.
+- Start health checks after network initialization to avoid counting the
+  startup traffic block as a node failure.
+- Show the last observed route and device in the Latest first destination view.
+  Expanded rows retain the full distribution for the selected period.
+- Distinguish scheduled, manual and failover switches in connection history.
+  Show failed active checks separately from TCP errors and include the cause
+  and failed check count for newly recorded failovers.
+
+### Security and maintenance
 
 - Keep each backend log event on one line in the console, diagnostics and
   operator error log, including messages from child loggers and tracebacks.
@@ -16,6 +35,11 @@ committed summary.
   for Naive configurations and clean up failed writes.
 - Update backend and frontend dependencies, including Uvicorn, and CI actions.
   Repeating an artifact upload preserves manually edited release descriptions.
+
+### Upgrading
+
+Migration `044` runs automatically and preserves the existing switch history.
+Earlier records have no check counts. No manual configuration changes are required.
 
 ## v1.9.5 — 2026-12-24
 

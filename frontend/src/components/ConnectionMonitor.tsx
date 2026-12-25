@@ -5,7 +5,7 @@ import { clsx } from 'clsx'
 
 import { endpointsApi, systemApi } from '@/api/client'
 import { useT } from '@/hooks/useT'
-import type { ConnectionLive, ConnectionMarker, ConnectionPeriod, ConnectionSeries, ConnectionStream, ProxyEndpoint } from '@/types'
+import type { CheckCause, ConnectionLive, ConnectionMarker, ConnectionPeriod, ConnectionSeries, ConnectionStream, ProxyEndpoint } from '@/types'
 
 // One timer for the page, even with hundreds of subscription nodes.
 const LiveContext = createContext<ConnectionLive | 'loading' | 'unavailable' | null>(null)
@@ -82,6 +82,14 @@ function clock(ts: number, date = false) {
     d.toLocaleTimeString(undefined, { hour12: false })
 }
 
+function checkLabel(t: ReturnType<typeof useT>, cause: CheckCause) {
+  return {
+    internet: t('Internet check', 'Проверка интернета'),
+    node: t('Node reachability', 'Доступность ноды'),
+    burst: t('Web checks after TCP errors', 'Веб-проверки после ошибок TCP'),
+  }[cause]
+}
+
 function markerText(t: ReturnType<typeof useT>, marker: ConnectionMarker) {
   const reasons = {
     manual: t('Manual switch', 'Ручная смена'),
@@ -89,8 +97,14 @@ function markerText(t: ReturnType<typeof useT>, marker: ConnectionMarker) {
     rotation: t('Rotate now', 'Ротация вручную'),
     failover: t('Failover', 'При сбое'),
   }
-  return [clock(marker.ts, true), reasons[marker.reason], '#' + marker.previous_id + ' → #' + marker.next_id,
-    t('Errors ', 'Ошибок ') + marker.errors].join(' · ')
+  const parts = [clock(marker.ts, true), reasons[marker.reason], '#' + marker.previous_id + ' → #' + marker.next_id,
+    t('TCP errors ', 'Ошибок TCP ') + marker.errors]
+  if (marker.cause) parts.push(checkLabel(t, marker.cause))
+  if (marker.failed_checks != null) {
+    parts.push(t('Failed checks before switch ', 'Неудачных проверок перед сменой ') + marker.failed_checks +
+      (marker.cause === 'burst' ? t(' of 4', ' из 4') : ''))
+  }
+  return parts.join(' · ')
 }
 
 export function ConnectionMonitor(target: MonitorTarget) {
@@ -206,9 +220,10 @@ function Timeline({ series, showSwitches }: { series: ConnectionSeries; showSwit
   const t = useT()
   const { points, start, step, until } = series
   const switches = showSwitches ? series.switches : []
+  const checks = showSwitches ? series.checks ?? [] : []
   const [cursor, setCursor] = useState<number | null>(null)
   const total = points.reduce((r, p) => ({ errors: r.errors + p.errors, attempts: r.attempts + p.attempts }), { errors: 0, attempts: 0 })
-  if (!total.attempts && !total.errors && !switches.length)
+  if (!total.attempts && !total.errors && !switches.length && !checks.length)
     return <p className="text-gray-400">{t('No observations during this period', 'За этот период данных нет')}</p>
   const peak = Math.max(1, ...points.map(p => p.errors))
   const width = 1000 / points.length
@@ -217,16 +232,38 @@ function Timeline({ series, showSwitches }: { series: ConnectionSeries; showSwit
   const stamp = start + step * index
   const selected = points[index]
   const events = switches.filter(m => bin(m.ts) === index)
+  const failed = checks.filter(c => bin(c.ts) === index)
+  const checkBins = new Set(checks.map(c => bin(c.ts)))
+  const switchKinds = {
+    scheduled: { color: 'bg-brand-500', label: t('Scheduled', 'По расписанию') },
+    failover: { color: 'bg-red-500', label: t('Failover', 'При сбое') },
+    manual: { color: 'bg-violet-400', label: t('Manual', 'Вручную') },
+  }
+  // Keep different reasons visible even in the same hourly bin.
+  const marks = Object.entries(switchKinds).flatMap(([kind, style]) => {
+    const bins = new Set(switches.filter(m => (m.reason === 'rotation' ? 'manual' : m.reason) === kind)
+      .map(m => bin(m.ts)))
+    return [...bins].map(i => ({ ...style, kind, i }))
+  })
+  const details = [
+    ...events.map(m => markerText(t, m)),
+    ...failed.map(c => '#' + c.node_id + ' · ' + checkLabel(t, c.cause) +
+      t(' · Failures in interval ', ' · Сбоев за интервал ') + c.failures),
+  ]
   const counts = (p: typeof selected) => t('Errors ', 'Ошибок ') + p.errors + t(' · Attempts ', ' · Попыток ') + p.attempts
   const readout = clock(stamp, step >= 300) + ' – ' + clock(Math.min(until, stamp + step - 1)) + ' · ' + counts(selected)
   return (
     <div className="space-y-2 text-gray-400">
       <div className="flex flex-wrap justify-between gap-x-3">
         <span>{counts(total)}</span>
+        {checks.length > 0 && <span className="text-yellow-800 dark:text-yellow-400">
+          {t('Failed checks', 'Неудачные проверки')} · {checks.reduce((n, c) => n + c.failures, 0)}
+        </span>}
         {showSwitches && <span className={tones.action}>{t('Switches', 'Переключения')} · {switches.length}{switches.length >= 500 ? '+' : ''}</span>}
       </div>
       <div role="slider" aria-label={t('TCP error history', 'История ошибок TCP')} tabIndex={0}
-        aria-valuemin={0} aria-valuemax={points.length - 1} aria-valuenow={index} aria-valuetext={readout}
+        aria-valuemin={0} aria-valuemax={points.length - 1} aria-valuenow={index}
+        aria-valuetext={[readout, ...details].join(' · ')}
         className="relative cursor-crosshair touch-pan-y rounded-md bg-gray-800/40 focus-visible:outline-brand-500"
         onKeyDown={e => {
           const next = { ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, ArrowDown: index - 1,
@@ -241,27 +278,38 @@ function Timeline({ series, showSwitches }: { series: ConnectionSeries; showSwit
           {points.map((p, i) => {
             const h = p.errors ? Math.max(6, p.errors / peak * 90) : p.attempts ? 3 : 0
             return h ? <rect key={i} x={i * width + 0.5} width={width - 1} y={100 - h} height={h}
-              className={p.errors ? 'fill-amber-500' : 'fill-emerald-500/60'} /> : null
+              className={p.errors ? 'fill-orange-500' : 'fill-emerald-500/60'} /> : null
           })}
-          {switches.map((m, i) => <rect key={i} x={(bin(m.ts) + 0.5) * width - 1} width={2} height={100}
-            className="fill-brand-500" />)}
         </svg>
-        {switches.map((m, i) => (
-          <span aria-hidden="true" key={i} style={{ left: (bin(m.ts) + 0.5) * 100 / points.length + '%' }}
-            className="absolute top-0 h-2 w-2 -translate-x-1/2 rounded-full bg-brand-500" />
+        {marks.map(({ kind, color, i }) => (
+          <span aria-hidden="true" key={kind + i} style={{ left: (i + 0.5) * 100 / points.length + '%' }}
+            className={clsx('absolute bottom-1 w-0.5 -translate-x-1/2', color,
+              kind === 'scheduled' ? 'top-1' : kind === 'failover' ? 'top-3' : 'top-5')}>
+            <span className={clsx('absolute left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2',
+              kind === 'failover' ? 'rounded-sm' : 'rounded-full', color)} />
+          </span>
+        ))}
+        {[...checkBins].map(i => (
+          <span aria-hidden="true" key={i} style={{ left: (i + 0.5) * 100 / points.length + '%' }}
+            className="absolute top-7 h-2 w-2 -translate-x-1/2 rotate-45 bg-yellow-400 ring-1 ring-gray-900" />
         ))}
       </div>
       <div className="flex justify-between gap-2 text-[10px]">
         <span>{clock(start, step >= 300)}</span><span>{clock(until, step >= 300)}</span>
       </div>
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
-        <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-amber-500" />{t('Errors', 'Ошибки')}</span>
-        <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-500" />{t('Traffic without errors', 'Трафик без ошибок')}</span>
-        {switches.length > 0 && <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-brand-500" />{t('Node switch', 'Смена ноды')}</span>}
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-orange-500" />{t('TCP errors', 'Ошибки TCP')}</span>
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-sm bg-emerald-500" />{t('Traffic without TCP errors', 'Трафик без ошибок TCP')}</span>
+        {checks.length > 0 && <span><span className="mr-1 inline-block h-2 w-2 rotate-45 bg-yellow-400" />
+          {t('Failed check', 'Сбой проверки')}</span>}
+        {Object.entries(switchKinds).map(([kind, { color, label }]) => marks.some(m => m.kind === kind) &&
+          <span key={kind}><span className={clsx('mr-1 inline-block h-2 w-2', color,
+            kind === 'failover' ? 'rounded-sm' : 'rounded-full')} />{label}</span>)}
       </p>
       <p className="text-gray-300">{readout}</p>
-      {events.length > 0 && <div className={clsx('max-h-20 overflow-y-auto', tones.action)}>
-        {events.map((m, i) => <p key={i}>{markerText(t, m)}</p>)}
+      {details.length > 0 && <div className="max-h-28 overflow-y-auto">
+        {details.map((line, i) => <p key={i} className={i >= events.length ? 'text-yellow-800 dark:text-yellow-400' :
+          events[i].reason === 'failover' ? 'text-red-700 dark:text-red-400' : tones.action}>{line}</p>)}
       </div>}
       {switches.length > 0 && <details>
         <summary className={clsx('cursor-pointer', tones.action)}>{t('Switch log', 'Журнал переключений')}</summary>
@@ -279,10 +327,10 @@ function Timeline({ series, showSwitches }: { series: ConnectionSeries; showSwit
     const x = (e.clientX - rect.left) / rect.width * points.length
     let nearest = Math.min(points.length - 1, Math.max(0, Math.floor(x)))
     let distance = 5 * points.length / rect.width
-    for (const m of switches) {
-      const d = Math.abs(bin(m.ts) + 0.5 - x)
+    for (const i of [...checkBins, ...marks.map(m => m.i)]) {
+      const d = Math.abs(i + 0.5 - x)
       if (d < distance) {
-        nearest = bin(m.ts)
+        nearest = i
         distance = d
       }
     }

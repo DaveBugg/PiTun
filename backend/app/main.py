@@ -210,6 +210,11 @@ async def _start_network(app: FastAPI) -> None:
     finally:
         app.state.network_booting = False
 
+    # Startup protection can block even a healthy node until Xray is ready.
+    # Allow recovery checks after a failed boot as well.
+    from app.core.healthcheck import health_checker
+    health_checker.start()
+
     # Its first tick may bring up a missing router. Do not retry while boot
     # is still waiting for the radio, but keep retries after a failed boot.
     try:
@@ -250,7 +255,6 @@ async def lifespan(app: FastAPI):
     from app.core.chain_drift import chain_drift_scheduler
     from app.core.domain_stats import domain_stats_scheduler
 
-    health_checker.start()
     subscription_scheduler.start()
     circle_scheduler.start()
     dns_switch.start()

@@ -1066,7 +1066,7 @@ function ActiveNodeSection({ nodes, status, activeNode, showNodePicker, setShowN
                     {t('Current node', 'Текущая нода')} <span className="text-brand-700 dark:text-brand-300 font-medium">{activeNode.name} #{activeNode.id}</span>
                     {c.last_rotated && (
                       <span className="ml-2 text-gray-500">
-                        · {t('rotated at', 'смена в')} {new Date(c.last_rotated.endsWith?.('Z') ? c.last_rotated : c.last_rotated + 'Z').toLocaleTimeString()}
+                        · {t('last rotation at', 'последняя смена в')} {new Date(c.last_rotated.endsWith?.('Z') ? c.last_rotated : c.last_rotated + 'Z').toLocaleTimeString()}
                       </span>
                     )}
                     <ConnectionMonitor dashboard nodeId={activeNode.id} />

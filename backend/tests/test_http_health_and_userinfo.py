@@ -58,7 +58,8 @@ async def test_a_node_with_an_open_port_but_no_traffic_triggers_failover(client,
     hc = HealthChecker()
     failovers = []
 
-    async def fake_failover(self, node_id):
+    async def fake_failover(self, node_id, *, cause, failed_checks):
+        assert (cause, failed_checks) == ("internet", 1)
         failovers.append(node_id)
 
     with (

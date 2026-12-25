@@ -13,7 +13,7 @@ from app.config import settings
 from app.database import get_async_engine
 from app.core import connection_history as history, xray, xray_api
 from app.core.xray_failures import XrayFailureWindow
-from app.models import ConnectionBucket, ConnectionSwitch
+from app.models import ConnectionBucket, ConnectionCheckFailure, ConnectionSwitch
 
 
 @pytest.fixture
@@ -153,6 +153,38 @@ async def test_avoid_phantom_marks_and_remember_failures_before_checks(counters,
     assert state.live(123)["phase"] is None
 
 
+@pytest.mark.asyncio
+async def test_failed_checks_are_separate_durable_and_scoped(counters, session):
+    from datetime import datetime
+    state, clock = counters
+    state.failed_check(4, "internet")
+    state.failed_check(4, "internet")
+    state.failed_check(9, "burst", 3)
+    state.phase(9, "reserve", cause="burst", failed_checks=3, errors=6)
+    state.switched(9, 10, "failover")
+    state.switched(10, 4, "scheduled")
+    async with AsyncSession(get_async_engine()) as s:
+        before = await state.history(s, "1h", None)
+        assert [row["failures"] for row in before["checks"]] == [2, 3]
+        assert all(p == {"attempts": 0, "errors": 0} for p in before["points"])
+        assert "cause" not in before["switches"][0]
+        assert before["switches"][1]["failed_checks"] == 3
+        assert before["switches"][1]["cause"] == "burst"
+    await state.flush()
+    restored = history.ConnectionHistory()
+    async with AsyncSession(get_async_engine()) as s:
+        assert await restored.history(s, "1h", None) == before
+        for period in history.PERIODS:
+            data = await restored.history(s, period, 4)
+            assert data["checks"] == [dict(
+                ts=clock.now - clock.now % data["step"], node_id=4, cause="internet", failures=2,
+            )]
+            assert not (await restored.history(s, period, None, endpoint=(9, datetime.now())))["checks"]
+    clock.now += history.WEEK + 1
+    await restored.flush()
+    assert not session.exec(select(ConnectionCheckFailure)).all()
+
+
 def test_history_migration_preserves_existing_data(tmp_path, monkeypatch):
     import alembic.command as command
     from alembic.config import Config
@@ -173,6 +205,15 @@ def test_history_migration_preserves_existing_data(tmp_path, monkeypatch):
             "resolution", "ts", "node_id", "attempts", "errors",
         }
         assert db.execute("select count(*) from connectionswitch").fetchone() == (0,)
+        db.execute("insert into connectionswitch values (1, 120, 4, 5, 'failover', 0)")
+    command.upgrade(cfg, "044")
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("select reason,cause,failed_checks from connectionswitch").fetchone() == (
+            "failover", None, None)
+        assert db.execute("select count(*) from connectioncheckfailure").fetchone() == (0,)
+    command.downgrade(cfg, "040")
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("select * from connectionswitch").fetchone() == (1, 120, 4, 5, "failover", 0)
     command.downgrade(cfg, "039")
     with closing(sqlite3.connect(path)) as db, db:
         assert not db.execute("PRAGMA table_info(connectionbucket)").fetchall()

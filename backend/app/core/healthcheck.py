@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 # Protocols that live on UDP: a TCP connect to their port always fails.
 UDP_PROTOCOLS = ("wireguard", "hy2")
+_LIVE_INTERVAL = 6.0
+_LIVE_RETRY = 4.0
+_LIVE_TIMEOUT = 3.5
 
 
 class HealthChecker:
@@ -27,6 +30,7 @@ class HealthChecker:
         self._task: Optional[asyncio.Task] = None
         self._full_task: Optional[asyncio.Task] = None
         self._fail_counts: Dict[int, int] = {}
+        self._fresh_failures = 0
         # node id -> (loop time, passed) of its last internet check.
         self._http_state: Dict[int, tuple] = {}
         self._last_active_id: Optional[int] = None
@@ -39,7 +43,7 @@ class HealthChecker:
             self._running = True
             self._bursts = asyncio.Queue(maxsize=8)
             self._next_burst_check = 0.0
-            # Two loops: fast (active node, default 30s, drives failover)
+            # Two loops: active node (faster for live speed circles)
             # and slow (every enabled node, default 5min, keeps the
             # node-list `is_online` flags fresh in the UI). Without the
             # slow loop, non-active nodes stay at whatever value they
@@ -69,11 +73,18 @@ class HealthChecker:
         due = loop.time()
         while self._running:
             if loop.time() >= due:
+                started = loop.time()
+                interval = None
                 try:
-                    await self._check_active_node()
+                    interval = await self._check_active_node()
                 except Exception as exc:
                     logger.exception("Health check loop error: %s", exc)
-                due = loop.time() + settings.health_interval
+                # Count the probe itself toward the live interval. Never queue
+                # missed ticks or overlap checks while selecting a reserve.
+                if interval is None:
+                    due = loop.time() + settings.health_interval
+                else:
+                    due = max(loop.time() + 0.1, started + min(interval, settings.health_interval))
                 continue
             try:
                 pid, burst = await asyncio.wait_for(self._bursts.get(), timeout=due - loop.time())
@@ -112,21 +123,25 @@ class HealthChecker:
         # The burst alone never changes a route or the regular failure count.
         connection_history.phase(node_id, "checking", duration=17, errors=burst.count)
         try:
-            confirmed = await asyncio.wait_for(speedtest.confirm_live_degradation(node_id), timeout=16)
+            failures = await asyncio.wait_for(speedtest.live_probe_failures(node_id), timeout=16)
         except asyncio.TimeoutError:
             return
         finally:
             connection_history.clear_phase(node_id)
-        if not confirmed or xray_manager.pid != pid:
+        if not failures or xray_manager.pid != pid:
+            return
+        connection_history.failed_check(node_id, "burst", failures)
+        if failures < 3:
             return
         await record_event(
             category="failover.degraded", severity="warning", entity_id=node_id,
             title=f"Node #{node_id}: connection failures confirmed",
             details=(f"{burst.count} failed TCP connections to {burst.destinations} destinations. "
-                     "At least 3 of 4 web checks failed. Checking standby nodes."),
+                     f"{failures} of 4 web checks failed. Checking standby nodes."),
             dedup_window_sec=60,
         )
-        await self._failover(node_id, expected_speed_circle=cid, burst_errors=burst.count)
+        await self._failover(node_id, expected_speed_circle=cid, burst_errors=burst.count,
+                             cause="burst", failed_checks=failures)
 
     async def _full_loop(self) -> None:
         """Background full sweep — refreshes is_online for every enabled
@@ -189,7 +204,26 @@ class HealthChecker:
         # Only a tunnel that came up and carried nothing counts against the node.
         return not no_traffic_through_tunnel(res)
 
-    async def _check_active_node(self) -> None:
+    async def _live_check(self, node_id: int) -> Optional[bool]:
+        from app.core.speedtest import live_traffic_ok
+        try:
+            return await asyncio.wait_for(live_traffic_ok(node_id), timeout=_LIVE_TIMEOUT)
+        except asyncio.TimeoutError:
+            return False
+        except Exception as exc:
+            logger.debug("Live traffic probe unavailable (%s)", type(exc).__name__)
+            return None
+
+    @staticmethod
+    async def _live_latency(probe) -> Dict:
+        # A silent TCP drop can outlast the web check. Bound just this path,
+        # leaving the full scan and other modes on the configured timeout.
+        try:
+            return await asyncio.wait_for(probe, timeout=_LIVE_TIMEOUT)
+        except asyncio.TimeoutError:
+            return {"is_online": False, "latency_ms": None}
+
+    async def _check_active_node(self) -> Optional[float]:
         async with AsyncSession(get_async_engine()) as session:
             active_id = await self._get_setting(session, "active_node_id")
             if not active_id:
@@ -223,26 +257,21 @@ class HealthChecker:
             self._http_state.pop(node_id, None)
             self._last_active_id = node_id
 
-        result = await self._probe_node(
+        probe = self._probe_node(
             probe_addr, probe_port, probe_udp,
             protocol=probe_protocol, internal_port=probe_internal_port,
         )
-        loop_now = asyncio.get_event_loop().time()
+        cause = "node"
+        fresh = True
         if speed_mode and http_check_on:
-            # A cached negative must never count as several failed checks.
-            # Test the actual selected outbound, even if its port still answers.
-            from app.core.speedtest import live_traffic_ok
-            try:
-                passed = await asyncio.wait_for(live_traffic_ok(node_id), timeout=16)
-            except asyncio.TimeoutError:
-                # The tunnel stalled. An open TCP port cannot turn this into
-                # a successful web check and clear the failure counter.
-                passed = False
-            except Exception as exc:
-                logger.debug("Live traffic probe unavailable (%s)", type(exc).__name__)
-                passed = None
+            # A slow port check must not delay the actual tunnel check.
+            result, passed = await asyncio.gather(self._live_latency(probe), self._live_check(node_id))
             if passed is not None:
+                cause = "internet"
                 result["is_online"] = passed
+        else:
+            result = await probe
+        loop_now = asyncio.get_running_loop().time()
 
         async with AsyncSession(get_async_engine()) as session:
             db_node = await session.get(Node, node_id)
@@ -269,17 +298,26 @@ class HealthChecker:
                 # whose account ran out accepts connections and returns nothing.
                 checked_at, passed = self._http_state.get(node_id, (-1e9, True))
                 ttl = self._HTTP_RECHECK_S if passed else self._HTTP_RECHECK_FAILED_S
-                if loop_now - checked_at >= ttl:
+                fresh = loop_now - checked_at >= ttl
+                if fresh:
                     passed = await self._http_ok(node_id)
                     self._http_state[node_id] = (loop_now, passed)
                 if not passed:
                     alive = False
+                    cause = "internet"
                     reason = "port answers but no internet through the node"
 
             if alive:
                 self._fail_counts[node_id] = 0
                 connection_history.clear_phase(node_id)
             else:
+                # Cached negatives still follow the existing failover policy.
+                # Only a new observation belongs on the graph.
+                if not self._fail_counts.get(node_id):
+                    self._fresh_failures = 0
+                if fresh:
+                    self._fresh_failures += 1
+                    connection_history.failed_check(node_id, cause)
                 self._fail_counts[node_id] = self._fail_counts.get(node_id, 0) + 1
                 logger.warning(
                     "Node %d (%s) %s (%d/%d)",
@@ -287,10 +325,16 @@ class HealthChecker:
                     self._fail_counts[node_id], settings.health_fail_threshold,
                 )
                 if self._fail_counts[node_id] >= settings.health_fail_threshold:
-                    await self._failover(node_id)
+                    await self._failover(node_id, cause=cause, failed_checks=self._fresh_failures)
+                    # Back off if no usable standby was found.
+                    if await self._get_setting(session, "active_node_id") == str(node_id):
+                        return None
+            if speed_mode:
+                return _LIVE_INTERVAL if alive else _LIVE_RETRY
 
     async def _failover(
         self, failed_node_id: int, *, expected_speed_circle: Optional[int] = None, burst_errors: int = 0,
+        cause: Optional[str] = None, failed_checks: Optional[int] = None,
     ) -> None:
         """Recover from `failed_node_id` going dead.
 
@@ -359,7 +403,8 @@ class HealthChecker:
                         "internal_port": candidate.internal_port,
                     })
 
-        connection_history.phase(failed_node_id, "reserve", duration=150, errors=burst_errors)
+        connection_history.phase(failed_node_id, "reserve", duration=150, errors=burst_errors,
+                                 cause=cause, failed_checks=failed_checks)
         # Tier 1: delegate to circle if applicable. circle_scheduler's
         # rotate_circle returns True on successful rotation, False on
         # any abort (all dead, race, etc.) — in which case we drop

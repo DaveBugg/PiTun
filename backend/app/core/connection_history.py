@@ -4,7 +4,7 @@ import logging
 import time
 from collections import Counter, deque
 from datetime import datetime
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from sqlalchemy import delete, func, or_
 from sqlalchemy.dialects.sqlite import insert
@@ -12,7 +12,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_async_engine
-from app.models import ConnectionBucket, ConnectionSwitch, EndpointConnectionBucket
+from app.models import ConnectionBucket, ConnectionCheckFailure, ConnectionSwitch, EndpointConnectionBucket
 
 logger = logging.getLogger(__name__)
 # (width of a displayed bin, number of bins). Fine history is deliberately short.
@@ -107,6 +107,15 @@ async def _write_counts(session: AsyncSession, snapshot: Snapshot, endpoint: Opt
     ])
 
 
+class _Phase(NamedTuple):
+    node_id: int
+    state: str
+    until: int
+    errors: int
+    cause: Optional[str]
+    failed_checks: Optional[int]
+
+
 class ConnectionHistory:
     """One batching loop. Only the main stream has phases and switch markers."""
 
@@ -114,12 +123,13 @@ class ConnectionHistory:
         self._main = _Counters()
         self._endpoints: dict[EndpointKey, _Counters] = {}
         self._changes: deque[dict] = deque(maxlen=256)
+        self._checks: deque[dict] = deque(maxlen=512)
         self._lock = asyncio.Lock()
         self._last_trim = 0
         self._task: Optional[asyncio.Task] = None
         self._wake = asyncio.Event()
         self._stopping = False
-        self._phase: Optional[tuple[int, str, int, int]] = None
+        self._phase: Optional[_Phase] = None
         self._last_switch: Optional[dict] = None
         self.monitor_pid: Optional[int] = None
 
@@ -163,12 +173,18 @@ class ConnectionHistory:
         stream = self._endpoints.get(key)
         return stream.live_nodes(now) if stream else {}
 
-    def phase(self, node_id: int, state: str, *, duration: int = 120, errors: int = 0) -> None:
+    def failed_check(self, node_id: int, cause: str, failures: int = 1) -> None:
+        self._checks.append(dict(ts=int(time.time()), node_id=node_id, cause=cause, failures=failures))
+        self._wake.set()
+
+    def phase(self, node_id: int, state: str, *, duration: int = 120, errors: int = 0,
+              cause: Optional[str] = None, failed_checks: Optional[int] = None) -> None:
         now = int(time.time())
-        self._phase = (node_id, state, now + duration, errors or self._main.error_count(node_id, now))
+        self._phase = _Phase(node_id, state, now + duration, errors or self._main.error_count(node_id, now),
+                             cause, failed_checks)
 
     def clear_phase(self, node_id: int) -> None:
-        if self._phase and self._phase[0] == node_id:
+        if self._phase and self._phase.node_id == node_id:
             self._phase = None
 
     async def after_reload(self, old_pid: Optional[int], previous_id: int, next_id: int, reason: str) -> None:
@@ -200,13 +216,17 @@ class ConnectionHistory:
             return
         now = int(time.time())
         errors = self._main.error_count(previous_id, now)
-        if self._phase and self._phase[0] == previous_id and self._phase[2] > now:
-            if self._phase[1] == "reserve" and reason == "rotation":
+        phase = self._phase
+        details = {}
+        if phase and phase.node_id == previous_id and phase.until > now:
+            if phase.state == "reserve" and reason == "rotation":
                 reason = "failover"
             if reason == "failover":
-                errors = max(errors, self._phase[3])
+                errors = max(errors, phase.errors)
+                if phase.cause:
+                    details = dict(cause=phase.cause, failed_checks=phase.failed_checks)
         self._phase = None
-        self._last_switch = dict(ts=now, previous_id=previous_id, next_id=next_id, reason=reason, errors=errors)
+        self._last_switch = dict(ts=now, previous_id=previous_id, next_id=next_id, reason=reason, errors=errors, **details)
         self._changes.append(self._last_switch)
         self._wake.set()
 
@@ -216,7 +236,7 @@ class ConnectionHistory:
         return {
             "ts": now, "nodes": self._main.live_nodes(now),
             "state": "stopped" if not pid else "running" if self.monitor_pid == pid else "disabled",
-            "phase": {"node_id": phase[0], "state": phase[1]} if phase and phase[2] > now else None,
+            "phase": {"node_id": phase.node_id, "state": phase.state} if phase and phase.until > now else None,
             "last_switch": self._last_switch,
         }
 
@@ -228,7 +248,8 @@ class ConnectionHistory:
             snapshot = self._main.snapshot()
             endpoints = {key: c.snapshot() for key, c in self._endpoints.items()}
             changes = list(self._changes)
-            if not snapshot and not any(endpoints.values()) and not changes and not trim:
+            checks = list(self._checks)
+            if not snapshot and not any(endpoints.values()) and not changes and not checks and not trim:
                 return
             async with AsyncSession(get_async_engine()) as session:
                 await _write_counts(session, snapshot, None)
@@ -236,6 +257,8 @@ class ConnectionHistory:
                     await _write_counts(session, counts, key)
                 for marker in changes:
                     session.add(ConnectionSwitch(**marker))
+                for check in checks:
+                    session.add(ConnectionCheckFailure(**check))
                 if trim:
                     for resolution, age in ((5, 900), (60, WEEK)):
                         for model in (ConnectionBucket, EndpointConnectionBucket):
@@ -244,6 +267,7 @@ class ConnectionHistory:
                                 col(model.ts) < now - age,
                             ))
                     await session.execute(delete(ConnectionSwitch).where(col(ConnectionSwitch.ts) < now - WEEK))
+                    await session.execute(delete(ConnectionCheckFailure).where(col(ConnectionCheckFailure.ts) < now - WEEK))
                 await session.commit()
             if trim:
                 self._last_trim = now
@@ -256,6 +280,9 @@ class ConnectionHistory:
             for marker in changes:
                 if self._changes and self._changes[0] is marker:
                     self._changes.popleft()
+            for check in checks:
+                if self._checks and self._checks[0] is check:
+                    self._checks.popleft()
 
     async def history(self, session: AsyncSession, period: str, node_id: Optional[int], *,
                       endpoint: Optional[EndpointKey] = None) -> dict:
@@ -281,16 +308,37 @@ class ConnectionHistory:
                 attempts[ts] += a
                 errors[ts] += e
             markers = []
+            checks = []
             if endpoint is None:
                 markers = await self._markers(session, start, now, node_id)
+                checks = await self._failed_checks(session, start, now, node_id, step)
             stream = self._main if endpoint is None else self._endpoints.get(endpoint)
             if stream:
                 stream.merge_pending(start, now, node_id, step, attempts, errors)
         return {
             "start": start, "step": step, "until": now, "switches": markers[:500],
+            "checks": checks,
             "points": [{"attempts": attempts[t], "errors": errors[t]}
                        for t in range(start, start + step * count, step)],
         }
+
+    async def _failed_checks(self, session: AsyncSession, start: int, now: int,
+                             node_id: Optional[int], step: int) -> list:
+        model = ConnectionCheckFailure
+        stamp = col(model.ts)
+        group = stamp - stamp % step
+        rows = select(group, model.node_id, model.cause, func.sum(model.failures)).where(
+            stamp >= start, stamp <= now,
+        ).group_by(group, model.node_id, model.cause)
+        if node_id is not None:
+            rows = rows.where(col(model.node_id) == node_id)
+        counts = Counter({(ts, nid, cause): n for ts, nid, cause, n in (await session.exec(rows)).all()})
+        for check in self._checks:
+            ts, nid = check["ts"], check["node_id"]
+            if start <= ts <= now and node_id in (None, nid):
+                counts[ts - ts % step, nid, check["cause"]] += check["failures"]
+        return [dict(ts=ts, node_id=nid, cause=cause, failures=n)
+                for (ts, nid, cause), n in sorted(counts.items())]
 
     async def _markers(self, session: AsyncSession, start: int, now: int, node_id: Optional[int]) -> list:
         switches = select(ConnectionSwitch).where(
@@ -302,7 +350,7 @@ class ConnectionHistory:
         recent = (await session.exec(switches.limit(500))).all()
         markers = [m for m in reversed(self._changes)
                    if start <= m["ts"] <= now and node_id in (None, m["previous_id"], m["next_id"])]
-        markers.extend(r.model_dump(exclude={"id"}) for r in recent)
+        markers.extend(r.model_dump(exclude={"id"}, exclude_none=True) for r in recent)
         return markers
 
 

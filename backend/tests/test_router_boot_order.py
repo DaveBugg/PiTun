@@ -106,14 +106,18 @@ async def test_ipv6_policy_waits_for_router_configuration(monkeypatch):
 @pytest.mark.parametrize("fails", [False, True])
 async def test_watchdog_cannot_retry_during_first_boot(monkeypatch, fails):
     from app import main
+    from app.core.healthcheck import health_checker
     from app.core.router_watchdog import router_watchdog
 
     app = SimpleNamespace(state=SimpleNamespace(network_booting=True, network_failed=False))
     start = Mock()
     monkeypatch.setattr(router_watchdog, "start", start)
+    check = Mock()
+    monkeypatch.setattr(health_checker, "start", check)
 
     async def boot():
         start.assert_not_called()
+        check.assert_not_called()
         if fails:
             raise RuntimeError("unavailable")
 
@@ -122,3 +126,4 @@ async def test_watchdog_cannot_retry_during_first_boot(monkeypatch, fails):
     assert not app.state.network_booting
     assert app.state.network_failed is fails
     start.assert_called_once_with()
+    check.assert_called_once_with()

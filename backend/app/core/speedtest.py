@@ -314,8 +314,33 @@ async def live_traffic_ok(node_id: int) -> Optional[bool]:
     """Check the selected outbound itself. An unavailable local probe is inconclusive."""
     if not await _live_socks_ready(node_id):
         return None
-    ok, _, _ = await _probe_reachable(SPEED_PROBE_PORT, rounds=1)
+    ok, _, _ = await _quick_reachable(SPEED_PROBE_PORT)
     return ok
+
+
+async def _quick_reachable(socks_port: int) -> Tuple[bool, Optional[int], str]:
+    """Use the first successful control site for live and standby probes."""
+    # Give the first site a head start to keep healthy checks inexpensive.
+    # A stalled site must leave time for the other site within the live deadline.
+    tasks = []
+    try:
+        for label, url in _REACH_TARGETS:
+            task = asyncio.create_task(_reach_one(socks_port, label, url))
+            tasks.append(task)
+            if len(tasks) == 1:
+                done, _ = await asyncio.wait(tasks, timeout=0.75)
+                if done and task.result()[0]:
+                    return task.result()
+        answer = (False, None, "no response")
+        for result in asyncio.as_completed(tasks):
+            answer = await result
+            if answer[0]:
+                break
+        return answer
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def reachability_check(node: Node, *, quick: bool = False) -> Dict:
@@ -354,7 +379,7 @@ async def reachability_check(node: Node, *, quick: bool = False) -> Dict:
         # A standby check needs only a verified response. No exit lookup
         # or bandwidth measurement on the failover path.
         if quick:
-            ok, latency, detail = await _probe_reachable(socks_port, rounds=1)
+            ok, latency, detail = await _quick_reachable(socks_port)
             return {"ok": ok, "latency_ms": latency, "detail": detail}
         # Same two-endpoint gate the speed test uses.
         ok, latency, detail = await _probe_reachable(socks_port)
@@ -514,23 +539,25 @@ async def _probe_reachable(socks_port: int, rounds: int = 2) -> Tuple[bool, Opti
     return False, None, detail
 
 
-async def confirm_live_degradation(node_id: int) -> bool:
-    """Require failures on both endpoints, in two rounds, with at most one success."""
+async def live_probe_failures(node_id: int) -> Optional[int]:
+    """Count failed web requests in the confirmation rounds. Three failures confirm degradation."""
     if len(_REACH_TARGETS) != 2:
-        return False
+        return None
     successes = 0
+    failures = 0
     for attempt in range(2):
         if not await _live_socks_ready(node_id):
-            return False
+            return None
         results = await asyncio.gather(*(
             _reach_one(SPEED_PROBE_PORT, label, url) for label, url in _REACH_TARGETS
         ))
         successes += sum(ok for ok, _, _ in results)
+        failures += sum(not ok for ok, _, _ in results)
         if successes >= 2:
-            return False
+            break
         if attempt == 0:
             await asyncio.sleep(1)
-    return True
+    return failures
 
 
 def _parse_trace(body: str) -> Tuple[Optional[str], Optional[str]]:

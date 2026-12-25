@@ -80,6 +80,10 @@ def test_api_requires_link_and_exposes_only_eligible_top(pool, session, client, 
 
 @pytest.mark.asyncio
 async def test_live_outage_uses_next_verified_node_after_three_fresh_failures(pool, session, monkeypatch):
+    from app.core.connection_history import ConnectionHistory
+    history = ConnectionHistory()
+    monkeypatch.setattr("app.core.connection_history.connection_history", history)
+    monkeypatch.setattr("app.core.healthcheck.connection_history", history)
     cid, ids = pool
     hc = HealthChecker()
     monkeypatch.setattr(hc, "_probe_node", AsyncMock(return_value={"is_online": True, "latency_ms": 80}))
@@ -89,11 +93,15 @@ async def test_live_outage_uses_next_verified_node_after_three_fresh_failures(po
         {"ok": False, "detail": "google: timeout"}, {"ok": False, "detail": "xray failed"}, {"ok": True},
     ])
     monkeypatch.setattr(speedtest, "reachability_check", verify)
-    for _ in range(4):
-        await hc._check_active_node()
+    intervals = [await hc._check_active_node() for _ in range(4)]
+    assert intervals == [4, 6, 4, 4]
     assert active(session) == ids[0]
     await hc._check_active_node()
     assert live.await_count == 5
+    marker = history.live(None)["last_switch"]
+    assert marker["reason"] == "failover" and marker["cause"] == "internet"
+    assert marker["failed_checks"] == 3 and marker["errors"] == 0
+    assert len(history._checks) == 4
     assert [call.args[0].id for call in verify.await_args_list] == ids[1:4]
     assert all(call.kwargs == {"quick": True} for call in verify.await_args_list)
     assert active(session) == ids[3]
@@ -194,10 +202,67 @@ async def test_live_check_is_lightweight_and_does_not_start_a_parallel_tunnel(mo
     ready = AsyncMock(side_effect=[False, True])
     monkeypatch.setattr(speedtest, "_live_socks_ready", ready)
     gate = AsyncMock(return_value=(True, 123, "google"))
-    monkeypatch.setattr(speedtest, "_probe_reachable", gate)
+    monkeypatch.setattr(speedtest, "_reach_one", gate)
     assert await speedtest.live_traffic_ok(1) is None
     assert await speedtest.live_traffic_ok(1) is True
-    gate.assert_awaited_once_with(speedtest.SPEED_PROBE_PORT, rounds=1)
+    gate.assert_awaited_once_with(speedtest.SPEED_PROBE_PORT, *speedtest._REACH_TARGETS[0])
+
+
+@pytest.mark.asyncio
+async def test_live_check_stalled_primary_does_not_hide_working_backup(monkeypatch):
+    monkeypatch.setattr(speedtest, "_live_socks_ready", AsyncMock(return_value=True))
+    cancelled = asyncio.Event()
+
+    async def reach(port, label, url):
+        if label == speedtest._REACH_TARGETS[0][0]:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        return True, 50, label
+
+    monkeypatch.setattr(speedtest, "_reach_one", reach)
+    assert await asyncio.wait_for(speedtest.live_traffic_ok(1), timeout=3)
+    assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_live_latency_timeout_cannot_overrule_successful_tunnel(pool, session, monkeypatch):
+    _, ids = pool
+    hc = HealthChecker()
+    monkeypatch.setattr("app.core.healthcheck._LIVE_TIMEOUT", 0.1)
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(hc, "_probe_node", stalled)
+    monkeypatch.setattr(speedtest, "live_traffic_ok", AsyncMock(return_value=True))
+    assert await asyncio.wait_for(hc._check_active_node(), 2) == 6
+    session.expire_all()
+    assert session.get(Node, ids[0]).is_online
+    assert hc._fail_counts[ids[0]] == 0
+
+
+@pytest.mark.asyncio
+async def test_live_checks_run_together_and_back_off_without_reserve(pool, monkeypatch):
+    _, ids = pool
+    hc = HealthChecker()
+    started = asyncio.Event()
+
+    async def port(*a, **kw):
+        await asyncio.wait_for(started.wait(), 1)
+        return {"is_online": True, "latency_ms": 5}
+
+    async def tunnel(node_id):
+        started.set()
+        return False
+
+    monkeypatch.setattr(hc, "_probe_node", port)
+    monkeypatch.setattr(speedtest, "live_traffic_ok", tunnel)
+    switch = AsyncMock()
+    monkeypatch.setattr(hc, "_failover", switch)
+    assert [await hc._check_active_node() for _ in range(3)] == [4, 4, None]
+    switch.assert_awaited_once_with(ids[0], cause="internet", failed_checks=3)
 
 
 @pytest.mark.asyncio

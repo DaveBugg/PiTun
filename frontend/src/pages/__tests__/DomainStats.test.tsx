@@ -90,6 +90,24 @@ describe('<DomainStats>', () => {
     vi.mocked(balancersApi.list).mockReset().mockResolvedValue([])
   })
 
+  it('shows the latest path with its device while keeping full route shares', async () => {
+    const user = userEvent.setup()
+    const row = DEST.items[0]
+    const paths = row.paths.map(p => p.route === 'direct'
+      ? { ...p, device: '8' } : { ...p, last_seen: at - 90 })
+    vi.mocked(domainStatsApi.destinations).mockResolvedValue({ ...DEST, items: [{ ...row, paths }] })
+    render(wrap(<DomainStats />))
+    const summary = await screen.findByRole('button', { name: /app\.example\.test/ })
+    expect(summary).toHaveTextContent('Exit · #1')
+    await user.click(screen.getByRole('combobox', { name: /Sort by|Сортировка/ }))
+    await user.click(screen.getByRole('option', { name: /Latest first|Сначала новые/ }))
+    const latest = await screen.findByRole('button', { name: /app\.example\.test.*DIRECT/ })
+    expect(latest).toHaveTextContent('Tablet')
+    await user.click(latest)
+    expect(screen.getByText('80%')).toBeInTheDocument()
+    expect(screen.getByText('20%')).toBeInTheDocument()
+  })
+
   it('starts on destinations and filters by the observed route across ports', async () => {
     const user = userEvent.setup()
     render(wrap(<DomainStats />))
