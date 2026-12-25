@@ -29,7 +29,7 @@
     "react-router-dom": "^7.18.8",
     "recharts": "^3.8.1",
     "tailwind-merge": "^3.7.3",
-    "zustand": "^5.0.13"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
