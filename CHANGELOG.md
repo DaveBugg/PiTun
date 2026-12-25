@@ -6,6 +6,10 @@ committed summary.
 
 ## v1.9.6 — Unreleased
 
+- Check the active tunnel in speed-ranked circles every six seconds and retry
+  every four seconds on failure. Keep the three-check threshold and verify
+  the backup before switching.
+
 - Show the last observed route and device in the Latest first destination view.
   Expanded rows retain the full distribution for the selected period.
 

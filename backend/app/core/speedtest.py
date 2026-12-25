@@ -314,8 +314,25 @@ async def live_traffic_ok(node_id: int) -> Optional[bool]:
     """Check the selected outbound itself. An unavailable local probe is inconclusive."""
     if not await _live_socks_ready(node_id):
         return None
-    ok, _, _ = await _probe_reachable(SPEED_PROBE_PORT, rounds=1)
-    return ok
+    # Give the first site a head start to keep healthy checks inexpensive.
+    # A stalled site must leave time for the other site within the live deadline.
+    tasks = []
+    try:
+        for label, url in _REACH_TARGETS:
+            task = asyncio.create_task(_reach_one(SPEED_PROBE_PORT, label, url))
+            tasks.append(task)
+            if len(tasks) == 1:
+                done, _ = await asyncio.wait(tasks, timeout=0.75)
+                if done and task.result()[0]:
+                    return True
+        for result in asyncio.as_completed(tasks):
+            if (await result)[0]:
+                return True
+        return False
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def reachability_check(node: Node, *, quick: bool = False) -> Dict:
