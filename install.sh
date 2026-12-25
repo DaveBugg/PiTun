@@ -1347,6 +1347,11 @@ if [[ "$DRY_RUN" != "1" ]]; then
             warn "The new nginx.conf failed 'nginx -t'; nginx keeps the old config. Check $INSTALL_DIR/nginx.conf."
         fi
     fi
+    if [[ -f "$INSTALL_DIR/scripts/refresh_host_doh.py" ]]; then
+        python3 -I "$INSTALL_DIR/scripts/refresh_host_doh.py" \
+            || warn "Host DoH update failed. Check pitun-host-doh.service before relying on host DNS."
+    fi
+
     # Router-mode sidecars are not compose services (the backend starts them
     # on demand), so `compose up` never builds them. Boxes installed through
     # this path had no dnsmasq/hostapd image at all and router mode failed on

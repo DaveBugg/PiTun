@@ -1,5 +1,5 @@
 import json
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -83,6 +83,42 @@ def test_trace_uses_actual_successful_resolver_and_ignores_other_queries():
 [Info] app/dns: DOH//192.0.2.2 got answer: example.org. TypeA -> [192.0.2.56], rtt: 12ms"""
     assert dns_trace.evidence(logs, "example.org") == dict(server="192.0.2.2", transport="doh", outbound="node-5")
     assert dns_trace.evidence(logs, "example.net")["server"] is None
+
+
+@pytest.mark.parametrize("ready_after", [8, 25])
+def test_trace_slow_start_is_bounded(tmp_path, monkeypatch, ready_after):
+    config_path = tmp_path / "live.json"
+    config_path.write_text(json.dumps(generate_config(None, [], [], "rules", config())))
+    monkeypatch.setattr(dns_trace.settings, "xray_config_path", str(config_path))
+    clock = MagicMock()
+    clock.monotonic.return_value = 0
+
+    def tick(seconds):
+        clock.monotonic.return_value += seconds
+
+    clock.sleep.side_effect = tick
+    monkeypatch.setattr(dns_trace, "time", clock)
+    process = MagicMock()
+    process.poll.return_value = None
+    client = MagicMock()
+    client.getsockname.return_value = ("127.0.0.1", 12345)
+    client.recv.side_effect = lambda _: client.send.call_args.args[0][:2] + b"\x81\x83" + bytes(8)
+    with patch.object(dns_trace.subprocess, "Popen") as popen, \
+            patch.object(dns_trace.socket, "socket") as sock, \
+            patch.object(dns_trace.os, "pread", create=True) as read, \
+            patch.object(dns_trace, "site_route"):
+        popen.return_value.__enter__.return_value = process
+        sock.return_value.__enter__.return_value = client
+        read.side_effect = lambda *_: b" started" if clock.monotonic() >= ready_after else b""
+        if ready_after == 8:
+            assert dns_trace.trace("example.org")["rcode"] == 3
+            assert 8 <= clock.monotonic() < 9
+        else:
+            with pytest.raises(RuntimeError, match="Probe unavailable"):
+                dns_trace.trace("example.org")
+            assert 20 <= clock.monotonic() < 21
+            client.send.assert_not_called()
+        process.terminate.assert_called_once()
 
 
 def test_trace_isolated_and_loopback():

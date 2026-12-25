@@ -598,7 +598,8 @@ export const dnsApi = {
   setHostDoh: (enabled: boolean) =>
     http.put<HostDohState>('/dns/host-doh', { enabled }, { timeout: 60_000 }).then(r => r.data),
   trace: (domain: string) =>
-    http.post<DnsTraceResult>('/dns/trace', { domain }, { timeout: 30_000 }).then(r => r.data),
+    // Allow time for probe startup, DNS, teardown and the site route lookup.
+    http.post<DnsTraceResult>('/dns/trace', { domain }, { timeout: 45_000 }).then(r => r.data),
   getSettings: () =>
     http.get<DnsSettings>('/dns/settings').then(r => r.data),
 

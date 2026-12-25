@@ -142,7 +142,8 @@ def trace(domain: str) -> dict:
                 assert process.stdin is not None
                 process.stdin.write(json.dumps(cfg).encode())
                 process.stdin.close()
-                deadline = time.monotonic() + 5
+                # Large routing lists can take over 10s to load on ARM.
+                deadline = time.monotonic() + 20
                 while time.monotonic() < deadline and process.poll() is None:
                     time.sleep(.05)
                     if b" started" in getattr(os, "pread")(logs.fileno(), 65536, 0):
