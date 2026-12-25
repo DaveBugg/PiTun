@@ -314,21 +314,29 @@ async def live_traffic_ok(node_id: int) -> Optional[bool]:
     """Check the selected outbound itself. An unavailable local probe is inconclusive."""
     if not await _live_socks_ready(node_id):
         return None
+    ok, _, _ = await _quick_reachable(SPEED_PROBE_PORT)
+    return ok
+
+
+async def _quick_reachable(socks_port: int) -> Tuple[bool, Optional[int], str]:
+    """Use the first successful control site for live and standby probes."""
     # Give the first site a head start to keep healthy checks inexpensive.
     # A stalled site must leave time for the other site within the live deadline.
     tasks = []
     try:
         for label, url in _REACH_TARGETS:
-            task = asyncio.create_task(_reach_one(SPEED_PROBE_PORT, label, url))
+            task = asyncio.create_task(_reach_one(socks_port, label, url))
             tasks.append(task)
             if len(tasks) == 1:
                 done, _ = await asyncio.wait(tasks, timeout=0.75)
                 if done and task.result()[0]:
-                    return True
+                    return task.result()
+        answer = (False, None, "no response")
         for result in asyncio.as_completed(tasks):
-            if (await result)[0]:
-                return True
-        return False
+            answer = await result
+            if answer[0]:
+                break
+        return answer
     finally:
         for task in tasks:
             task.cancel()
@@ -371,7 +379,7 @@ async def reachability_check(node: Node, *, quick: bool = False) -> Dict:
         # A standby check needs only a verified response. No exit lookup
         # or bandwidth measurement on the failover path.
         if quick:
-            ok, latency, detail = await _probe_reachable(socks_port, rounds=1)
+            ok, latency, detail = await _quick_reachable(socks_port)
             return {"ok": ok, "latency_ms": latency, "detail": detail}
         # Same two-endpoint gate the speed test uses.
         ok, latency, detail = await _probe_reachable(socks_port)

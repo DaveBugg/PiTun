@@ -227,6 +227,23 @@ async def test_live_check_stalled_primary_does_not_hide_working_backup(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_live_latency_timeout_cannot_overrule_successful_tunnel(pool, session, monkeypatch):
+    _, ids = pool
+    hc = HealthChecker()
+    monkeypatch.setattr("app.core.healthcheck._LIVE_TIMEOUT", 0.1)
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(hc, "_probe_node", stalled)
+    monkeypatch.setattr(speedtest, "live_traffic_ok", AsyncMock(return_value=True))
+    assert await asyncio.wait_for(hc._check_active_node(), 2) == 6
+    session.expire_all()
+    assert session.get(Node, ids[0]).is_online
+    assert hc._fail_counts[ids[0]] == 0
+
+
+@pytest.mark.asyncio
 async def test_live_checks_run_together_and_back_off_without_reserve(pool, monkeypatch):
     _, ids = pool
     hc = HealthChecker()

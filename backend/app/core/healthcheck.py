@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 UDP_PROTOCOLS = ("wireguard", "hy2")
 _LIVE_INTERVAL = 6.0
 _LIVE_RETRY = 4.0
-_LIVE_TIMEOUT = 4.0
+_LIVE_TIMEOUT = 3.5
 
 
 class HealthChecker:
@@ -214,6 +214,15 @@ class HealthChecker:
             logger.debug("Live traffic probe unavailable (%s)", type(exc).__name__)
             return None
 
+    @staticmethod
+    async def _live_latency(probe) -> Dict:
+        # A silent TCP drop can outlast the web check. Bound just this path,
+        # leaving the full scan and other modes on the configured timeout.
+        try:
+            return await asyncio.wait_for(probe, timeout=_LIVE_TIMEOUT)
+        except asyncio.TimeoutError:
+            return {"is_online": False, "latency_ms": None}
+
     async def _check_active_node(self) -> Optional[float]:
         async with AsyncSession(get_async_engine()) as session:
             active_id = await self._get_setting(session, "active_node_id")
@@ -256,7 +265,7 @@ class HealthChecker:
         fresh = True
         if speed_mode and http_check_on:
             # A slow port check must not delay the actual tunnel check.
-            result, passed = await asyncio.gather(probe, self._live_check(node_id))
+            result, passed = await asyncio.gather(self._live_latency(probe), self._live_check(node_id))
             if passed is not None:
                 cause = "internet"
                 result["is_online"] = passed
