@@ -38,7 +38,17 @@ for sidecar in dnsmasq hostapd; do
         continue
     fi
     log "Building pitun-$sidecar sidecar image..."
+    # Docker's bridge may lose DNS during gateway setup. Limit host networking
+    # to the package download in these two bundled Dockerfiles.
     if ! $DOCKER_CMD build -q -t "pitun-$sidecar:latest" "$dir" >/dev/null 2>&1; then
-        warn "Failed to build pitun-$sidecar — router mode will not be able to start it"
+        # A slow repository can also time out partway through apk add.
+        for attempt in 1 2; do
+            warn "Retrying pitun-$sidecar with host networking ($attempt/2)..."
+            if $DOCKER_CMD build --network=host -q -t "pitun-$sidecar:latest" "$dir" >/dev/null 2>&1; then
+                log "Built pitun-$sidecar using host networking"
+                continue 2
+            fi
+        done
+        warn "Failed to build pitun-$sidecar. Check Docker and Alpine repository access before enabling router mode."
     fi
 done

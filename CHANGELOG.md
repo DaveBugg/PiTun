@@ -4,6 +4,15 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.7 — 2026-12-25
+
+- Retry failed DHCP and Wi-Fi image builds up to twice using host networking. Existing
+  images are kept and running containers are left alone by the build step.
+- Refresh the active System DoH worker during upgrades to enforce TLS 1.2
+  or newer. Preserve the resolver policy and roll back on startup failure.
+- Allow the DNS diagnostic up to 20 seconds to load large routing lists.
+  The panel waits up to 45 seconds for the complete result.
+
 ## v1.9.6 — 2026-12-25
 
 PiTun detects lost connectivity sooner in Top by speed circles. The dashboard

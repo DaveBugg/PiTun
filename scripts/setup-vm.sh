@@ -219,6 +219,7 @@ bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gen-cert.sh" "$VM_IP"     ||
 bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build-sidecars.sh" "$PITUN_DIR" "docker" || true
 
 docker compose up -d --build 2>&1 | tail -5
+python3 -I "$PITUN_DIR/scripts/refresh_host_doh.py" || warn "Check pitun-host-doh.service after failed worker update"
 
 # Wait for backend to be ready
 log "Waiting for backend..."

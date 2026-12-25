@@ -236,6 +236,7 @@ fi
 
 log "Building Docker containers (this may take 5-10 minutes on first run)..."
 $DOCKER compose up -d --build 2>&1
+sudo python3 -I "$PITUN_DIR/scripts/refresh_host_doh.py" || warn "Check pitun-host-doh.service after failed worker update"
 
 # Build NaiveProxy sidecar image (used by backend to spawn naive nodes).
 # Cheap to rebuild — binary is cached inside the image layer.
