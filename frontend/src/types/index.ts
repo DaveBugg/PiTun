@@ -902,12 +902,16 @@ export interface DeviceScanResult {
 
 export type ConnectionPeriod = '15m' | '1h' | '24h' | '7d'
 
+export type CheckCause = 'internet' | 'node' | 'burst'
+
 export interface ConnectionMarker {
   ts: number
   previous_id: number
   next_id: number
   reason: 'manual' | 'scheduled' | 'rotation' | 'failover'
   errors: number
+  cause?: CheckCause
+  failed_checks?: number
 }
 
 export interface ConnectionStream {
@@ -928,6 +932,7 @@ export interface ConnectionSeries {
   until: number
   points: { attempts: number; errors: number }[]
   switches: ConnectionMarker[]
+  checks?: { ts: number; node_id: number; cause: CheckCause; failures: number }[]
 }
 
 export interface SystemMetric {

@@ -6,6 +6,9 @@ committed summary.
 
 ## v1.9.6 — Unreleased
 
+- Distinguish scheduled, manual and failover switches in connection history.
+  Show failed active checks separately from TCP errors and include the cause
+  and failed check count for newly recorded failovers.
 - Keep each backend log event on one line in the console, diagnostics and
   operator error log, including messages from child loggers and tracebacks.
 - Mask credentials in URLs with multiple colons, preserve separators in pasted

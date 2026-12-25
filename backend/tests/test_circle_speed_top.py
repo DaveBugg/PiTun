@@ -80,6 +80,10 @@ def test_api_requires_link_and_exposes_only_eligible_top(pool, session, client, 
 
 @pytest.mark.asyncio
 async def test_live_outage_uses_next_verified_node_after_three_fresh_failures(pool, session, monkeypatch):
+    from app.core.connection_history import ConnectionHistory
+    history = ConnectionHistory()
+    monkeypatch.setattr("app.core.connection_history.connection_history", history)
+    monkeypatch.setattr("app.core.healthcheck.connection_history", history)
     cid, ids = pool
     hc = HealthChecker()
     monkeypatch.setattr(hc, "_probe_node", AsyncMock(return_value={"is_online": True, "latency_ms": 80}))
@@ -94,6 +98,10 @@ async def test_live_outage_uses_next_verified_node_after_three_fresh_failures(po
     assert active(session) == ids[0]
     await hc._check_active_node()
     assert live.await_count == 5
+    marker = history.live(None)["last_switch"]
+    assert marker["reason"] == "failover" and marker["cause"] == "internet"
+    assert marker["failed_checks"] == 3 and marker["errors"] == 0
+    assert len(history._checks) == 4
     assert [call.args[0].id for call in verify.await_args_list] == ids[1:4]
     assert all(call.kwargs == {"quick": True} for call in verify.await_args_list)
     assert active(session) == ids[3]

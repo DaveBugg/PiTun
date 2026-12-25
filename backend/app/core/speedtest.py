@@ -514,23 +514,25 @@ async def _probe_reachable(socks_port: int, rounds: int = 2) -> Tuple[bool, Opti
     return False, None, detail
 
 
-async def confirm_live_degradation(node_id: int) -> bool:
-    """Require failures on both endpoints, in two rounds, with at most one success."""
+async def live_probe_failures(node_id: int) -> Optional[int]:
+    """Count failed web requests in the confirmation rounds. Three failures confirm degradation."""
     if len(_REACH_TARGETS) != 2:
-        return False
+        return None
     successes = 0
+    failures = 0
     for attempt in range(2):
         if not await _live_socks_ready(node_id):
-            return False
+            return None
         results = await asyncio.gather(*(
             _reach_one(SPEED_PROBE_PORT, label, url) for label, url in _REACH_TARGETS
         ))
         successes += sum(ok for ok, _, _ in results)
+        failures += sum(not ok for ok, _, _ in results)
         if successes >= 2:
-            return False
+            break
         if attempt == 0:
             await asyncio.sleep(1)
-    return True
+    return failures
 
 
 def _parse_trace(body: str) -> Tuple[Optional[str], Optional[str]]:

@@ -131,7 +131,8 @@ it('preserves the previous node in Dashboard history and supports keyboard, touc
   await user.keyboard('{ArrowLeft}')
   expect(chart).toHaveAttribute('aria-valuenow', '1')
   expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('Ошибок 1 · Попыток 3'))
-  expect(screen.getAllByText(/При сбое · #3 → #9 · Ошибок 7/).length).toBeGreaterThan(1)
+  expect(screen.getAllByText(/При сбое · #3 → #9 · Ошибок TCP 7/).length).toBeGreaterThan(1)
+  expect(chart).not.toHaveAttribute('aria-valuetext', expect.stringContaining('Неудачных проверок'))
   vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 300 } as DOMRect)
   fireEvent.pointerDown(chart, { clientX: 30, pointerType: 'touch' })
   expect(chart).toHaveAttribute('aria-valuenow', '0')
@@ -158,6 +159,48 @@ it.each([['disabled', 'Монитор недоступен'], ['stopped', 'Xray 
     expect(await screen.findByText('За этот период данных нет')).toBeInTheDocument()
     expect(screen.queryByText('Ошибок TCP нет')).not.toBeInTheDocument()
   })
+
+it('distinguishes overlapping rotations and failed checks even with zero TCP errors', async () => {
+  const { history, user } = mount()
+  history.mockResolvedValue({
+    ...series,
+    points: series.points.map(() => ({ attempts: 0, errors: 0 })),
+    switches: [
+      { ...marker, errors: 0, cause: 'internet', failed_checks: 3 },
+      { ...marker, reason: 'scheduled', errors: 0 },
+      { ...marker, reason: 'rotation', errors: 0 },
+    ],
+    checks: [
+      { ts: 100, node_id: 3, cause: 'internet', failures: 2 },
+      { ts: 105, node_id: 3, cause: 'internet', failures: 1 },
+    ],
+  })
+  await user.click(await screen.findByText('Ошибок TCP нет'))
+  const chart = await screen.findByRole('slider')
+  expect(chart.querySelector('.bg-red-500')).toBeInTheDocument()
+  expect(chart.querySelector('.bg-brand-500')).toBeInTheDocument()
+  expect(chart.querySelector('.bg-violet-400')).toBeInTheDocument()
+  expect(chart.querySelectorAll('.bg-yellow-400')).toHaveLength(2)
+  expect(screen.getByText('Неудачные проверки · 3')).toBeInTheDocument()
+  vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 300 } as DOMRect)
+  fireEvent.pointerMove(chart, { clientX: 150 })
+  expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('Ошибок TCP 0 · Проверка интернета · Неудачных проверок перед сменой 3'))
+  expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('По расписанию'))
+  expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('Ротация вручную'))
+  fireEvent.pointerDown(chart, { clientX: 50, pointerType: 'touch' })
+  expect(chart).toHaveAttribute('aria-valuetext', expect.stringContaining('#3 · Проверка интернета · Сбоев за интервал 2'))
+})
+
+it('shows standalone checks without traffic or a switch', async () => {
+  const { history, user } = mount()
+  history.mockResolvedValue({
+    ...series, switches: [], points: [{ attempts: 0, errors: 0 }],
+    checks: [{ ts: 100, node_id: 9, cause: 'burst', failures: 2 }],
+  })
+  await user.click(await screen.findByText('Ошибок TCP нет'))
+  expect(await screen.findByText('#9 · Веб-проверки после ошибок TCP · Сбоев за интервал 2')).toBeInTheDocument()
+  expect(screen.queryByText('Журнал переключений')).not.toBeInTheDocument()
+})
 
 it('drops stale healthy state on failed polling and can retry a history request', async () => {
   const { user, history, live, client } = mount()

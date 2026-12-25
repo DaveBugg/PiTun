@@ -87,7 +87,9 @@ async def test_two_independent_probes_repeated(monkeypatch, results, degraded):
     monkeypatch.setattr(speedtest, "_reach_one", probe)
     monkeypatch.setattr(speedtest, "_live_socks_ready", AsyncMock(return_value=True))
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
-    assert await speedtest.confirm_live_degradation(12) is degraded
+    failures = await speedtest.live_probe_failures(12)
+    assert failures == results.count(False)
+    assert (failures >= 3) is degraded
     assert probe.await_count == len(results)
     assert len({c.args[2] for c in probe.await_args_list}) == 2
     assert all(c.args[0] == speedtest.SPEED_PROBE_PORT for c in probe.await_args_list)
@@ -106,13 +108,13 @@ def circle(client, session, monkeypatch, tmp_path):
     session.commit()
     monkeypatch.setattr(xray.XrayManager, "pid", property(lambda self: 123))
     probes = SimpleNamespace(
-        pin=AsyncMock(return_value=True), event=AsyncMock(), confirm=AsyncMock(return_value=True),
+        pin=AsyncMock(return_value=True), event=AsyncMock(), confirm=AsyncMock(return_value=3),
         standby=AsyncMock(side_effect=[{"ok": False}, {"ok": True}]),
     )
     monkeypatch.setattr(xray_api, "balancer_is_pinned", probes.pin)
     monkeypatch.setattr(events, "record_event", probes.event)
     monkeypatch.setattr(CircleScheduler, "_seamless_rotate", AsyncMock(return_value=True))
-    monkeypatch.setattr(speedtest, "confirm_live_degradation", probes.confirm)
+    monkeypatch.setattr(speedtest, "live_probe_failures", probes.confirm)
     monkeypatch.setattr(speedtest, "reachability_check", probes.standby)
     monkeypatch.setattr(settings, "xray_config_path", str(tmp_path / "test.json"))
     # The suite's /bin/false exists only on Unix. Exercise the validation
@@ -203,7 +205,7 @@ async def test_burst_never_bypasses_operator_choice_or_checks(circle, session, m
     elif cause == "best":
         session.get(NodeCircle, 7).mode = "best"
     elif cause == "healthy":
-        circle.confirm.return_value = False
+        circle.confirm.return_value = 2
     elif cause == "timeout":
         circle.confirm.side_effect = asyncio.TimeoutError()
     else:
@@ -215,7 +217,7 @@ async def test_burst_never_bypasses_operator_choice_or_checks(circle, session, m
             else:
                 session.exec(select(Settings).where(Settings.key == "failover_enabled")).one().value = "false"
             session.commit()
-            return True
+            return 3
         circle.confirm.side_effect = change
     session.commit()
     burst = FailureBurst(node, 6, 3, now)
