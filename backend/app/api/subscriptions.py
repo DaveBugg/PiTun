@@ -1,7 +1,10 @@
 """Subscription management: CRUD + fetch/refresh."""
 import asyncio
+import base64
+import binascii
 import logging
 import re
+import unicodedata
 from typing import List, Optional
 
 import httpx
@@ -165,8 +168,11 @@ async def update_subscription(
         raise HTTPException(404, "Subscription not found")
     updates = data.model_dump(exclude_unset=True)
     from app.core.sub_links import is_special_link
-    if updates.get("url") and updates["url"] != sub.url and is_special_link(updates["url"]):
-        await _resolve_checked(session, updates["url"])
+    if updates.get("url") and updates["url"] != sub.url:
+        if is_special_link(updates["url"]):
+            await _resolve_checked(session, updates["url"])
+        sub.provider_notice = None
+        sub.last_error = None
     for k, v in updates.items():
         setattr(sub, k, v)
     session.add(sub)
@@ -426,6 +432,24 @@ async def _fetch_subscription(sub_id: int) -> None:
         _REFRESH_IN_FLIGHT.discard(sub_id)
 
 
+def provider_notice(raw: object) -> Optional[str]:
+    """Treat the provider's announce header as bounded, untrusted text."""
+    if not isinstance(raw, str) or len(raw) > 8192:
+        return None
+    text = raw.strip()
+    if text[:7].lower() == "base64:":
+        payload = text[7:].strip()
+        try:
+            data = base64.b64decode(payload + "=" * (-len(payload) % 4),
+                                    altchars=b"-_", validate=True)
+            text = data.decode("utf-8")
+        except (ValueError, binascii.Error):
+            return None
+    text = "".join(c for c in text if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+    text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+    return (text[:999] + "…" if len(text) > 1000 else text) or None
+
+
 def userinfo_problem(raw: str) -> str:
     """Why a panel hands out placeholder nodes, read from its
     `subscription-userinfo` header (upload/download/total bytes, expire epoch):
@@ -467,6 +491,7 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
         content: str = ""
         err_msg: str = ""
         userinfo: str = ""
+        notice = None
 
         from app.core import sub_links
         fetch_url = sub.url
@@ -489,8 +514,9 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
                 verify=not sub.allow_insecure_tls,
             ) as client:
                 resp = await client.get(fetch_url, headers=headers)
-                resp.raise_for_status()
                 resp_headers = getattr(resp, "headers", None) or {}
+                notice = provider_notice(resp_headers.get("announce"))
+                resp.raise_for_status()
                 content = sub_links.decrypt_body(resp.text, fetch_url, resp_headers, link_keys)
                 userinfo = resp_headers.get("subscription-userinfo", "") or ""
                 if not isinstance(userinfo, str):
@@ -506,6 +532,7 @@ async def _fetch_subscription_unlocked(sub_id: int) -> None:
             )
             logger.error("Subscription %d fetch failed: %s", sub_id, err_msg)
 
+        sub.provider_notice = notice
         if err_msg:
             # Capture name before commit — ORM expires attributes on commit
             # and reloading them in async context trips MissingGreenlet.
