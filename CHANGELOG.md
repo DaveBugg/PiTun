@@ -6,6 +6,9 @@ committed summary.
 
 ## v1.9.6 — Unreleased
 
+- Show the last observed route and device in the Latest first destination view.
+  Expanded rows retain the full distribution for the selected period.
+
 - Distinguish scheduled, manual and failover switches in connection history.
   Show failed active checks separately from TCP errors and include the cause
   and failed check count for newly recorded failovers.

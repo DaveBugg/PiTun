@@ -247,14 +247,15 @@ export function Destinations({ onRule, onHide, onFilters }: Actions) {
         </p>
         : <div>
           <div className={columns + ' hidden md:grid text-xs text-gray-400 pb-2'}>
-            <span>{t('Domain or IP', 'Домен или IP')}</span><span>{t('Route', 'Маршрут')}</span>
+            <span>{t('Domain or IP', 'Домен или IP')}</span>
+            <span>{params.sort === 'last_seen' ? t('Last route', 'Последний маршрут') : t('Route', 'Маршрут')}</span>
             <span className="text-right">{t('Attempts', 'Попытки')}</span><span className="text-right">{t('Errors', 'Ошибки')}</span>
             <span className="text-right">{t('Last seen', 'Последний раз')}</span>
           </div>
           <p className="md:hidden text-right px-2 pb-2 text-xs text-gray-400">{t('Attempts / Errors', 'Попытки / Ошибки')}</p>
           <div className="divide-y divide-gray-800 border-t border-gray-800">
             {data.items.map(row => <DestinationItem key={row.host} row={row} labels={labels} at={data.at}
-              devices={clients} selectedDevice={params.device} onDevice={selectDevice}
+              devices={clients} selectedDevice={params.device} onDevice={selectDevice} latest={params.sort === 'last_seen'}
               selected={params.route} onPick={selectRoute} expanded={open === row.host}
               onToggle={() => setOpen(open === row.host ? '' : row.host)} onHide={onHide} onRule={onRule} />)}
           </div>
@@ -269,7 +270,8 @@ export function Destinations({ onRule, onHide, onFilters }: Actions) {
   </>
 }
 
-function DestinationItem({ row, labels, at, selected, expanded, onPick, onToggle, onRule, onHide, devices, selectedDevice, onDevice }: Omit<Actions, 'onFilters'> & {
+function DestinationItem({ row, labels, at, selected, expanded, onPick, onToggle, onRule, onHide, devices, selectedDevice, onDevice, latest }: Omit<Actions, 'onFilters'> & {
+  latest: boolean
   row: DestinationRow; labels: Map<string, string>; at: number; selected: string; expanded: boolean
   devices: Map<string, string>; selectedDevice: string; onDevice: (device: string) => void
   onPick: (tag: string) => void; onToggle: () => void
@@ -278,6 +280,8 @@ function DestinationItem({ row, labels, at, selected, expanded, onPick, onToggle
   const lang = t('en', 'ru')
   const groups = distribution(row)
   const clients = distribution(row, 'device')
+  // Keep the summary device and route on the same observation. Shares stay ranked by attempts.
+  const recent = latest ? row.paths.find(path => path.last_seen === row.last_seen) : undefined
   const showDevices = !selectedDevice && clients.some(c => c.tag !== 'off')
   const elapsed = Math.max(0, at - row.last_seen)
   const last = elapsed < 60 ? t('just now', 'только что') : elapsed < 3600
@@ -293,13 +297,13 @@ function DestinationItem({ row, labels, at, selected, expanded, onPick, onToggle
           <span className="text-gray-100 font-mono break-all">{row.host}</span>
           {showDevices && <span className="flex gap-1 items-center text-gray-400 mt-1">
             <MonitorSmartphone size={13} className="shrink-0" />
-            <span className="truncate">{devices.get(clients[0].tag)}</span>
+            <span className="truncate">{devices.get(recent?.device ?? clients[0].tag)}</span>
             {clients.length > 1 && <span>+{clients.length - 1}</span>}
           </span>}
         </span>
       </span>
       <span className="flex gap-1 min-w-0 text-gray-300 items-center row-start-2 col-start-1 md:row-auto md:col-auto pl-5 md:pl-0">
-        {groups.length > 0 && <RouteName tag={groups[0].tag} labels={labels} />}
+        {groups.length > 0 && <RouteName tag={recent?.route ?? groups[0].tag} labels={labels} />}
         {groups.length > 1 && <span className="text-brand-700 dark:text-brand-300">+{groups.length - 1}</span>}
       </span>
       <span className="text-right font-medium text-gray-100">{row.attempts.toLocaleString(lang)}
