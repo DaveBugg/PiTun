@@ -29,4 +29,4 @@ maxminddb==2.6.2
 
 # anthropic: official SDK for the assistant's Anthropic provider (app/assistant).
 # OpenRouter / OpenAI / local models use plain httpx (OpenAI-compatible API).
-anthropic==2.10.0
+anthropic==2.24.0
