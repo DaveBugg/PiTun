@@ -12,6 +12,7 @@ import { ModalShell } from '@/components/ModalShell'
 import { UserAgentTemplatesModal } from '@/components/UserAgentTemplatesModal'
 import { LinkKeysModal } from '@/components/LinkKeysModal'
 import { trackSubscription, usePendingSubscriptions } from '@/components/SubscriptionRefreshTracker'
+import { SubscriptionNotice } from '@/components/SubscriptionNotice'
 import { invalidateNodes } from '@/lib/panelQueries'
 import { useT } from '@/hooks/useT'
 import { apiErrorText } from '@/lib/apiError'
@@ -644,11 +645,7 @@ export function Subscriptions() {
                           <span className="text-yellow-600 font-medium">Disabled</span>
                         )}
                       </div>
-                      {sub.last_error && (
-                        <div className="mt-1.5 text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/40 rounded-sm px-2 py-1 font-mono">
-                          Error: {sub.last_error}
-                        </div>
-                      )}
+                      <SubscriptionNotice sub={sub} />
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

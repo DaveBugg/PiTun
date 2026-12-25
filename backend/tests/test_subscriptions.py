@@ -5,6 +5,51 @@ from unittest.mock import AsyncMock
 import pytest
 
 
+def test_provider_notice_text():
+    from app.api.subscriptions import provider_notice
+    assert provider_notice("Maintenance\r\nTonight") == "Maintenance\nTonight"
+    assert provider_notice("base64:SGVsbG8") == "Hello"
+    assert provider_notice("base64:@@@") is None
+    assert provider_notice("base64:/w==") is None
+    assert provider_notice("\x00\u202e") is None
+    assert provider_notice("x" * 1001) == "x" * 999 + "…"
+    assert provider_notice(None) is None
+
+
+def test_provider_announcement_lifecycle(client, admin_user, auth_headers, session, sample_subscription):
+    import asyncio
+    import base64
+    import httpx
+    from app.api.subscriptions import _fetch_subscription_unlocked
+    from app.models import Node
+
+    sub_id = sample_subscription.id
+    url = f"/api/subscriptions/{sub_id}"
+    real = "vless://aaa@192.0.2.10:443?security=tls#example"
+    dummy = "vless://aaa@192.0.2.11:1#notice"
+
+    def refresh(body, message=None):
+        headers = {"announce": "base64:" + base64.b64encode(message.encode()).decode()} if message else {}
+        response = httpx.Response(200, text=body, headers=headers,
+                                  request=httpx.Request("GET", "https://example.org/sub"))
+        with mock.patch("app.api.subscriptions.httpx.AsyncClient") as fetch:
+            fetch.return_value.__aenter__.return_value.get = AsyncMock(return_value=response)
+            asyncio.run(_fetch_subscription_unlocked(sub_id))
+        session.expire_all()
+        return client.get(url, headers=auth_headers).json()
+
+    row = refresh(real, "Maintenance tonight")
+    assert row["provider_notice"] == "Maintenance tonight" and not row["last_error"]
+    node_id = session.query(Node).filter_by(subscription_id=sub_id).one().id
+    row = refresh(dummy, "Достигнут лимит трафика")
+    assert row["provider_notice"] == "Достигнут лимит трафика"
+    assert row["last_error"] == "Panel: notice"
+    assert row["node_count"] == 1
+    assert session.query(Node).filter_by(subscription_id=sub_id).one().id == node_id
+    row = refresh(real)
+    assert row["provider_notice"] is None and row["last_error"] is None
+
+
 class TestSubscriptionList:
     def test_list_empty(self, client, admin_user, auth_headers):
         resp = client.get("/api/subscriptions", headers=auth_headers)

@@ -1384,6 +1384,7 @@ class SubscriptionRead(SubscriptionBase):
     last_updated: Optional[datetime] = None
     node_count: int = 0
     last_error: Optional[str] = None
+    provider_notice: Optional[str] = None
 
     class Config:
         from_attributes = True

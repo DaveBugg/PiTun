@@ -441,6 +441,7 @@ class Subscription(SQLModel, table=True):
     last_updated: Optional[datetime] = None
     node_count: int = 0
     last_error: Optional[str] = None
+    provider_notice: Optional[str] = None
     # Overrides the UA from the `ua` template. For a one-off panel that
     # doesn't deserve its own template; normally empty.
     custom_ua: Optional[str] = None

@@ -406,9 +406,10 @@ export interface Subscription {
   last_updated?: string
   node_count: number
   last_error?: string
+  provider_notice?: string | null
 }
 
-export type SubscriptionCreate = Omit<Subscription, 'id' | 'last_updated' | 'node_count' | 'last_error'>
+export type SubscriptionCreate = Omit<Subscription, 'id' | 'last_updated' | 'node_count' | 'last_error' | 'provider_notice'>
 export type SubscriptionUpdate = Partial<SubscriptionCreate>
 
 // ── User-Agent templates ──────────────────────────────────────────────────────

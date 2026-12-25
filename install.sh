@@ -366,11 +366,12 @@ fi
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-# Resilient HTTP GET. Retries 5×, resumes partial downloads, writes to .tmp
-# then atomically renames on success. If the destination already exists and
-# is non-empty, skip — assume previous run finished it.
+# Resume only assets with a known digest. Source snapshots, release metadata
+# and GeoData can change behind a fixed URL, so retry those from byte zero.
 download() {
     local url="$1" dst="$2" desc="${3:-$(basename "$dst")}"
+    local partial="${dst}.tmp" digest="" attempt rc offset actual status
+    local -a resume=()
 
     if [[ -s "$dst" ]]; then
         info "  ✓ $desc already downloaded (skip)"
@@ -386,18 +387,62 @@ download() {
         return 0
     fi
 
-    mkdir -p "$(dirname "$dst")"
-    # `--continue-at -` resumes a partial download if the server supports it.
-    # `--retry-all-errors` makes the whole retry loop catch transient HTTP 5xx
-    # too, not just connection errors.
-    # `$CURL_FORCE_IPV4` is `-4` when initial connectivity probe found
-    # broken IPv6 (Debian 13 + IPv6-broken VPS pattern); empty otherwise.
-    curl ${CURL_FORCE_IPV4:-} -fL --progress-bar \
-        --retry 5 --retry-delay 5 --retry-all-errors \
-        --continue-at - \
-        -o "${dst}.tmp" "$url" \
-        || { rm -f "${dst}.tmp"; error "Failed to download $desc"; }
-    mv "${dst}.tmp" "$dst"
+    mkdir -p "$(dirname "$dst")" || error "Cannot create download directory"
+    if [[ -s "$STAGING_DIR/release.json" && "$dst" != "$STAGING_DIR/release.json" ]] &&
+        command -v python3 >/dev/null; then
+        digest=$(python3 -I - "$STAGING_DIR/release.json" "$url" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as release:
+    for asset in json.load(release).get("assets", []):
+        if asset.get("browser_download_url") == sys.argv[2]:
+            print(asset.get("digest") or "")
+            break
+PY
+        ) || error "Cannot read release metadata"
+    fi
+    if [[ "$digest" =~ ^sha256:([a-f0-9]{64})$ ]]; then
+        digest="${BASH_REMATCH[1]}"
+        partial="${dst}.${digest}.tmp"
+    else
+        digest=""
+    fi
+
+    # curl's internal retry can truncate the output back to the offset at
+    # process start. A fresh process reads the current length on every retry.
+    for attempt in 1 2 3 4 5 6; do
+        resume=()
+        if [[ -n "$digest" && -s "$partial" ]]; then
+            offset=$(wc -c < "$partial")
+            info "Resuming $desc at byte $offset"
+            resume=(--continue-at -)
+        fi
+        rc=0
+        status=$(curl ${CURL_FORCE_IPV4:-} -fL --progress-bar "${resume[@]}" \
+            --write-out '%{http_code}' -o "$partial" "$url") || rc=$?
+        if [[ -s "$partial" && ( $rc == 0 || ( $status == 416 && -n "$digest" ) ) ]]; then
+            actual=""
+            if [[ -n "$digest" ]]; then
+                actual=$(sha256sum < "$partial") || error "Cannot verify $desc"
+            fi
+            if [[ "${actual%% *}" == "$digest" ]]; then
+                mv -- "$partial" "$dst" || error "Cannot save $desc"
+                return 0
+            fi
+            rm -f -- "$partial" || error "Cannot reset $desc"
+            if (( ${#resume[@]} == 0 )); then
+                error "SHA-256 mismatch for $desc"
+            fi
+            warn "Resumed $desc failed SHA-256 verification. Retrying from the start."
+        elif [[ -z "$digest" || $rc == 33 || $rc == 36 || $status == 416 ]]; then
+            # Range unsupported, or no stable identity for this download.
+            rm -f -- "$partial" || error "Cannot reset $desc"
+        fi
+        if (( attempt < 6 )); then
+            warn "Download interrupted for $desc (attempt $attempt/6, curl $rc). Retrying in 5s."
+            sleep 5
+        fi
+    done
+    error "Failed to download $desc"
 }
 
 # Find the asset URL for a given filename pattern in a release's JSON.

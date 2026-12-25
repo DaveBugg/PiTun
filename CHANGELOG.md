@@ -4,6 +4,17 @@ All notable user-facing changes to PiTun. Full per-release detail lives in the
 [GitHub Releases](https://github.com/DaveBugg/PiTun/releases); this file is the
 committed summary.
 
+## v1.9.8 — 2026-12-25
+
+- Show provider announcements on subscription cards, including traffic
+  limits sent in place of usable nodes. Refreshes keep the previous nodes
+  when the provider returns only placeholders.
+- Resume interrupted release image and frontend downloads from the last
+  received byte, including after restarting the installer. Verify SHA-256
+  before using a resumed file. Retry from scratch if the server ignores Range.
+- Migration `045` adds an optional provider message to each subscription.
+  The first refresh after upgrading populates it if the provider sends one.
+
 ## v1.9.7 — 2026-12-25
 
 - Retry failed DHCP and Wi-Fi image builds up to twice using host networking. Existing
